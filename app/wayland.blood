@@ -1,0 +1,149 @@
+namespace bloodshot
+
+pub fn on_wayland() -> bool needs { std.sys.Env } { !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() }
+pub fn on_gnome() -> bool needs { std.sys.Env } { on_wayland() && (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") }
+
+/// Popups never get the keyboard on Wayland, so an invisible window takes it for them.
+/// Answers 0 on X11, where a grab is enough.
+pub fn Conn.hold_keys(c: Conn, x: i32, y: i32) -> u64 needs { Xlib, std.sys.Env } {
+    if !on_wayland() { return 0 }
+    let w = c.window("Bloodshot keys", .Floating, x, y, 1, 1, true)
+    c.show_clear(w)
+    c.ask_keys(w.id)
+    let _ = Xlib.free_gc(c.d, w.gc)
+    w.id
+}
+
+/// XWayland only shows a window once something is drawn in it, even if that is nothing.
+pub fn Conn.show_clear(c: Conn, w: Win) needs { Xlib } {
+    let _ = Xlib.set_background(c.d, w.id, 0)
+    c.show(w)
+    let _ = Xlib.clear(c.d, w.id)
+}
+
+/// The colour laid over a live screen: four tenths black, as the picker darkens a frozen one.
+pub const SHADE: u32 = 0x66000000
+
+/// Makes the live picker's window and leaves it just off the screen. GNOME needs three frames to
+/// show a new window but only one to move an old one, so the picker is always kept at hand.
+pub fn Conn.shade(c: Conn) -> Win needs { Xlib } {
+    let (w, h) = c.size()
+    let win = c.window("Bloodshot capture", .Popup, -w, 0, w.to_u64(), h.to_u64(), true)
+    c.point(mut win, CROSS_HAIR)
+    let _ = Xlib.set_background(c.d, win.id, SHADE.to_u64())
+    c.show(win)
+    let _ = Xlib.clear(c.d, win.id)
+    move win
+}
+
+/// Darkens the screen at once.
+pub fn Conn.unpark(c: Conn, mut w: Win) needs { Xlib } {
+    let _ = Xlib.raise(c.d, w.id)
+    c.place(mut w, 0, 0, w.w, w.h)
+    let _ = Xlib.flush(c.d)
+    let (sw, sh) = c.size()
+    if (w.w, w.h) != (sw.to_u64(), sh.to_u64()) { c.place(mut w, 0, 0, sw.to_u64(), sh.to_u64()) }
+}
+
+/// Takes the picker off the screen, with everything it shows: wiped now, it might be seen for a
+/// moment as one dark sheet, without the marks that tell it from the desktop.
+pub fn Conn.park(c: Conn, w: Win) needs { Xlib } { let _ = Xlib.move_resize(c.d, w.id, -w.w.to_i32(), 0, w.w.to_u32(), w.h.to_u32()) }
+
+/// Cleans a parked picker for next time.
+pub fn Conn.wipe(c: Conn, w: Win) needs { Xlib } {
+    let _ = Xlib.set_background(c.d, w.id, SHADE.to_u64())
+    let _ = Xlib.clear(c.d, w.id)
+}
+
+/// Asked the way a taskbar asks, or GNOME leaves the keyboard where it was.
+pub fn Conn.ask_keys(c: Conn, id: u64) needs { Xlib } { c.message(c.root, id, c.atoms.active, [2, 0, 0], 0x180000) }
+
+pub fn Conn.drop_keys(c: Conn, id: u64) needs { Xlib } { if id != 0 { let _ = Xlib.destroy_window(c.d, id) } }
+
+/// X only hears about the pointer over X windows, so on Wayland it may be out of date. A clear
+/// window over everything brings it up to date while the picture is being taken, which it doesn't
+/// show in. With one monitor there is nothing to find out.
+pub fn Conn.feel_pointer(c: Conn) -> Option<Win> needs { Xlib, std.Unsafe, std.sys.Env } {
+    if !on_wayland() || c.monitors().len() < 2 { return .None }
+    c.feeler()
+}
+
+/// Waits for the pointer's place, for what opens next to it. The clear window that finds it can
+/// stay underneath, to notice clicks elsewhere.
+pub fn Conn.find_pointer(c: Conn) -> Option<Win> needs { Xlib, std.Unsafe, std.sys.Clock, std.sys.Env } {
+    if !on_wayland() { return .None }
+    let was = c.pointer()
+    let .Some(win) = c.feeler() else { return .None }
+    let until = std.sys.Clock.now() + 200_000_000
+    while c.pointer() == was && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(4)) }
+    .Some(win)
+}
+
+priv fn Conn.feeler(c: Conn) -> Option<Win> needs { Xlib } {
+    if c.argb == 0 { return .None }
+    let (w, h) = c.size()
+    let win = c.window("Bloodshot pointer", .Popup, 0, 0, w.to_u64(), h.to_u64(), true)
+    c.show_clear(win)
+    let _ = Xlib.flush(c.d)
+    .Some(move win)
+}
+
+/// The whole desktop as a PNG file on Wayland, where X can't see other programs' windows.
+/// `early` is a picture the portal was asked for already.
+pub fn Conn.wayland_screen(c: Conn, early: Option<Asking>) -> Asked<Vec<u8>> needs { Xlib, Bus, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let path = "${cache_dir()}/screen.png"
+    if early is .None && find_tool("grim") {
+        let cmd = std.sys.command("grim")
+        std.sys.arg(mut cmd, "-l")
+        std.sys.arg(mut cmd, "0")
+        std.sys.arg(mut cmd, path)
+        cmd.timeout_ns = 5_000_000_000
+        let ok = try { let _ = std.sys.Process.run(cmd)?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+        if ok && take_file(path) is .Some(png) { return .Got(png) }
+    }
+    // GNOME and KDE hand out pictures of the screen through the desktop portal.
+    let began = std.sys.Clock.now()
+    match (if early is .Some(q) { q.answer() } else { portal_screenshot() }) {
+        .Got(p) => return picture_in(p)
+        .Missing => return .Missing
+        // Nobody answers a question this fast: there was none, only a no.
+        .Refused => if std.sys.Clock.now() - began > 700_000_000 { return .Refused }
+    }
+    c.ask_leave()
+}
+
+/// Has the desktop ask whether we may capture. GNOME only lets the program in front ask, and
+/// remembers a no, so this comes to the front for a moment and clears the old answer.
+priv fn Conn.ask_leave(c: Conn) -> Asked<Vec<u8>> needs { Xlib, Bus, std.Unsafe, std.sys.Clock, std.sys.Fs } {
+    forget_answer()
+    let win = c.window("Bloodshot", .Normal, 0, 0, 1, 1, true)
+    c.set_words(win.id, "_MOTIF_WM_HINTS", intern(c.d, "_MOTIF_WM_HINTS"), [2, 0, 0, 0, 0])
+    c.show_clear(win)
+    c.ask_keys(win.id)
+    let until = std.sys.Clock.now() + 1_000_000_000
+    while c.active_window() != .Some(win.id) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(10)) }
+    let got = portal_screenshot()
+    c.close(win)
+    let _ = Xlib.sync(c.d, 0)
+    match got {
+        .Got(p) => {
+            // That picture may still show the question on its way out.
+            drop_file(p)
+            std.sys.Clock.sleep(std.time.millis(350))
+            match portal_screenshot() { .Got(q) => picture_in(q), .Refused => .Refused, .Missing => .Missing }
+        }
+        .Refused => .Refused
+        .Missing => .Missing
+    }
+}
+
+priv fn picture_in(path: str) -> Asked<Vec<u8>> needs { std.sys.Fs } {
+    if take_file(path) is .Some(png) { .Got(png) } else { .Missing }
+}
+
+/// Reads a picture's file and removes it.
+priv fn take_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let png = std.sys.Fs.read(path) ?? []
+    drop_file(path)
+    if png.is_empty() { .None } else { .Some(move png) }
+}

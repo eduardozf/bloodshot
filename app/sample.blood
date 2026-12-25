@@ -1,0 +1,44 @@
+/// Draws one of every annotation to a PNG: `blood run bloodshot.sample.main -- FONT OUT`.
+namespace bloodshot.sample
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            let font = shot.Font.parse(std.sys.Fs.read(args[0])?)?
+            let p = shot.Painter.new(900, 560)?
+            p.clear(shot.Color.rgb(0xF7F7F5))
+            p.rect(shot.Rect { x: 0.0, y: 0.0, w: 900.0, h: 48.0 }, 0.0, shot.Color.rgb(0x2B3A4A))
+            for i in 0..9u64 {
+                let y = 90.0 + i.to_f64() * 50.0
+                let _ = p.text(font, "Row ${i + 1}: the quick brown fox jumps over 1,234 lazy dogs", 18.0, 40.0, y, shot.Color.rgb(0x30343A))
+            }
+            let d = shot.Doc.new(p.into_canvas())
+            let red = shot.Color.rgb(0xE52B3F)
+            let blue = shot.Color.rgb(0x2F6FED)
+            let _ = d.add(shot.Object { id: 0, kind: .Arrow, x0: 620.0, y0: 90.0, x1: 520.0, y1: 170.0 })
+            let _ = d.add(shot.Object { id: 0, kind: .Arrow, x0: 850.0, y0: 80.0, x1: 640.0, y1: 170.0, bend_x: 30.0, bend_y: 30.0, style: shot.Style { head: .Slim, color: blue } })
+            let _ = d.add(shot.Object { id: 0, kind: .Arrow, x0: 850.0, y0: 200.0, x1: 640.0, y1: 210.0, style: shot.Style { head: .Open, color: blue, sketch: true } })
+            let _ = d.add(shot.Object { id: 0, kind: .Box, x0: 30.0, y0: 118.0, x1: 330.0, y1: 152.0 })
+            let _ = d.add(shot.Object { id: 0, kind: .Box, x0: 640.0, y0: 240.0, x1: 740.0, y1: 300.0, style: shot.Style { sketch: true, fill: .Tint } })
+            let _ = d.add(shot.Object { id: 0, kind: .Oval, x0: 760.0, y0: 240.0, x1: 870.0, y1: 300.0, style: shot.Style { color: blue, fill: .Tint } })
+            let _ = d.add(shot.Object { id: 0, kind: .Text, x0: 420.0, y0: 240.0, x1: 460.0, y1: 262.0, text: "Look here", style: shot.Style { color: red, size: 3.0 } })
+            for i in 0..3u64 { let _ = d.add(shot.Object { id: 0, kind: .Step, x0: 640.0 + i.to_f64() * 70.0 - i.to_f64() * 30.0, y0: 365.0 + i.to_f64() * 15.0, x1: 660.0 + i.to_f64() * 70.0, y1: 340.0, value: i + 9 }) }
+            let _ = d.add(shot.Object { id: 0, kind: .Blur, x0: 100.0, y0: 170.0, x1: 330.0, y1: 200.0 })
+            let _ = d.add(shot.Object { id: 0, kind: .Blur, x0: 100.0, y0: 222.0, x1: 330.0, y1: 250.0, style: shot.Style { blur: .Smooth } })
+            let _ = d.add(shot.Object { id: 0, kind: .Blur, x0: 100.0, y0: 272.0, x1: 330.0, y1: 300.0, style: shot.Style { blur: .TextOnly } })
+            let _ = d.add(shot.Object { id: 0, kind: .Erase, x0: 100.0, y0: 322.0, x1: 330.0, y1: 350.0 })
+            let _ = d.add(shot.Object { id: 0, kind: .Marker, x0: 40.0, y0: 385.0, x1: 0.0, y1: 0.0, points: [(40.0, 384.0), (300.0, 384.0)], style: shot.Style { color: shot.Color.rgb(0xFFD60A) } })
+            let _ = d.add(shot.Object { id: 0, kind: .Pen, x0: 40.0, y0: 450.0, x1: 0.0, y1: 0.0, points: [(40.0, 450.0), (90.0, 440.0), (140.0, 456.0), (200.0, 442.0), (260.0, 455.0)] })
+            let _ = d.add(shot.Object { id: 0, kind: .Loupe, x0: 480.0, y0: 435.0, x1: 640.0, y1: 460.0 })
+            let _ = d.add(shot.Object { id: 0, kind: .Ruler, x0: 740.0, y0: 420.0, x1: 860.0, y1: 420.0 })
+            d.now.backdrop = .Ember
+            let out = d.render(font)?
+            std.sys.Fs.write(args[1], image.png_encode(shot.to_image(out))?)?
+            0
+        } catch {
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot use $path"); 1 }
+            _ => { std.sys.Stdio.eprintln("sample failed"); 1 }
+        }
+    }
+}

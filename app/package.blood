@@ -1,0 +1,15 @@
+/// `bloodshot`: the Linux program. X11 and D-Bus are called straight from Blood; there is no C
+/// source here. Everything that can be tested without a display lives in `shot`.
+Package {
+    name: "bloodshot"
+    entry: "bloodshot.main"
+    deps: [
+        Dep { name: "shot" }
+        Dep { name: "svg", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["X*", "bloodshot_*", "poll", "malloc_trim", "dbus_*"]
+        linux: Link { libs: ["X11", "Xrandr", "Xtst", "dbus-1"] }
+    }
+}

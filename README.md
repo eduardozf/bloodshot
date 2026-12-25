@@ -1,0 +1,142 @@
+<div align="center">
+
+<img src="assets/bloodshot.svg" alt="" width="112">
+
+# Bloodshot
+
+**Screenshots on Linux, without the wait.**<br>
+Press Print, drag, let go. An area can be on disk in 8 ms.
+
+[![CI](https://github.com/eduardozf/bloodshot/actions/workflows/ci.yml/badge.svg)](https://github.com/eduardozf/bloodshot/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/eduardozf/bloodshot?color=b3142c)](https://github.com/eduardozf/bloodshot/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-b3142c)](LICENSE)
+
+[Benchmark](#the-fastest-one-we-could-find) · [What it does](#one-key-from-capture-to-done) · [Install](#install) · [Shortcuts](#shortcuts)
+
+<img src="assets/readme/editor.png" alt="A capture in Bloodshot's editor, with a box, numbers and a label that point at things, a highlight and a blurred address" width="780">
+
+</div>
+
+## The fastest one we could find
+
+<img src="assets/readme/benchmark.svg" alt="Bar charts of how long Bloodshot, GNOME's own tool, Flameshot, ksnip and gnome-screenshot take. The numbers are in the table below." width="100%">
+
+<details>
+<summary><b>All the numbers, memory included</b></summary>
+
+| | **Bloodshot** | GNOME | Flameshot | ksnip | gnome‑screenshot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open the picker | **62 ms** | 200 ms | 772 ms | 189 ms | –¹ |
+| Save an area | **8 ms** | 69 ms | 37 ms | –² | 534 ms |
+| Save the screen | **177 ms** | 324 ms | 590 ms | –² | 714 ms |
+| Memory, waiting | **3.1 MB** | –³ | 39 MB | 54 MB | –³ |
+| Memory, after use | **29 MB** | –³ | 39 MB | 60 MB | –³ |
+
+<sub>¹ Shows nothing until you drag. ² GNOME refuses the way ksnip asks. ³ Part of the desktop, or gone after each capture.<br>Medians of 12 rounds on 25 December 2026. GNOME 46 on Wayland, Intel i7-7700, one 1920×1080 screen, mouse at rest before letting go. Flameshot 15.0.0, ksnip 1.10.1, gnome-screenshot 41.0.</sub>
+
+</details>
+
+[How it's measured, how to run it yourself](bench/README.md), and why [Shottr, Spectacle, Satty, Gradia and Shutter](bench/README.md#who-isnt-in-the-table) aren't in it.
+
+## One key from capture to done
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="assets/readme/pick.png" alt="An area being picked on a dimmed screen, with its size next to it"><br><b>Pick.</b> The screen holds still while you drag.</td>
+<td width="50%" valign="top"><img src="assets/readme/menu.png" alt="An open right-click menu being captured"><br><b>Catch open menus.</b> They stay open for you.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="assets/readme/hide.png" alt="A name, a card number and an address, pixelated"><br><b>Hide.</b> Drag over what nobody should see.</td>
+<td width="50%" valign="top"><img src="assets/readme/measure.png" alt="A button measured at 209 by 60 pixels, 44 from the picture beside it"><br><b>Measure.</b> Any gap or button, to the pixel.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="assets/readme/magnify.png" alt="A discount badge enlarged by a magnifier"><br><b>Magnify.</b> Make the small thing big.</td>
+<td width="50%" valign="top"><img src="assets/readme/backdrop.png" alt="Code on an orange backdrop with rounded corners and a shadow"><br><b>Dress it up.</b> Backdrop, corners and shadow.</td>
+</tr>
+</table>
+
+**And also:** arrows, text, numbered steps, highlighter, spotlight, crop, pin on top, colour picking with contrast, and copying the text or QR code out of anything you can see. Whatever you draw can be moved and resized later.
+
+No Electron, no account, no telemetry.
+
+## Next to the others
+
+| | **Bloodshot** | GNOME | Flameshot | ksnip | Gradia | Satty |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Captures on GNOME Wayland | ✓ | ✓ | ✓ | partly¹ | partly² | – |
+| Drawing on captures | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| Numbered steps | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| Copying text | ✓ | – | – | plugin | ✓ | – |
+| Reading QR codes | ✓ | – | – | – | – | – |
+| Measuring in pixels | ✓ | – | – | – | – | – |
+
+<sub>¹ With a setting, and without its own picker. ² Through GNOME's picker.<br>GNOME 46, Flameshot 15.0, ksnip 1.10, Gradia 1.14, Satty 0.23, from their documentation and source code in December 2026. Something wrong? Please open an issue.</sub>
+
+## Install
+
+For 64-bit Intel and AMD computers, on Ubuntu 22.04, Debian 12, or anything newer:
+
+```sh
+curl -L https://github.com/eduardozf/bloodshot/releases/latest/download/bloodshot-linux-x86_64.tar.gz | tar xz
+cd bloodshot-linux-x86_64
+./install.sh --autostart
+./shortcuts.sh          # GNOME: Print captures an area, Shift+Print the screen
+```
+
+It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that open menus can be captured too. For text, QR codes, uploads and file dialogs, also install `tesseract-ocr zbar-tools curl zenity`.
+
+`./install.sh --remove` takes everything out again and gives GNOME its keys back.
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+With [Blood 0.0.22](https://github.com/anomalyco/blood/releases) on your `PATH`:
+
+```sh
+sudo apt install clang lld libx11-dev libxrandr-dev libxtst-dev libdbus-1-dev
+git clone https://github.com/eduardozf/bloodshot
+cd bloodshot
+./install.sh --autostart
+```
+
+</details>
+
+## Shortcuts
+
+| In the picker | What it does |
+| --- | --- |
+| Space | Pick a window instead |
+| Z | Zoom in, to the pixel |
+| Shift | Keep it square |
+| Enter | Take the whole screen |
+
+| In the editor | What it does |
+| --- | --- |
+| A T R O P H | Arrow, text, rectangle, oval, pen, highlighter |
+| B N S E M | Blur, numbered step, spotlight, erase, magnifier |
+| Arrow keys | Measure across or down what's under the pointer |
+| Scroll while measuring | How different a colour has to be to count as an edge |
+| Tab | Copy the colour under the pointer |
+| Drag, then Enter | Crop |
+| Ctrl+C, Ctrl+S | Copy, save |
+| Ctrl+O | Copy the text in the picture |
+
+Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See `bloodshot --help`.
+
+<img src="assets/readme/settings.png" alt="Bloodshot's settings" width="480">
+
+## Good to know
+
+- Made for GNOME on Wayland, and works on X11 and on Sway-like desktops. Capturing open menus and panels needs GNOME 46.
+- Scrolling captures need X11.
+- Uploads go to your own S3-compatible bucket, and nowhere else.
+
+---
+
+<div align="center">
+
+Written in [Blood](https://github.com/anomalyco/blood), from the picker to the PNG encoder. Inspired by [Shottr](https://shottr.cc) for macOS, and not affiliated with it.
+
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+
+</div>

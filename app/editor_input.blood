@@ -1,0 +1,727 @@
+namespace bloodshot
+
+// Key symbols from keysymdef.h.
+pub const K_RETURN: u64 = 0xFF0D
+pub const K_ENTER: u64 = 0xFF8D
+pub const K_ESC: u64 = 0xFF1B
+pub const K_BACK: u64 = 0xFF08
+pub const K_DELETE: u64 = 0xFFFF
+pub const K_TAB: u64 = 0xFF09
+pub const K_BACKTAB: u64 = 0xFE20
+pub const K_F2: u64 = 0xFFBF
+
+/// Latin letters come through as their capital with Shift held.
+pub fn lower(sym: u64) -> u64 { if sym >= 0x41 && sym <= 0x5A { sym + 32 } else { sym } }
+
+priv fn arrow_of(sym: u64) -> Option<(f64, f64)> {
+    match sym {
+        0xFF51 => .Some((-1.0, 0.0))
+        0xFF52 => .Some((0.0, -1.0))
+        0xFF53 => .Some((1.0, 0.0))
+        0xFF54 => .Some((0.0, 1.0))
+        _ => .None
+    }
+}
+
+/// Handles one event. The answer is what only the program itself can do: files, clipboard, pins.
+pub fn Editor.on_event(mut e: Editor, c: Conn, ev: Event, f: shot.Font, mut cfg: Config) -> Act needs { Xlib, std.sys.Clock } {
+    match ev.kind() {
+        EXPOSE => { e.shown = []; e.win.dirty = true }
+        CONFIGURE => {
+            let w = ev.int(56).to_u64()
+            let h = ev.int(60).to_u64()
+            if w != e.win.w || h != e.win.h { e.win.w = w; e.win.h = h; e.win.dirty = true }
+        }
+        LEAVE => { e.mx = -1.0; e.my = -1.0; e.win.dirty = true }
+        CLIENT_MESSAGE => if ev.word(40) == c.atoms.wm_protocols && ev.word(56) == c.atoms.wm_delete { return .Hide }
+        KEY_PRESS => return e.on_key(ev, f, mut cfg)
+        KEY_RELEASE => {
+            let (sym, _) = ev.key()
+            match sym {
+                0x20 => e.space = false
+                0x7A | 0x5A => e.zed = false
+                0xFFE1 | 0xFFE2 => { e.shift = false; e.win.dirty = true }
+                _ => {}
+            }
+        }
+        BUTTON_PRESS => return e.on_press(ev, f, mut cfg)
+        BUTTON_RELEASE => e.on_release(ev, f, cfg)
+        MOTION => e.on_motion(ev, f, mut cfg)
+        _ => {}
+    }
+    .None
+}
+
+priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) -> Act needs { std.sys.Clock } {
+    let x = ev.x().to_f64()
+    let y = ev.y().to_f64()
+    e.mx = x
+    e.my = y
+    e.shift = ev.mods() & SHIFT != 0
+    let b = ev.detail()
+    if b == 4 || b == 5 {
+        let up = b == 4
+        if act_at(e.hits.view_of(), x, y) is .Grab(k) {
+            let (lo, hi) = k.range()
+            let step = (hi - lo) / (if k is .Threshold { 80.0 } else { 32.0 })
+            return e.perform(.Turn(k, std.num.clamp(e.level_of(k, cfg) + (if up { step } else { -step }), lo, hi)), f, mut cfg)
+        }
+        if ev.mods() & CTRL != 0 { e.zoom_at(if up { 1.2 } else { 1.0 / 1.2 }, x, y) }
+        else if e.probe is .Measure { .. } { return e.perform(.Turn(.Threshold, std.num.clamp(cfg.threshold.to_f64() + (if up { 1.0 } else { -1.0 }), 0.0, 80.0)), f, mut cfg) }
+        else { e.scroll_by(0.0, if up { -60.0 } else { 60.0 }, ev.mods() & SHIFT != 0) }
+        return .None
+    }
+    if b == 6 || b == 7 {
+        e.scroll_by(if b == 6 { -60.0 } else { 60.0 }, 0.0, false)
+        return .None
+    }
+    if b == 2 || b == 3 || e.space {
+        e.drag = .Pan { mx: x, my: y, ox: e.ox, oy: e.oy }
+        return .None
+    }
+    if b != 1 { return .None }
+    let act = act_at(e.hits.view_of(), x, y)
+    if !(act is .None) {
+        if !(act is .Color(_) | .Grab(_) | .Back | .Tail) { e.finish_typing() }
+        if act is .Grab(k) {
+            let r = e.hits[hit_at(e.hits.view_of(), x, y).to_u64()].r
+            e.doc.checkpoint()
+            e.drag = .Slide { knob: k, x: r.x + INSET, w: r.w - INSET * 2.0 }
+            e.slide(x, f, mut cfg)
+            return .None
+        }
+        return e.perform(act, f, mut cfg)
+    }
+    if !(e.popover is .Closed) { e.popover = .Closed; e.win.dirty = true }
+    if e.zed {
+        e.drag = .Zoom { x, y }
+        return .None
+    }
+    let (ix, iy) = e.img(x, y)
+    let slop = 5.0 / e.zoom
+    let grip = e.handle_at(f, x, y)
+    let under = e.doc.hit(f, ix, iy, slop)
+    if e.typing != 0 {
+        // Pulling at the text itself is no reason to put it away.
+        let same = grip.is_some() || under == Option.Some(e.typing)
+        e.finish_typing()
+        if same && e.picked == 0 { return .None }
+        if !same && e.tool == Option.Some(shot.Kind.Text) { e.picked = 0; return .None }
+    }
+    match e.probe {
+        .Guide { vertical } => {
+            let r = e.doc.now.crop
+            e.doc.checkpoint()
+            let st = e.styles[kind_index(.Guide)]
+            let gx = std.f64.floor(ix) + 0.5
+            let gy = std.f64.floor(iy) + 0.5
+            if vertical { let _ = e.doc.add(shot.Object { id: 0, kind: .Guide, x0: gx, y0: r.y, x1: gx, y1: r.bottom(), style: st }) }
+            else { let _ = e.doc.add(shot.Object { id: 0, kind: .Guide, x0: r.x, y0: gy, x1: r.right(), y1: gy, style: st }) }
+            e.touch()
+            return .None
+        }
+        _ => {}
+    }
+    let now = std.sys.Clock.now()
+    let twice = now - e.last_click < 350_000_000
+    e.last_click = now
+    // The picked object's handles win over everything under them.
+    if grip is .Some(id) {
+        e.doc.checkpoint()
+        e.drag = .Handle { id }
+        return .None
+    }
+    if under is .Some(id) && e.may_pick(id) {
+        let .Some(i) = e.doc.index_of(id) else { return .None }
+        e.sel = .None
+        if twice && e.doc.now.objects[i].kind is .Text {
+            e.doc.checkpoint()
+            e.picked = id
+            e.typing = id
+            e.win.dirty = true
+            return .None
+        }
+        e.doc.checkpoint()
+        let copies = ev.mods() & ALT != 0
+        let part = if copies { shot.Part.All } else { e.doc.now.objects[i].part_at(f, ix, iy, slop) ?? .All }
+        e.picked = if copies { e.doc.duplicate(id, 0.0, 0.0) } else { id }
+        e.doc.raise(e.picked)
+        e.number = ""
+        e.drag = .Move { x: ix, y: iy, part }
+        e.touch()
+        return .None
+    }
+    let had = e.picked != 0
+    e.picked = 0
+    e.win.dirty = true
+    if e.probe is .Measure { vertical } {
+        if e.probe_span(ix, iy, vertical, cfg) is .Some(m) {
+            e.doc.checkpoint()
+            let _ = e.doc.add(shot.Object { id: 0, kind: .Ruler, x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1, style: e.styles[kind_index(.Ruler)] })
+            e.touch()
+        }
+        return .None
+    }
+    if e.tool is .Some(k) {
+        e.start_object(k, ix, iy)
+        return .None
+    }
+    if ev.mods() & CTRL != 0 {
+        e.sel = shot.solid_region(e.doc.base(), std.f64.floor(ix).to_i64(), std.f64.floor(iy).to_i64(), cfg.threshold.to_u32())
+        return .None
+    }
+    let side = e.side_at(ix, iy)
+    if side != 0 {
+        e.drag = .Edge { side, moved: false }
+        return .None
+    }
+    if e.sel is .Some(r) && r.contains(ix, iy) {
+        e.drag = .Carry { x: ix - r.x, y: iy - r.y, moved: false }
+        return .None
+    }
+    e.sel = .None
+    if !had || e.frame.contains(ix, iy) { e.drag = .Marquee { x: ix, y: iy } }
+    .None
+}
+
+/// With a drawing tool active, only its own kind can be grabbed, so drawing over things works.
+pub fn Editor.may_pick(e: Editor, id: u64) -> bool {
+    let .Some(k) = e.tool else { return true }
+    let .Some(i) = e.doc.index_of(id) else { return false }
+    e.doc.now.objects[i].kind == k && !(k is .Pen | .Marker)
+}
+
+priv fn Editor.start_object(mut e: Editor, k: shot.Kind, x: f64, y: f64) {
+    e.sel = .None
+    e.doc.checkpoint()
+    let st = e.styles[kind_index(k)]
+    st.seed = e.doc.images.len() * 1000 + e.doc.now.objects.len() + 1
+    let o = shot.Object { id: 0, kind: k, x0: x, y0: y, x1: x, y1: y, style: st }
+    match k {
+        .Pen | .Marker => o.points.push((x, y))
+        .Step => o.value = e.doc.next_step()
+        _ => {}
+    }
+    let id = e.doc.add(move o)
+    e.drag = .Make { id }
+    e.touch()
+}
+
+priv fn Editor.scroll_by(mut e: Editor, dx: f64, dy: f64, sideways: bool) {
+    // All of it shows already.
+    if e.fitted { return }
+    e.ox += (if sideways { dy } else { dx }) / e.zoom
+    e.oy += (if sideways { 0.0 } else { dy }) / e.zoom
+    e.win.dirty = true
+}
+
+/// What a slider stands for now.
+priv fn Editor.level_of(e: Editor, k: Knob, cfg: Config) -> f64 {
+    match k {
+        .Size => e.style().size
+        .Shade => e.doc.now.shade
+        .Padding => e.doc.now.padding
+        .Radius => e.doc.now.radius
+        .Shadow => e.doc.now.shadow
+        .Threshold => cfg.threshold.to_f64()
+    }
+}
+
+/// Sets the slider being dragged to where the pointer is.
+priv fn Editor.slide(mut e: Editor, mx: f64, f: shot.Font, mut cfg: Config) {
+    let .Slide { knob, x, w } = e.drag else { return }
+    let (lo, hi) = knob.range()
+    let v = lo + std.num.clamp((mx - x) / w, 0.0, 1.0) * (hi - lo)
+    if v != e.level_of(knob, cfg) { let _ = e.perform(.Turn(knob, v), f, mut cfg) }
+}
+
+priv fn Editor.on_motion(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) {
+    let x = ev.x().to_f64()
+    let y = ev.y().to_f64()
+    let (px, py) = e.img(e.mx, e.my)
+    let (ix, iy) = e.img(x, y)
+    if e.drag is .Idle { e.hover(x, y) } else { e.win.dirty = true }
+    e.mx = x
+    e.my = y
+    e.shift = ev.mods() & SHIFT != 0
+    match e.drag {
+        .Idle | .Zoom => {}
+        .Slide { .. } => e.slide(x, f, mut cfg)
+        .Pan { mx, my, ox, oy } => if !e.fitted {
+            e.ox = ox - (x - mx) / e.zoom
+            e.oy = oy - (y - my) / e.zoom
+        }
+        .Marquee { x: ax, y: ay } => {
+            let (bx, by) = if e.shift { shot.squared(ax, ay, ix, iy, false) } else { (ix, iy) }
+            let r = shot.Rect.from_corners(ax, ay, bx, by).intersect(e.doc.now.crop)
+            let q = shot.Rect.from_corners(std.f64.round(r.x), std.f64.round(r.y), std.f64.round(r.right()), std.f64.round(r.bottom()))
+            e.sel = if q.w >= 2.0 && q.h >= 2.0 { .Some(q) } else { .None }
+        }
+        .Edge { side, .. } => {
+            e.drag = .Edge { side, moved: true }
+            if e.sel is .Some(r) {
+                let x0 = if side & 1 != 0 { ix } else { r.x }
+                let x1 = if side & 2 != 0 { ix } else { r.right() }
+                let y0 = if side & 4 != 0 { iy } else { r.y }
+                let y1 = if side & 8 != 0 { iy } else { r.bottom() }
+                let q = shot.Rect.from_corners(std.f64.round(x0), std.f64.round(y0), std.f64.round(x1), std.f64.round(y1)).intersect(e.doc.now.crop)
+                if q.w >= 1.0 && q.h >= 1.0 { e.sel = .Some(q) }
+            }
+        }
+        .Carry { x: ax, y: ay, .. } => {
+            e.drag = .Carry { x: ax, y: ay, moved: true }
+            if e.sel is .Some(r) { e.sel = .Some(e.kept_in(shot.Rect { x: std.f64.round(ix - ax), y: std.f64.round(iy - ay), ..r })) }
+        }
+        .Make { id } => {
+            let .Some(i) = e.doc.index_of(id) else { return }
+            if e.space { e.doc.now.objects[i].move_by(ix - px, iy - py) }
+            else {
+                match e.doc.now.objects[i].kind {
+                    .Pen | .Marker => {
+                        // Shift keeps a stroke perfectly level or upright.
+                        if e.shift {
+                            let a = e.doc.now.objects[i].points[0]
+                            let q = if std.f64.max(ix - a.0, a.0 - ix) >= std.f64.max(iy - a.1, a.1 - iy) { (ix, a.1) } else { (a.0, iy) }
+                            e.doc.now.objects[i].points = [a, q]
+                        } else { e.doc.now.objects[i].points.push((ix, iy)) }
+                    }
+                    // The press was on what these are about, and here is where they go.
+                    .Text | .Step | .Loupe => {
+                        let to = if e.shift { shot.squared(e.doc.now.objects[i].x0, e.doc.now.objects[i].y0, ix, iy, true) } else { (ix, iy) }
+                        e.doc.now.objects[i].x1 = to.0
+                        e.doc.now.objects[i].y1 = to.1
+                    }
+                    .Arrow | .Guide => e.doc.now.objects[i].drag_handle(f, 9, ix, iy, e.shift)
+                    _ => e.doc.now.objects[i].drag_handle(f, 1, ix, iy, e.shift)
+                }
+            }
+            e.stale = true
+        }
+        .Move { x: ax, y: ay, part } => {
+            if e.doc.index_of(e.picked) is .Some(i) { e.doc.now.objects[i].move_part(part, ix - ax, iy - ay) }
+            e.drag = .Move { x: ix, y: iy, part }
+            e.stale = true
+        }
+        .Handle { id } => {
+            if e.doc.index_of(e.picked) is .Some(i) { e.doc.now.objects[i].drag_handle(f, id, ix, iy, e.shift) }
+            e.stale = true
+        }
+    }
+}
+
+/// Moves a selection back onto the picture.
+priv fn Editor.kept_in(e: Editor, r: shot.Rect) -> shot.Rect {
+    let b = e.doc.now.crop
+    shot.Rect { x: std.num.clamp(r.x, b.x, std.f64.max(b.right() - r.w, b.x)), y: std.num.clamp(r.y, b.y, std.f64.max(b.bottom() - r.h, b.y)), ..r }
+}
+
+priv fn Editor.on_release(mut e: Editor, ev: Event, f: shot.Font, cfg: Config) {
+    if ev.detail() > 3 { return }
+    let was = e.drag
+    e.drag = .Idle
+    e.win.dirty = true
+    match was {
+        .Idle | .Pan | .Marquee => {}
+        .Zoom { x, y } => {
+            let (ax, ay) = e.img(x, y)
+            let (bx, by) = e.img(e.mx, e.my)
+            if std.f64.hypot(e.mx - x, e.my - y) < 5.0 { e.zoom_at(2.0, x, y) } else { e.zoom_to(shot.Rect.from_corners(ax, ay, bx, by)) }
+        }
+        .Edge { side, moved } => if !moved && e.sel is .Some(r) {
+            // A plain click on an edge pulls just that edge in to the content.
+            let t = shot.shrink_to_content(e.doc.base(), r, cfg.threshold.to_u32())
+            e.sel = .Some(shot.Rect.from_corners(if side & 1 != 0 { t.x } else { r.x }, if side & 4 != 0 { t.y } else { r.y }, if side & 2 != 0 { t.right() } else { r.right() }, if side & 8 != 0 { t.bottom() } else { r.bottom() }))
+        }
+        .Carry { moved, .. } => if !moved { e.sel = .None }
+        .Slide { .. } => { e.doc.settle(); e.touch() }
+        .Move => { e.doc.settle(); e.touch() }
+        .Handle => {
+            // Shapes keep their first corner top left, so handles stay where they were grabbed.
+            e.doc.settle()
+            e.touch()
+        }
+        .Make { id } => e.finish_object(id, ev.mods() & CTRL != 0, f)
+    }
+}
+
+priv fn Editor.finish_object(mut e: Editor, id: u64, reversed: bool, f: shot.Font) {
+    let .Some(i) = e.doc.index_of(id) else { return }
+    let far = std.f64.hypot(e.doc.now.objects[i].x1 - e.doc.now.objects[i].x0, e.doc.now.objects[i].y1 - e.doc.now.objects[i].y0)
+    let k = e.doc.now.objects[i].kind
+    let (x0, y0) = (e.doc.now.objects[i].x0, e.doc.now.objects[i].y0)
+    match k {
+        .Pen | .Marker => {}
+        // A plain click puts these beside the point, with their pointer on it. A drag puts them where
+        // it ended.
+        .Step => if far < 6.0 && e.doc.now.objects[i].style.tail {
+            let by = e.doc.now.objects[i].step_radius() * 0.9 + 16.0
+            let on = e.doc.now.crop
+            e.doc.now.objects[i].x1 += if x0 + by * 1.6 > on.right() { -by } else { by }
+            e.doc.now.objects[i].y1 += if y0 + by * 1.6 > on.bottom() { -by } else { by }
+        }
+        .Text => {
+            if far < 6.0 && e.doc.now.objects[i].style.tail {
+                let size = e.doc.now.objects[i].text_size()
+                e.doc.now.objects[i].x1 += size * 0.3 + 14.0
+                e.doc.now.objects[i].y1 += if y0 + size * 3.0 + 16.0 > e.doc.now.crop.bottom() { -size * 2.0 - 16.0 } else { size * 0.3 + 14.0 }
+            }
+            e.picked = id
+            e.typing = id
+            e.touch()
+            return
+        }
+        .Loupe => if far < 6.0 {
+            let l = e.doc.now.objects[i].lens()
+            let on = e.doc.now.crop
+            e.doc.now.objects[i].x1 += if x0 + l.w * 1.2 > on.right() { -l.w * 0.7 } else { l.w * 0.7 }
+            e.doc.now.objects[i].y1 += if y0 - l.h * 0.95 < on.y { l.h * 0.45 } else { -l.h * 0.45 }
+        }
+        _ => {
+            if far < 4.0 {
+                e.doc.remove(id)
+                e.doc.settle()
+                e.touch()
+                return
+            }
+            if k is .Arrow && reversed {
+                let o = e.doc.now.objects[i].clone()
+                e.doc.now.objects[i].x0 = o.x1
+                e.doc.now.objects[i].y0 = o.y1
+                e.doc.now.objects[i].x1 = o.x0
+                e.doc.now.objects[i].y1 = o.y0
+            } else if !(k is .Arrow | .Ruler | .Guide) {
+                let r = e.doc.now.objects[i].rect()
+                e.doc.now.objects[i].x0 = r.x
+                e.doc.now.objects[i].y0 = r.y
+                e.doc.now.objects[i].x1 = r.right()
+                e.doc.now.objects[i].y1 = r.bottom()
+            }
+        }
+    }
+    let _ = f
+    if !(k is .Pen | .Marker) { e.picked = id }
+    e.number = ""
+    e.touch()
+}
+
+priv fn Editor.pick_tool(mut e: Editor, k: Option<shot.Kind>) {
+    e.finish_typing()
+    e.tool = k
+    e.picked = 0
+    // The ruler measures by itself wherever the pointer is.
+    e.probe = if k == Option.Some(shot.Kind.Ruler) { .Measure { vertical: e.upright } } else { .Off }
+    e.popover = .Closed
+    if k.is_some() { e.sel = .None }
+    e.win.dirty = true
+}
+
+/// Turns the selection into an object covering it.
+priv fn Editor.cover(mut e: Editor, k: shot.Kind) {
+    let .Some(r) = e.sel else { return }
+    e.doc.checkpoint()
+    let id = e.doc.add(shot.Object { id: 0, kind: k, x0: r.x, y0: r.y, x1: r.right(), y1: r.bottom(), style: e.styles[kind_index(k)] })
+    e.sel = .None
+    e.picked = if k is .Blur { id } else { 0 }
+    e.touch()
+}
+
+/// Does what it can here, and passes on what needs files, the clipboard or other windows.
+pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) -> Act {
+    e.win.dirty = true
+    let s = e.style()
+    match act {
+        .None | .Nothing => return .None
+        .Tool(k) => e.pick_tool(if e.tool == Option.Some(k) { .None } else { .Some(k) })
+        .SelectTool => e.pick_tool(.None)
+        .More => { cfg.more_tools = !cfg.more_tools; e.popover = .Closed }
+        .Undo => { e.finish_typing(); let _ = e.doc.undo(); e.picked = 0; e.touch() }
+        .Redo => { let _ = e.doc.redo(); e.picked = 0; e.touch() }
+        .Color(i) => e.restyle(shot.Style { color: shot.Color.rgb(SWATCHES[i]), ..s })
+        .Turn(.Size, v) => e.restyle(shot.Style { size: v, ..s })
+        .Turn(k, v) => {
+            e.begin()
+            match k {
+                .Size => {}
+                .Shade => e.doc.now.shade = v
+                .Padding => e.doc.now.padding = std.f64.round(v)
+                .Radius => e.doc.now.radius = std.f64.round(v)
+                .Shadow => e.doc.now.shadow = v
+                .Threshold => cfg.threshold = std.f64.round(v).to_u8()
+            }
+            e.end()
+            if !(k is .Threshold) { e.touch() }
+        }
+        .Measure { vertical } => {
+            if e.tool != Option.Some(shot.Kind.Ruler) { e.pick_tool(.Some(.Ruler)) }
+            e.upright = vertical
+            e.probe = .Measure { vertical }
+        }
+        .NextFill => e.restyle(shot.Style { fill: match s.fill { .Outline => shot.Fill.Tint, .Tint => shot.Fill.Solid, .Solid => shot.Fill.Outline }, ..s })
+        .NextHead => e.restyle(shot.Style { head: match s.head { .Classic => shot.ArrowHead.Slim, .Slim => shot.ArrowHead.Open, .Open => shot.ArrowHead.Double, .Double => shot.ArrowHead.Classic }, ..s })
+        .NextBlur => e.restyle(shot.Style { blur: match s.blur { .Pixelate => shot.BlurMode.Smooth, .Smooth => shot.BlurMode.TextOnly, .TextOnly => shot.BlurMode.Pixelate }, ..s })
+        .Sketch => e.restyle(shot.Style { sketch: !s.sketch, ..s })
+        .Reroll => e.restyle(shot.Style { seed: s.seed + 101, sketch: true, ..s })
+        .Cap => e.restyle(shot.Style { square_cap: !s.square_cap, ..s })
+        .Back => e.restyle(shot.Style { back: !s.back, ..s })
+        .Tail => {
+            let on = !s.tail
+            e.restyle(shot.Style { tail: on, ..s })
+            // A pointer that was never placed needs a place.
+            if on && e.doc.index_of(e.picked) is .Some(i) { e.doc.now.objects[i].give_tail(f, e.doc.now.crop) }
+        }
+        .Opacity => e.restyle(shot.Style { opacity: if s.opacity < 1.0 { 1.0 } else { 0.5 }, ..s })
+        .ShowBackdrop => { e.picked = 0; e.popover = if e.popover is .Backdrop { .Closed } else { .Backdrop } }
+        .Backdrop(b) => { e.doc.checkpoint(); e.doc.now.backdrop = b; e.doc.settle(); e.touch() }
+        .ShowSize => e.popover = if e.popover is .Size { .Closed } else { .Size }
+        .Scale(v) => {
+            e.popover = .Closed
+            e.sel = .None
+            try { e.doc.scale(v.to_f64() / 100.0)? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => e.say = "Couldn't resize this picture" }
+            e.fitted = true
+            e.touch()
+        }
+        .Rotate { clockwise } => {
+            e.sel = .None
+            try { e.doc.rotate(clockwise)? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => e.say = "Couldn't turn this picture" }
+            e.fitted = true
+            e.touch()
+        }
+        .ResetCrop => { e.doc.reset_crop(); e.popover = .Closed; e.fitted = true; e.touch() }
+        .Rasterize => {
+            e.sel = .None
+            e.picked = 0
+            e.popover = .Closed
+            try { e.doc.rasterize(f)? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => e.say = "Couldn't merge this picture" }
+            e.fitted = true
+            e.touch()
+        }
+        .Crop => if e.sel is .Some(r) { e.doc.crop_to(r, f); e.sel = .None; e.fitted = true; e.touch() }
+        .EraseSelection => e.cover(.Erase)
+        .BlurSelection => e.cover(.Blur)
+        .Tighten => if e.sel is .Some(r) { e.sel = .Some(shot.shrink_to_content(e.doc.base(), r, cfg.threshold.to_u32())) }
+        .ZoomFit => e.fitted = true
+        .ZoomFull => { e.zoom = 1.0; e.fitted = false; e.center(e.frame.x + e.frame.w / 2.0, e.frame.y + e.frame.h / 2.0, 36.0) }
+        .ZoomIn => e.zoom_at(1.25, e.win.w.to_f64() / 2.0, e.win.h.to_f64() / 2.0)
+        .ZoomOut => e.zoom_at(0.8, e.win.w.to_f64() / 2.0, e.win.h.to_f64() / 2.0)
+        .NextFormat => cfg.color_format = match cfg.color_format { .Hex => shot.ColorFormat.HexBare, .HexBare => shot.ColorFormat.Rgb, .Rgb => shot.ColorFormat.Hsl, .Hsl => shot.ColorFormat.Oklch, .Oklch => shot.ColorFormat.Hex }
+        .NextContrast => cfg.apca = !cfg.apca
+        .Delete => if e.picked != 0 { e.doc.checkpoint(); e.doc.remove(e.picked); e.picked = 0; e.touch() } else { e.cover(.Erase) }
+        _ => return act
+    }
+    .None
+}
+
+priv fn Editor.copy_color(mut e: Editor, q: shot.Color, cfg: Config) {
+    e.clip = q.format(cfg.color_format)
+    e.say = "Copied ${e.clip}"
+}
+
+priv fn Editor.on_key(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) -> Act needs { Xlib } {
+    // A key may change anything, even in the middle of a drag.
+    e.under = []
+    e.tools = []
+    let (raw, typed) = ev.key()
+    let sym = lower(raw)
+    let ctrl = ev.mods() & CTRL != 0
+    let shift = ev.mods() & SHIFT != 0
+    let alt = ev.mods() & ALT != 0
+    e.shift = shift || raw == 0xFFE1 || raw == 0xFFE2
+    e.win.dirty = true
+    if e.typing != 0 && !ctrl {
+        if e.type_key(raw, typed) { return .None }
+    }
+    if ctrl { return e.on_ctrl_key(sym, shift, f, mut cfg) }
+    if alt {
+        if sym == 's' || sym == 'd' {
+            let wanted: Probe = .Guide { vertical: sym == 's' }
+            e.probe = if e.probe == wanted { .Off } else { wanted }
+        }
+        return .None
+    }
+    if arrow_of(raw) is .Some(d) {
+        let k = if shift { 10.0 } else { 1.0 }
+        if e.doc.index_of(e.picked) is .Some(i) {
+            e.doc.checkpoint()
+            let part = if e.doc.now.objects[i].tail(f).is_some() || e.doc.now.objects[i].kind is .Loupe { shot.Part.Body } else { shot.Part.All }
+            e.doc.now.objects[i].move_part(part, d.0 * k, d.1 * k)
+            e.touch()
+        } else if e.sel is .Some(r) {
+            e.sel = .Some(e.kept_in(shot.Rect { x: r.x + d.0 * k, y: r.y + d.1 * k, ..r }))
+        } else { return e.perform(.Measure { vertical: d.1 != 0.0 }, f, mut cfg) }
+        return .None
+    }
+    // Digits set whatever numeric property is in play.
+    if sym >= '1' && sym <= '9' || sym == '0' {
+        let n = (sym - '0').to_u8()
+        if e.probe is .Measure { .. } { return if n == 1 || n == 2 { e.perform(.Measure { vertical: n == 1 }, f, mut cfg) } else { .None } }
+        if e.doc.index_of(e.picked) is .Some(i) && e.doc.now.objects[i].kind is .Step {
+            e.number = if e.number.len() >= 2 { "$n" } else { "${e.number}$n" }
+            e.doc.checkpoint()
+            e.doc.set_step(e.picked, std.num.parse_u64(e.number) ?? 0)
+            e.doc.settle()
+            e.touch()
+            return .None
+        }
+        match e.focus() {
+            .Some(shot.Kind.Spotlight) => if n > 0 { return e.perform(.Turn(.Shade, n.to_f64()), f, mut cfg) }
+            .Some(shot.Kind.Overlay) => if n == 5 { return e.perform(.Opacity, f, mut cfg) }
+            .Some(_) => if n > 0 { return e.perform(.Turn(.Size, n.to_f64()), f, mut cfg) }
+            .None => {}
+        }
+        return .None
+    }
+    match sym {
+        K_ESC => {
+            if e.probe is .Guide { .. } { e.probe = .Off }
+            else if !(e.popover is .Closed) { e.popover = .Closed }
+            else if e.picked != 0 { e.picked = 0 }
+            else if e.sel.is_some() { e.sel = .None }
+            else if e.tool.is_some() { e.pick_tool(.None) }
+            else { return .Hide }
+        }
+        K_RETURN | K_ENTER => return e.perform(.Crop, f, mut cfg)
+        K_DELETE | K_BACK => return e.perform(.Delete, f, mut cfg)
+        K_F2 => return .Upload
+        K_TAB | K_BACKTAB => {
+            let (ix, iy) = e.img(e.mx, e.my)
+            if e.frame.contains(ix, iy) {
+                let x = std.f64.floor(ix - e.frame.x).to_i64()
+                let y = std.f64.floor(iy - e.frame.y).to_i64()
+                e.copy_color(if shift || raw == K_BACKTAB { shot.text_color(e.flat, x, y) } else { shot.color_at(e.flat, x, y) }, cfg)
+            }
+        }
+        0x20 => e.space = true
+        'z' => e.zed = true
+        'v' => e.pick_tool(.None)
+        't' => e.pick_tool(.Some(.Text))
+        'r' => e.pick_tool(.Some(.Box))
+        'o' => e.pick_tool(.Some(.Oval))
+        'p' => e.pick_tool(.Some(.Pen))
+        'h' => e.pick_tool(.Some(.Marker))
+        's' => e.pick_tool(.Some(.Spotlight))
+        'e' => e.pick_tool(.Some(.Erase))
+        'n' => e.pick_tool(.Some(.Step))
+        'm' => e.pick_tool(.Some(.Loupe))
+        'b' => if e.sel.is_some() { e.cover(.Blur) } else { e.pick_tool(.Some(.Blur)) }
+        'a' => if e.sel.is_some() { return e.perform(.Tighten, f, mut cfg) } else { e.pick_tool(.Some(.Arrow)) }
+        'c' => if e.sel is .Some(r) && shot.average_color(e.doc.base(), r) is .Some(q) { e.copy_color(q, cfg) }
+        'q' => if e.sel is .Some(r) { e.zoom = std.f64.max(e.zoom, 8.0); e.fitted = false; e.center(r.x, r.y, 0.0) }
+        'w' => if e.sel is .Some(r) { e.zoom = std.f64.max(e.zoom, 8.0); e.fitted = false; e.center(r.right(), r.bottom(), 0.0) }
+        '[' | ']' | '{' | '}' => if e.sel is .Some(r) {
+            let k = if sym == '{' || sym == '}' { 10.0 } else { 1.0 }
+            e.sel = .Some(shot.grow(r, k).intersect(e.doc.now.crop))
+        }
+        _ => {}
+    }
+    .None
+}
+
+/// Typing into a label. False leaves the key to the usual shortcuts.
+priv fn Editor.type_key(mut e: Editor, sym: u64, typed: str) -> bool {
+    let .Some(i) = e.doc.index_of(e.typing) else { return false }
+    match sym {
+        K_ESC => e.finish_typing()
+        K_RETURN | K_ENTER => e.doc.now.objects[i].text.push("\n")
+        K_BACK => {
+            let n = e.doc.now.objects[i].text.len()
+            if n > 0 {
+                let at = e.doc.now.objects[i].text.floor_char_boundary(n - 1)
+                let kept: str = e.doc.now.objects[i].text[0..at].clone()
+                e.doc.now.objects[i].text = move kept
+            }
+        }
+        _ => {
+            if typed.is_empty() { return true }
+            e.doc.now.objects[i].text.push(typed)
+        }
+    }
+    e.touch()
+    true
+}
+
+/// Adds pasted text to the label being typed. False when nothing is being typed.
+pub fn Editor.paste_text(mut e: Editor, s: str) -> bool {
+    let .Some(i) = e.doc.index_of(e.typing) else { return false }
+    e.doc.now.objects[i].text.push(s)
+    e.touch()
+    true
+}
+
+pub fn Editor.is_typing(e: Editor) -> bool { e.typing != 0 }
+
+/// Drops a picture onto the canvas as a movable overlay.
+pub fn Editor.add_overlay(mut e: Editor, move im: svg.Canvas) {
+    let w = im.width.to_f64()
+    let h = im.height.to_f64()
+    e.doc.checkpoint()
+    let value = e.doc.store(move im)
+    let r = e.doc.now.crop
+    let x = std.f64.round(r.x + (r.w - w) / 2.0)
+    let y = std.f64.round(r.y + (r.h - h) / 2.0)
+    e.sel = .None
+    e.tool = .None
+    e.picked = e.doc.add(shot.Object { id: 0, kind: .Overlay, x0: x, y0: y, x1: x + w, y1: y + h, value })
+    e.touch()
+}
+
+/// Pastes the last copied annotation. False when there is none.
+pub fn Editor.paste_object(mut e: Editor) -> bool {
+    let .Some(o) = e.held.clone() else { return false }
+    o.move_by(16.0, 16.0)
+    e.held = .Some(o.clone())
+    e.doc.checkpoint()
+    e.picked = e.doc.add(move o)
+    e.touch()
+    true
+}
+
+pub fn Editor.forget_object(mut e: Editor) { e.held = .None }
+
+priv fn Editor.on_ctrl_key(mut e: Editor, sym: u64, shift: bool, f: shot.Font, mut cfg: Config) -> Act {
+    if arrow_of(sym) is .Some(d) {
+        if e.sel is .Some(r) {
+            let k = if shift { 10.0 } else { 1.0 }
+            let q = shot.Rect { w: std.f64.max(r.w + d.0 * k, 1.0), h: std.f64.max(r.h + d.1 * k, 1.0), ..r }
+            e.sel = .Some(q.intersect(e.doc.now.crop))
+        }
+        return .None
+    }
+    match sym {
+        'z' => return e.perform(if shift { .Redo } else { .Undo }, f, mut cfg)
+        'y' => return e.perform(.Redo, f, mut cfg)
+        'c' => {
+            if !shift && e.typing == 0 && e.doc.index_of(e.picked) is .Some(i) {
+                e.held = .Some(e.doc.now.objects[i].clone())
+                e.say = "Copied annotation"
+                return .None
+            }
+            return .Copy
+        }
+        'v' => return if shift { .Run(.Clipboard) } else { .PasteImage }
+        'd' => if e.picked != 0 { e.doc.checkpoint(); e.picked = e.doc.duplicate(e.picked, 16.0, 16.0); e.touch() }
+        's' => return if shift { .SaveAs } else { .Save }
+        'e' => return .Upload
+        'o' => return if shift { .OpenFile } else { .Scan }
+        'p' => if shift { return .Print }
+        'r' => return e.perform(if shift { .Rasterize } else { .Reroll }, f, mut cfg)
+        'w' => return .Hide
+        '0' => return e.perform(.ZoomFull, f, mut cfg)
+        '1' => return e.perform(.ZoomFit, f, mut cfg)
+        '2' => if e.sel is .Some(r) { e.zoom_to(r) }
+        '=' | '+' => return e.perform(.ZoomIn, f, mut cfg)
+        '-' => return e.perform(.ZoomOut, f, mut cfg)
+        K_RETURN | K_ENTER => {
+            if e.typing != 0 { e.finish_typing(); return .None }
+            if e.doc.index_of(e.picked) is .Some(i) && e.doc.now.objects[i].kind is .Ruler {
+                e.doc.checkpoint()
+                e.doc.now.objects[i].kind = .Arrow
+                e.doc.now.objects[i].style.head = .Double
+                e.touch()
+                return .None
+            }
+            return e.perform(.Cap, f, mut cfg)
+        }
+        _ => {}
+    }
+    .None
+}

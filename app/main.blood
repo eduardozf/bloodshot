@@ -1,0 +1,141 @@
+namespace bloodshot
+
+priv const HELP: str = "Bloodshot takes, marks up and shares screenshots.
+
+  bloodshot                     start, or open the menu if it's running
+  bloodshot COMMAND             run one command
+  bloodshot FILE                open a picture
+
+Commands
+  area  fullscreen  window  any-window  scrolling  repeat  delayed  append
+  ocr  clipboard  show  previous  next  settings  quit
+
+  grab/area?then=copy,save      say what happens next: copy, save, edit, pin, thumbnail
+  grab/delayed=5                wait five seconds
+  grab/scrolling/reverse        scroll upwards
+
+Every command also works as a link, such as bloodshot://grab/area
+"
+
+/// The least time between two frames. Some mice report a thousand moves a second, more than any
+/// screen shows.
+priv const FRAME: u64 = 8_000_000
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { Xlib, XCallbacks, Polling, Memory, Bus, std.Unsafe } { run() } }
+}
+
+priv fn run() -> u8 needs { Desktop, XCallbacks, std.sys.Stdio } {
+    let args = std.os.args()
+    let word = ""
+    if args.len() > 0 { word = args[0].clone() }
+    if word == "--help" || word == "-h" {
+        print_out(HELP)
+        return 0
+    }
+    if word == "--version" {
+        print_out("bloodshot 0.1.0\n")
+        return 0
+    }
+    let command = to_command(word)
+    if command.is_empty() && !word.is_empty() {
+        std.sys.Stdio.eprintln("bloodshot: “$word” is not a command or a file. Try --help.")
+        return 2
+    }
+    let .Some(d) = Xlib.open_display(.None) else {
+        std.sys.Stdio.eprintln("bloodshot: no display. It needs X11, or XWayland in a Wayland session.")
+        return 1
+    }
+    // A shortcut starts a whole process, so handing over comes before any other work.
+    if hand_over(d, if command.is_empty() { "menu" } else { command }) || command == "quit" {
+        let _ = Xlib.close_display(d)
+        return 0
+    }
+    let c = Conn.open(d)
+    let .Some(f) = load_font() else {
+        std.sys.Stdio.eprintln("bloodshot: no TrueType font found. Install one such as fonts-dejavu-core.")
+        return 1
+    }
+    let app = App.new(c, move f)
+    if !command.is_empty() { app.command(command) }
+    else if !app.has_tray() {
+        let k = if on_wayland() { "" } else { app.shortcut() }
+        app.say(if k.is_empty() { "Bloodshot is running" } else { "Bloodshot is running. Press ${pretty_keys(k)} to capture." }, "Settings", .Run(.Settings))
+    }
+    let _ = app.park()
+    let ev = Event.new()
+    let drawn: u64 = 0
+    while !app.quit {
+        let ms = app.tick()
+        let now = std.sys.Clock.now()
+        if now >= drawn + FRAME { if app.draw() { drawn = now } }
+        else { ms = std.num.min(ms, ((drawn + FRAME - now) / 1_000_000).to_i32() + 1) }
+        if app.quit { break }
+        if c.wait(mut ev, ms) {
+            app.handle(ev)
+            // Take everything that's queued before drawing, so dragging never lags behind.
+            while !app.quit && Xlib.pending(c.d) > 0 && c.wait(mut ev, 0) { app.handle(ev) }
+        }
+    }
+    app.close()
+    0
+}
+
+/// Gives a command to the copy that's already running, if there is one.
+priv fn hand_over(d: Display, command: str) -> bool needs { Xlib } {
+    let running = Xlib.get_owner(d, intern(d, "_BLOODSHOT_S${Xlib.default_screen(d)}"))
+    if running == 0 { return false }
+    let b = std.bytes.of_str("$command\n")
+    let _ = Xlib.change_property(d, running, intern(d, "BLOODSHOT_COMMAND"), intern(d, "UTF8_STRING"), 8, 2, b.view_of(), b.len().to_i32())
+    let _ = Xlib.sync(d, 0)
+    true
+}
+
+priv fn print_out(s: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(s)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Turns the first argument into a command: a short name, a link, or a file to open.
+priv fn to_command(word: str) -> str needs { std.sys.Fs } {
+    if word.is_empty() { return "" }
+    match word {
+        "area" | "fullscreen" | "window" | "any-window" | "scrolling" | "repeat" | "delayed" | "append" => return "grab/$word"
+        "clipboard" => return "load/clipboard"
+        "previous" | "next" | "open" => return "run/$word"
+        _ => {}
+    }
+    let ok = try { let _ = shot.Command.parse(word)?; true } catch { shot.CommandError.Unknown => false }
+    if ok { return word.clone() }
+    // File managers may pass a link rather than a path.
+    if path_of_uri(word) is .Some(p) { return if std.sys.Fs.exists(p) ?? false { "load/file/$p" } else { "" } }
+    if std.sys.Fs.exists(word) ?? false { return "load/file/${std.sys.Fs.resolve(word) ?? word.clone()}" }
+    ""
+}
+
+/// Inter, which is installed next to the program. Without it the desktop's own sans-serif when that
+/// is TrueType, or else a common one.
+priv fn load_font() -> Option<shot.Font> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var("BLOODSHOT_FONT") is .Some(p) && read_font(p) is .Some(f) { return .Some(move f) }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if data.is_empty() { data = "$home/.local/share" }
+    for d in [data, "/usr/local/share", "/usr/share"] {
+        if read_font("$d/bloodshot/Inter-Medium.ttf") is .Some(f) { return .Some(move f) }
+    }
+    let cmd = std.sys.command("fc-match")
+    std.sys.arg(mut cmd, "-f")
+    std.sys.arg(mut cmd, "%{file}")
+    std.sys.arg(mut cmd, "sans-serif:fontformat=TrueType:variable=false")
+    let found = try { std.sys.Process.run(cmd)?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
+    if !found.is_empty() && read_font(found) is .Some(f) { return .Some(move f) }
+    for p in ["truetype/dejavu/DejaVuSans.ttf", "truetype/liberation/LiberationSans-Regular.ttf", "TTF/DejaVuSans.ttf", "dejavu-sans-fonts/DejaVuSans.ttf", "liberation-sans/LiberationSans-Regular.ttf", "truetype/noto/NotoSans-Regular.ttf", "noto/NotoSans-Regular.ttf"] {
+        if read_font("/usr/share/fonts/$p") is .Some(f) { return .Some(move f) }
+    }
+    .None
+}
+
+priv fn read_font(path: str) -> Option<shot.Font> needs { std.sys.Fs } {
+    let b = std.sys.Fs.read(path) ?? []
+    if b.is_empty() { return .None }
+    try { .Some(shot.Font.parse(move b)?) } catch { _ => .None }
+}

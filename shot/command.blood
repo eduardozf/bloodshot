@@ -1,0 +1,124 @@
+namespace shot
+
+@derive(Copy, Eq, Show)
+pub enum Grab { Fullscreen, Area, Window, AnyWindow, Repeat, Append, Scrolling { up: bool }, Delayed { seconds: u64 } }
+
+@derive(Copy, Eq, Show)
+pub enum After { Copy, Save, Edit, Pin, Thumbnail }
+
+/// What the program was asked to do, by a hotkey, the command line or a `bloodshot://` link.
+@derive(Eq)
+pub enum Command {
+    Capture { grab: Grab, then: Vec<After> }
+    Ocr
+    Show
+    LoadClipboard
+    LoadFile(str)
+    Settings
+    Uploads
+    Quit
+}
+
+@derive(Copy, Eq, Show)
+pub enum CommandError { Unknown }
+
+priv fn parse_after(s: str) -> Vec<After> fails { CommandError } {
+    let out: Vec<After> = []
+    for word in s.split(",") {
+        out.push(match word {
+            "copy" => After.Copy
+            "save" => After.Save
+            "edit" => After.Edit
+            "pin" => After.Pin
+            "thumbnail" => After.Thumbnail
+            _ => fail .Unknown
+        })
+    }
+    move out
+}
+
+/// Parses `grab/area?then=copy,pin`, with or without the `bloodshot://` in front.
+pub fn Command.parse(text: str) -> Command fails { CommandError } {
+    let t: str = if text.starts_with("bloodshot://") { text[12..].clone() } else { text.clone() }
+    let q = t.find("?") ?? t.len()
+    let path: str = t[0..q].clone()
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let then: Vec<After> = []
+    if q < t.len() {
+        let query: str = t[q + 1..].clone()
+        for part in query.split("&") {
+            if part.starts_with("then=") { then = parse_after(part[5..].clone())? }
+        }
+    }
+    match path {
+        "show" => return .Show
+        "ocr" => return .Ocr
+        "load/clipboard" => return .LoadClipboard
+        "settings" => return .Settings
+        "uploads" => return .Uploads
+        "quit" => return .Quit
+        _ => {}
+    }
+    if path.starts_with("load/file/") && path.len() > 10 { return .LoadFile(path[10..].clone()) }
+    let grab: Grab = match path {
+        "grab/fullscreen" => .Fullscreen
+        "grab/area" => .Area
+        "grab/window" => .Window
+        "grab/any-window" => .AnyWindow
+        "grab/repeat" => .Repeat
+        "grab/append" => .Append
+        "grab/scrolling" => .Scrolling { up: false }
+        "grab/scrolling/reverse" => .Scrolling { up: true }
+        "grab/delayed" => .Delayed { seconds: 3 }
+        _ => {
+            if !path.starts_with("grab/delayed=") { fail .Unknown }
+            let n = std.num.parse_u64(path[13..].clone()) ?? 0
+            if n == 0 || n > 3600 { fail .Unknown }
+            Grab.Delayed { seconds: n }
+        }
+    }
+    .Capture { grab, then: move then }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stamp { pub year: u64, pub month: u64, pub day: u64, pub hour: u64, pub minute: u64, pub second: u64 }
+
+priv fn pad2(v: u64) -> str { if v < 10 { "0$v" } else { "$v" } }
+
+/// Fills a filename template: {date} {time} {year} {month} {day} {hour} {minute} {second} {w} {h} {n}.
+/// Anything a filename can't hold becomes a dash.
+pub fn file_name(template: str, t: Stamp, w: u64, h: u64, n: u64) -> str {
+    let s = template
+        .replace("{date}", "${t.year}-${pad2(t.month)}-${pad2(t.day)}")
+        .replace("{time}", "${pad2(t.hour)}.${pad2(t.minute)}.${pad2(t.second)}")
+        .replace("{year}", "${t.year}")
+        .replace("{month}", pad2(t.month))
+        .replace("{day}", pad2(t.day))
+        .replace("{hour}", pad2(t.hour))
+        .replace("{minute}", pad2(t.minute))
+        .replace("{second}", pad2(t.second))
+        .replace("{w}", "$w")
+        .replace("{h}", "$h")
+        .replace("{n}", "$n")
+        .replace("/", "-")
+        .replace("\n", " ")
+    let name = s.trim()
+    if name.is_empty() || name == "." || name == ".." { "Capture" } else { name.clone() }
+}
+
+/// Whether a picture is mostly flat colour, so PNG suits it better than JPEG.
+pub fn prefers_png(c: svg.Canvas) -> bool {
+    let flat: u64 = 0
+    let seen: u64 = 0
+    let step = std.num.max(c.width * c.height / 40_000, 1)
+    let i: u64 = 0
+    let n = c.width * c.height
+    while i + 1 < n {
+        let a = std.bytes.load_u32_le(c.pixels.view_of(), i * 4)
+        if a >> 24 != 255 { return true }
+        if a == std.bytes.load_u32_le(c.pixels.view_of(), i * 4 + 4) { flat += 1 }
+        seen += 1
+        i += step
+    }
+    seen == 0 || flat * 100 / seen >= 45
+}

@@ -1,0 +1,70 @@
+namespace shot
+
+/// The first rows of a PNG file that may still be being written, or none while they aren't there.
+/// Only for the kind desktops write: eight bits a colour, not interlaced.
+pub fn top_rows(png: [u8], rows: u64) -> Option<svg.Canvas> {
+    if png.len() < 33 || png[0..8] != b"\x89PNG\r\n\x1a\n" || png[12..16] != b"IHDR" { return .None }
+    let w = big(png, 16)
+    let h = big(png, 20)
+    let per: u64 = if png[25] == 2 { 3 } else if png[25] == 6 { 4 } else { return .None }
+    if png[24] != 8 || png[28] != 0 || w == 0 || w > 60_000 || rows == 0 || rows > h { return .None }
+    let packed: Vec<u8> = []
+    let at: u64 = 8
+    while at + 8 <= png.len() {
+        let n = big(png, at)
+        let end = std.num.min(at + 8 + n, png.len())
+        if png[at + 4..at + 8] == b"IDAT" { packed.push_bytes(png[at + 8..end]) }
+        at += n + 12
+    }
+    let row = w * per
+    let need = rows * (row + 1)
+    let raw: Vec<u8> = []
+    let got = try { std.compress.deflate.inflate_zlib_prefix_into(packed.view_of(), std.compress.deflate.Options { max_out: need }, mut raw)? } catch { _ => return .None }
+    if raw.len() != need { return .None }
+    let _ = got
+    let out = Vec.filled<u8>(w * rows * 4, 255)
+    for y in 0..rows {
+        let from = y * (row + 1)
+        if raw[from] > 4 { return .None }
+        plain_row(mut raw.items.slice_mut(0, need), from, if y == 0 { .None } else { .Some(from - row - 1) }, row, per)
+        for x in 0..w { for k in 0..per { out[(y * w + x) * 4 + k] = raw[from + 1 + x * per + k] } }
+    }
+    .Some(svg.Canvas { width: w, height: rows, pixels: move out })
+}
+
+/// Undoes one row's filter, given where the row above starts.
+@overflow(wrap)
+priv fn plain_row(mut raw: [u8], from: u64, above: Option<u64>, row: u64, per: u64) {
+    let kind = raw[from]
+    for i in 1..row + 1 {
+        let left: i32 = if i > per { raw[from + i - per].to_i32() } else { 0 }
+        let up: i32 = if above is .Some(a) { raw[a + i].to_i32() } else { 0 }
+        let add = match kind {
+            1 => left
+            2 => up
+            3 => (left + up) / 2
+            4 => {
+                let corner: i32 = if above is .Some(a) && i > per { raw[a + i - per].to_i32() } else { 0 }
+                let p = left + up - corner
+                let (dl, du, dc) = (apart(p, left), apart(p, up), apart(p, corner))
+                if dl <= du && dl <= dc { left } else if du <= dc { up } else { corner }
+            }
+            _ => 0
+        }
+        raw[from + i] = (raw[from + i].to_i32() + add & 255).to_u8()
+    }
+}
+
+priv fn apart(a: i32, b: i32) -> i32 { if a > b { a - b } else { b - a } }
+
+priv fn big(b: [u8], at: u64) -> u64 { b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64() }
+
+/// The screen's own pixels, blue first with a spare byte, as a canvas.
+pub fn from_screen(px: [u8], w: u64, h: u64) -> svg.Canvas {
+    let out = Vec.filled<u8>(px.len(), 0)
+    for i in 0..px.len() / 4 {
+        let v = std.bytes.load_u32_le(px, i * 4)
+        std.bytes.store_u32_le(mut out.items, i * 4, 0xFF000000 | v & 0xFF00 | v >> 16 & 0xFF | v << 16 & 0xFF0000)
+    }
+    svg.Canvas { width: w, height: h, pixels: move out }
+}

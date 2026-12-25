@@ -1,0 +1,260 @@
+namespace shot
+
+/// A TrueType font read straight from its bytes. Glyphs come out as vector outlines, so text is
+/// drawn, scaled and exported by the same rasteriser as every other annotation.
+/// Reads outside the file answer zero, so a damaged font draws wrong glyphs instead of trapping.
+pub struct Font {
+    priv data: Vec<u8>
+    priv glyf: u64
+    priv loca: u64
+    priv hmtx: u64
+    priv cmap: u64
+    priv cmap_format: u16
+    priv long_loca: bool
+    priv glyphs: u64
+    priv h_metrics: u64
+    pub upem: f64
+    pub ascent: f64
+    pub descent: f64
+}
+
+@derive(Copy, Eq, Show)
+pub enum FontError { NotTrueType }
+
+priv const MAX_COMPOSITE_DEPTH: u64 = 6
+
+priv fn be16(d: [u8], at: u64) -> u64 {
+    if at + 2 > d.len() { return 0 }
+    d[at].to_u64() << 8 | d[at + 1].to_u64()
+}
+priv fn be32(d: [u8], at: u64) -> u64 { be16(d, at) << 16 | be16(d, at + 2) }
+priv fn sbe16(d: [u8], at: u64) -> i64 {
+    let v = be16(d, at).to_i64()
+    if v >= 32768 { v - 65536 } else { v }
+}
+
+priv fn table(d: [u8], base: u64, tag: str) -> u64 {
+    for i in 0..be16(d, base + 4) {
+        let rec = base + 12 + i * 16
+        if rec + 16 <= d.len() && d[rec..rec + 4].eq(std.bytes.of_str(tag).view_of()) { return be32(d, rec + 8) }
+    }
+    0
+}
+
+pub fn Font.parse(move data: Vec<u8>) -> Font fails { FontError } {
+    let d = data.view_of()
+    let base = if be32(d, 0) == 0x74746366 { be32(d, 12) } else { 0 }
+    let head = table(d, base, "head")
+    let hhea = table(d, base, "hhea")
+    let maxp = table(d, base, "maxp")
+    let glyf = table(d, base, "glyf")
+    let loca = table(d, base, "loca")
+    let hmtx = table(d, base, "hmtx")
+    let cm = table(d, base, "cmap")
+    if head == 0 || hhea == 0 || maxp == 0 || glyf == 0 || loca == 0 || hmtx == 0 || cm == 0 { fail .NotTrueType }
+    let best: u64 = 0
+    let best_format: u16 = 0
+    for i in 0..be16(d, cm + 2) {
+        let sub = cm + be32(d, cm + 4 + i * 8 + 4)
+        let f = be16(d, sub).to_u16()
+        if f == 12 || f == 4 && best_format != 12 {
+            best = sub
+            best_format = f
+        }
+    }
+    let upem = be16(d, head + 18)
+    if best == 0 || upem == 0 { fail .NotTrueType }
+    let long_loca = be16(d, head + 50) != 0
+    let glyphs = be16(d, maxp + 4)
+    let h_metrics = be16(d, hhea + 34)
+    let ascent = sbe16(d, hhea + 4).to_f64()
+    let descent = -sbe16(d, hhea + 6).to_f64()
+    Font { data: move data, glyf, loca, hmtx, cmap: best, cmap_format: best_format, long_loca, glyphs, h_metrics, upem: upem.to_f64(), ascent, descent }
+}
+
+pub fn Font.glyph(f: Font, cp: u32) -> u64 {
+    let d = f.data.view_of()
+    let c = cp.to_u64()
+    if f.cmap_format == 12 {
+        let n = be32(d, f.cmap + 12)
+        let lo: u64 = 0
+        let hi = n
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let g = f.cmap + 16 + mid * 12
+            if c < be32(d, g) { hi = mid }
+            else if c > be32(d, g + 4) { lo = mid + 1 }
+            else { return be32(d, g + 8) + c - be32(d, g) }
+        }
+        return 0
+    }
+    if c > 0xFFFF { return 0 }
+    let seg = be16(d, f.cmap + 6)
+    let ends = f.cmap + 14
+    for i in 0..seg / 2 {
+        if c <= be16(d, ends + i * 2) {
+            let start = be16(d, ends + seg + 2 + i * 2)
+            if c < start { return 0 }
+            let delta = be16(d, ends + seg * 2 + 2 + i * 2)
+            let range_at = ends + seg * 3 + 2 + i * 2
+            let range = be16(d, range_at)
+            if range == 0 { return (c + delta) & 0xFFFF }
+            let g = be16(d, range_at + range + (c - start) * 2)
+            return if g == 0 { 0 } else { (g + delta) & 0xFFFF }
+        }
+    }
+    0
+}
+
+/// Advance width in font units.
+pub fn Font.advance(f: Font, glyph: u64) -> f64 {
+    if f.h_metrics == 0 { return 0.0 }
+    let i = if glyph < f.h_metrics { glyph } else { f.h_metrics - 1 }
+    be16(f.data.view_of(), f.hmtx + i * 4).to_f64()
+}
+
+pub fn Font.width(f: Font, text: str, size: f64) -> f64 {
+    let total = 0.0
+    for c in text.chars() { total += f.advance(f.glyph(c)) }
+    total * size / f.upem
+}
+
+/// Appends `text` to `out` with its baseline starting at (`x`, `y`). Returns the pen's end x.
+pub fn Font.outline(f: Font, text: str, size: f64, x: f64, y: f64, mut out: svg.PathBuf) -> f64 {
+    let scale = size / f.upem
+    let pen = x
+    for c in text.chars() {
+        let g = f.glyph(c)
+        f.glyph_outline(g, svg.Transform { a: scale, b: 0.0, c: 0.0, d: -scale, e: pen, f: y }, 0, mut out)
+        pen += f.advance(g) * scale
+    }
+    pen
+}
+
+priv fn Font.glyph_outline(f: Font, glyph: u64, tf: svg.Transform, depth: u64, mut out: svg.PathBuf) {
+    if glyph >= f.glyphs || depth > MAX_COMPOSITE_DEPTH { return }
+    let d = f.data.view_of()
+    let from = if f.long_loca { be32(d, f.loca + glyph * 4) } else { be16(d, f.loca + glyph * 2) * 2 }
+    let to = if f.long_loca { be32(d, f.loca + glyph * 4 + 4) } else { be16(d, f.loca + glyph * 2 + 2) * 2 }
+    if to <= from { return }
+    let at = f.glyf + from
+    let contours = sbe16(d, at)
+    if contours >= 0 { simple_outline(d, at, contours.to_u64(), tf, mut out) } else { f.composite_outline(at + 10, tf, depth, mut out) }
+}
+
+priv fn f2dot14(d: [u8], at: u64) -> f64 { sbe16(d, at).to_f64() / 16384.0 }
+priv fn s8(v: u8) -> i64 { if v >= 128 { v.to_i64() - 256 } else { v.to_i64() } }
+
+priv fn Font.composite_outline(f: Font, start: u64, tf: svg.Transform, depth: u64, mut out: svg.PathBuf) {
+    let d = f.data.view_of()
+    let p = start
+    for _ in 0..64u64 {
+        if p + 4 > d.len() { return }
+        let flags = be16(d, p)
+        let glyph = be16(d, p + 2)
+        p += 4
+        let dx = 0.0
+        let dy = 0.0
+        if flags & 1 != 0 {
+            if flags & 2 != 0 { dx = sbe16(d, p).to_f64(); dy = sbe16(d, p + 2).to_f64() }
+            p += 4
+        } else {
+            if flags & 2 != 0 && p + 2 <= d.len() { dx = s8(d[p]).to_f64(); dy = s8(d[p + 1]).to_f64() }
+            p += 2
+        }
+        let m = svg.Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: dx, f: dy }
+        if flags & 8 != 0 {
+            m.a = f2dot14(d, p)
+            m.d = m.a
+            p += 2
+        } else if flags & 64 != 0 {
+            m.a = f2dot14(d, p)
+            m.d = f2dot14(d, p + 2)
+            p += 4
+        } else if flags & 128 != 0 {
+            m.a = f2dot14(d, p)
+            m.b = f2dot14(d, p + 2)
+            m.c = f2dot14(d, p + 4)
+            m.d = f2dot14(d, p + 6)
+            p += 8
+        }
+        f.glyph_outline(glyph, svg.tf_mul(tf, m), depth + 1, mut out)
+        if flags & 32 == 0 { return }
+    }
+}
+
+@derive(Copy)
+priv struct GlyphPoint { x: f64, y: f64, on: bool }
+
+priv fn simple_outline(d: [u8], at: u64, contours: u64, tf: svg.Transform, mut out: svg.PathBuf) {
+    if contours == 0 { return }
+    let ends = at + 10
+    let count = be16(d, ends + contours * 2 - 2) + 1
+    let p = ends + contours * 2
+    p += 2 + be16(d, p)
+    let flags: Vec<u8> = Vec.with_capacity(count)
+    while flags.len() < count {
+        if p >= d.len() { return }
+        let fl = d[p]
+        p += 1
+        flags.push(fl)
+        if fl & 8 != 0 {
+            if p >= d.len() { return }
+            for _ in 0..d[p] { if flags.len() < count { flags.push(fl) } }
+            p += 1
+        }
+    }
+    let xs: Vec<f64> = Vec.with_capacity(count)
+    p = read_axis(d, p, flags.view_of(), 2, 16, mut xs)
+    let ys: Vec<f64> = Vec.with_capacity(count)
+    let _ = read_axis(d, p, flags.view_of(), 4, 32, mut ys)
+    let first: u64 = 0
+    for c in 0..contours {
+        let last = be16(d, ends + c * 2)
+        if last >= count || last < first { return }
+        let pts: Vec<GlyphPoint> = Vec.with_capacity(last - first + 1)
+        for i in first..=last {
+            let q = tf.apply(xs[i], ys[i])
+            pts.push(GlyphPoint { x: q.x, y: q.y, on: flags[i] & 1 != 0 })
+        }
+        contour_path(pts.view_of(), mut out)
+        first = last + 1
+    }
+}
+
+priv fn read_axis(d: [u8], start: u64, flags: [u8], short: u8, same: u8, mut out: Vec<f64>) -> u64 {
+    let p = start
+    let v: i64 = 0
+    for fl in flags {
+        if fl & short != 0 {
+            let delta = if p < d.len() { d[p].to_i64() } else { 0 }
+            v += if fl & same != 0 { delta } else { -delta }
+            p += 1
+        } else if fl & same == 0 {
+            v += sbe16(d, p)
+            p += 2
+        }
+        out.push(v.to_f64())
+    }
+    p
+}
+
+priv fn contour_path(pts: [GlyphPoint], mut out: svg.PathBuf) {
+    let n = pts.len()
+    if n < 2 { return }
+    let a = pts[0]
+    let z = pts[n - 1]
+    let (sx, sy) = if a.on { (a.x, a.y) } else if z.on { (z.x, z.y) } else { ((a.x + z.x) / 2.0, (a.y + z.y) / 2.0) }
+    out.move_to(sx, sy)
+    let from: u64 = if a.on { 1 } else { 0 }
+    for i in from..n {
+        let q = pts[i]
+        if q.on {
+            if i == 0 || pts[i - 1].on { out.line_to(q.x, q.y) }
+            continue
+        }
+        let nx = if i + 1 < n { pts[i + 1] } else { GlyphPoint { x: sx, y: sy, on: true } }
+        if nx.on { out.quad_to(q.x, q.y, nx.x, nx.y) } else { out.quad_to(q.x, q.y, (q.x + nx.x) / 2.0, (q.y + nx.y) / 2.0) }
+    }
+    out.close()
+}

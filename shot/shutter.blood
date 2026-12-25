@@ -1,0 +1,43 @@
+namespace shot
+
+priv const RATE: u64 = 44_100
+
+/// The sound of a capture, as a WAV file: a camera's two soft clicks and a short, quiet note.
+pub fn shutter() -> Vec<u8> {
+    let count = RATE * 3 / 10
+    let out: Vec<u8> = []
+    out.push_bytes(b"RIFF")
+    push_small(mut out, 36 + count * 4, 4)
+    out.push_bytes(b"WAVEfmt ")
+    // Plain samples, 16 bits each, the same left and right.
+    for (v, bytes) in [(16u64, 4u64), (1, 2), (2, 2), (RATE, 4), (RATE * 4, 4), (4, 2), (16, 2)] { push_small(mut out, v, bytes) }
+    out.push_bytes(b"data")
+    push_small(mut out, count * 4, 4)
+    let seed: u64 = 7
+    let dull = 0.0
+    let duller = 0.0
+    for i in 0..count {
+        let t = i.to_f64() / RATE.to_f64()
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+        let noise = seed.to_f64() / 1_073_741_824.0 - 1.0
+        // Without its lowest and highest parts, noise sounds like something small and light.
+        dull += (noise - dull) * 0.45
+        duller += (dull - duller) * 0.08
+        let hiss = dull - duller
+        let open = hiss * ring(t, 0.005) * 0.55 + tone(t, 210.0) * ring(t, 0.014) * 0.22
+        let u = t - 0.065
+        let shut = hiss * ring(u, 0.008) * 0.42 + tone(u, 290.0) * ring(u, 0.016) * 0.18
+        let note = (tone(u, 1318.5) + tone(u, 1975.5) * 0.45) * ring(u, 0.045) * 0.07
+        // The last bit fades to nothing, so the end doesn't click.
+        let end = std.f64.clamp((0.3 - t) / 0.03, 0.0, 1.0)
+        let v = std.f64.round(std.f64.clamp((open + shut + note) * end, -1.0, 1.0) * 32_767.0).to_i32()
+        for _side in 0..2u64 { push_small(mut out, (if v < 0 { v + 65_536 } else { v }).to_u64(), 2) }
+    }
+    move out
+}
+
+/// How loud something struck at 0 still is after `t` seconds. It takes 1 ms to begin.
+priv fn ring(t: f64, fade: f64) -> f64 { if t <= 0.0 { 0.0 } else { std.f64.min(t / 0.001, 1.0) * std.f64.exp(-t / fade) } }
+priv fn tone(t: f64, pitch: f64) -> f64 { std.f64.sin(t * pitch * 6.283185307179586) }
+
+priv fn push_small(mut out: Vec<u8>, v: u64, bytes: u64) { for k in 0..bytes { out.push((v >> (k * 8) & 255).to_u8()) } }

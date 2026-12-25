@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests, build and install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - run: .github/setup.sh
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood test --all-reaching
+      - name: Build the release package
+        run: .github/package.sh
+      - name: Install it without Blood, and remove it
+        run: |
+          export HOME=$RUNNER_TEMP/home PATH=/usr/bin:/bin
+          mkdir -p "$HOME"
+          cd build/bloodshot-linux-x86_64
+          ./install.sh --autostart
+          "$HOME/.local/bin/bloodshot" --version
+          ./install.sh --remove
+          test ! -e "$HOME/.local/bin/bloodshot"
+
+  desktop:
+    name: The real program on X11 and Sway
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - run: >-
+          .github/setup.sh xvfb openbox xdotool xclip imagemagick xterm tesseract-ocr zbar-tools qrencode
+          picom stalonetray sway xwayland grim foot dbus-x11 x11-utils python3-xlib python3-dbus python3-gi
+      - run: .github/package.sh
+      - run: e2e/run.sh capture read share editor windows
+      - if: always()
+        run: e2e/run.sh drag wayland keys fuzz

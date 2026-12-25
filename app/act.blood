@@ -1,0 +1,87 @@
+namespace bloodshot
+
+/// Everything a click or a key can ask for.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    None
+    /// A click that landed on chrome and must not reach the picture.
+    Nothing
+    Tool(shot.Kind)
+    SelectTool
+    More
+    Copy, Save, SaveAs, Pin, Upload, Scan, Print, Hide, Undo, Redo, OpenFile, PasteImage
+    Color(u64)
+    /// Set by a key, or by dragging the slider, which is `Grab` until it's known where to.
+    Turn(Knob, f64)
+    Grab(Knob)
+    NextFill, NextHead, NextBlur, Sketch, Cap, Back, Tail, Reroll
+    Measure { vertical: bool }
+    ShowBackdrop
+    Backdrop(shot.Backdrop)
+    ShowSize
+    Scale(u8)
+    Rotate { clockwise: bool }
+    ResetCrop, Rasterize, Crop, EraseSelection, BlurSelection, Tighten
+    ZoomFit, ZoomFull, ZoomIn, ZoomOut
+    NextFormat, NextContrast
+    Opacity
+    Delete
+    // The thumbnail and pins.
+    Edit, Dismiss, DragOut
+    // The tray menu.
+    Run(Quick)
+    /// GNOME loads our extension only as a session begins.
+    LogOut
+    // Settings.
+    Page(u8)
+    Flip(Flag)
+    Cycle(Choice)
+    Field(Setting)
+    Record(u8)
+    CopyLink(u64)
+    ForgetLink(u64)
+}
+
+/// What a slider sets.
+@derive(Copy, Eq, Show)
+pub enum Knob { Size, Shade, Padding, Radius, Shadow, Threshold }
+
+/// The least and the most a slider goes to.
+pub fn Knob.range(k: Knob) -> (f64, f64) {
+    match k { .Size | .Shade => (1.0, 9.0), .Padding => (0.0, 144.0), .Radius => (0.0, 32.0), .Shadow => (0.0, 0.8), .Threshold => (0.0, 80.0) }
+}
+
+/// Commands offered in the menu and bindable to shortcuts, in menu order.
+@derive(Copy, Eq, Show)
+pub enum Quick { Area, Fullscreen, Window, AnyWindow, Scrolling, Repeat, Delayed, Append, Ocr, Clipboard, Open, Show, Previous, Next, Settings, Quit }
+
+pub const BINDABLE: [Quick; 11] = [.Area, .Fullscreen, .Window, .AnyWindow, .Scrolling, .Repeat, .Delayed, .Append, .Ocr, .Clipboard, .Show]
+
+pub fn Quick.label(q: Quick) -> str {
+    match q {
+        .Area => "Capture area", .Fullscreen => "Capture screen", .Window => "Capture active window"
+        .AnyWindow => "Pick a window", .Scrolling => "Scrolling capture", .Repeat => "Repeat last area"
+        .Delayed => "Capture in 3 seconds", .Append => "Add to the last capture", .Ocr => "Copy text or QR code"
+        .Clipboard => "Open image from clipboard", .Open => "Open image file…", .Show => "Show last capture"
+        .Previous => "Previous capture", .Next => "Next capture", .Settings => "Settings…", .Quit => "Quit Bloodshot"
+    }
+}
+
+/// The config key of its shortcut.
+pub fn Quick.key(q: Quick) -> str {
+    match q {
+        .Area => "area", .Fullscreen => "fullscreen", .Window => "window", .AnyWindow => "any-window", .Scrolling => "scrolling"
+        .Repeat => "repeat", .Delayed => "delayed", .Append => "append", .Ocr => "ocr", .Clipboard => "clipboard"
+        .Show => "show", .Open => "open", .Previous => "previous", .Next => "next", .Settings => "settings", .Quit => "quit"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Flag { AutoCopy, AutoSave, KeepThumb, Downscale, JoinLines, Notify, LegacyArea, ScrollUp, OnTop, HideTray, CloseOnCopy, Guides, Sound, Freeze }
+@derive(Copy, Eq, Show)
+pub enum Choice { AfterArea, EscDoes, Format, WindowShadow }
+@derive(Copy, Eq, Show)
+pub enum Setting { Folder, Template, OcrLanguage, Endpoint, Region, Bucket, AccessKey, SecretKey, PublicUrl }
+
+pub const SETTINGS: [Setting; 9] = [.Folder, .Template, .OcrLanguage, .Endpoint, .Region, .Bucket, .AccessKey, .SecretKey, .PublicUrl]
+pub const FLAGS: [Flag; 14] = [.AutoCopy, .AutoSave, .KeepThumb, .Downscale, .JoinLines, .Notify, .LegacyArea, .ScrollUp, .OnTop, .HideTray, .CloseOnCopy, .Guides, .Sound, .Freeze]

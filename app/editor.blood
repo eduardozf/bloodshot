@@ -1,0 +1,702 @@
+namespace bloodshot
+
+pub const KINDS: [shot.Kind; 14] = [.Arrow, .Text, .Box, .Pen, .Blur, .Step, .Marker, .Oval, .Spotlight, .Erase, .Loupe, .Ruler, .Guide, .Overlay]
+/// The dock's first tools; the rest wait behind "More".
+priv const COMMON: u64 = 7
+priv const LISTED: u64 = 12
+
+priv fn kind_index(k: shot.Kind) -> u64 {
+    for i in 0..14u64 { if KINDS[i] == k { return i } }
+    0
+}
+
+pub fn kind_icon(k: shot.Kind) -> Icon {
+    match k {
+        .Arrow => .Arrow, .Text => .Text, .Box => .Box, .Pen => .Pen, .Blur => .Blur, .Step => .Step, .Marker => .Marker
+        .Oval => .Oval, .Spotlight => .Spotlight, .Erase => .Erase, .Loupe => .Loupe, .Ruler => .Ruler, .Guide => .Guide, .Overlay => .Box
+    }
+}
+
+priv fn kind_tip(k: shot.Kind) -> str {
+    match k {
+        .Arrow => "Arrow  A", .Text => "Text  T", .Box => "Rectangle  R", .Pen => "Pen  P", .Blur => "Blur  B", .Step => "Numbered step  N"
+        .Marker => "Highlighter  H", .Oval => "Oval  O", .Spotlight => "Spotlight  S", .Erase => "Erase  E", .Loupe => "Magnifier  M"
+        .Ruler => "Ruler", .Guide => "Guide  Alt+S, Alt+D", .Overlay => "Image"
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Drag {
+    Idle
+    Pan { mx: f64, my: f64, ox: f64, oy: f64 }
+    Marquee { x: f64, y: f64 }
+    /// Sides of the selection: 1 left, 2 right, 4 top, 8 bottom, or two of them at a corner.
+    Edge { side: u8, moved: bool }
+    /// The selection as a whole, held at a point in it.
+    Carry { x: f64, y: f64, moved: bool }
+    /// A slider that begins at `x` and is `w` long.
+    Slide { knob: Knob, x: f64, w: f64 }
+    Zoom { x: f64, y: f64 }
+    Make { id: u64 }
+    Move { x: f64, y: f64, part: shot.Part }
+    Handle { id: u8 }
+}
+
+@derive(Copy, Eq)
+priv enum Probe { Off, Measure { vertical: bool }, Guide { vertical: bool } }
+
+@derive(Copy, Eq)
+priv enum Popover { Closed, Size, Backdrop }
+
+/// The drawn picture, and where and how large it was.
+priv struct View { ox: f64, oy: f64, zoom: f64, canvas: svg.Canvas }
+
+/// The tools along the bottom, ready drawn. They can't change while something is being dragged.
+priv struct Tools { y: u64, tall: u64, canvas: svg.Canvas, hits: Vec<Hit> }
+
+pub struct Editor {
+    pub win: Win
+    pub doc: shot.Doc
+    /// `.None` is the select and crop tool.
+    pub tool: Option<shot.Kind>
+    pub sel: Option<shot.Rect>
+    pub picked: u64
+    /// Text and messages for the program to deliver after an event.
+    pub clip: str
+    pub say: str
+    priv flat: svg.Canvas
+    /// The picture as it lies in the window, kept while neither changes.
+    priv view: Vec<View>
+    /// The picture without the object being dragged.
+    priv under: Vec<shot.Under>
+    priv tools: Vec<Tools>
+    /// What the window shows now, or nothing when that isn't known.
+    priv shown: Vec<svg.Canvas>
+    pub bar_dirty: bool
+    priv backing: Vec<shot.Backing>
+    priv frame: shot.Rect
+    priv stale: bool
+    priv zoom: f64
+    priv ox: f64
+    priv oy: f64
+    priv fitted: bool
+    priv drag: Drag
+    priv probe: Probe
+    /// Which way the ruler measured last.
+    priv upright: bool
+    priv popover: Popover
+    priv typing: u64
+    priv styles: Vec<shot.Style>
+    priv held: Option<shot.Object>
+    priv mx: f64
+    priv my: f64
+    priv space: bool
+    priv zed: bool
+    priv shift: bool
+    priv hits: Vec<Hit>
+    priv last_click: u64
+    priv number: str
+}
+
+priv const BAR: f64 = 46.0
+
+/// How each kind of object looks at first.
+pub fn first_styles() -> Vec<shot.Style> {
+    let styles = [shot.Style {} for _k in KINDS]
+    styles[kind_index(.Marker)].color = shot.Color.rgb(0xFFD60A)
+    styles[kind_index(.Ruler)].color = shot.Color.rgb(0x2F6FED)
+    styles[kind_index(.Guide)].color = shot.Color.rgb(0x2F6FED)
+    move styles
+}
+
+/// `styles` is how things were drawn last, see `first_styles`.
+pub fn Editor.open(c: Conn, move doc: shot.Doc, cfg: Config, styles: Vec<shot.Style>) -> Editor needs { Xlib, std.Unsafe } {
+    let m = c.monitor()
+    let r = doc.now.crop
+    let w = std.num.clamp(r.w.to_i32() + 80, std.num.min(880, m.w), std.num.max(m.w * 9 / 10, 1))
+    let h = std.num.clamp(r.h.to_i32() + 200, std.num.min(580, m.h), std.num.max(m.h * 9 / 10, 1))
+    let win = c.window("Bloodshot", .Normal, m.x + (m.w - w) / 2, m.y + (m.h - h) / 2, w.to_u64(), h.to_u64(), false)
+    c.set_words(win.id, "XdndAware", 4, [5])
+    if cfg.on(.OnTop) { c.set_words(win.id, "_NET_WM_STATE", 4, [intern(c.d, "_NET_WM_STATE_ABOVE")]) }
+    c.show(win)
+    Editor {
+        win: move win, doc: move doc, tool: .None, sel: .None, picked: 0, clip: "", say: ""
+        flat: svg.Canvas { width: 0, height: 0, pixels: [] }, view: [], under: [], tools: [], shown: [], bar_dirty: false, backing: [], frame: shot.Rect {}, stale: true
+        zoom: 1.0, ox: 0.0, oy: 0.0, fitted: true, drag: .Idle, probe: .Off, upright: false, popover: .Closed, typing: 0
+        styles: styles.clone(), held: .None, mx: -1.0, my: -1.0, space: false, zed: false, shift: false, hits: [], last_click: 0, number: ""
+    }
+}
+
+/// Shows another capture in the same window.
+pub fn Editor.replace(mut e: Editor, move doc: shot.Doc) -> shot.Doc {
+    e.finish_typing()
+    e.sel = .None
+    e.picked = 0
+    e.probe = .Off
+    e.popover = .Closed
+    e.drag = .Idle
+    e.fitted = true
+    e.touch()
+    std.mem.replace(mut e.doc, move doc)
+}
+
+pub fn Editor.touch(mut e: Editor) {
+    e.stale = true
+    e.win.dirty = true
+}
+
+pub fn Editor.area(e: Editor) -> shot.Rect {
+    shot.Rect { x: 0.0, y: BAR, w: e.win.w.to_f64(), h: std.f64.max(e.win.h.to_f64() - BAR, 1.0) }
+}
+
+pub fn Editor.img(e: Editor, x: f64, y: f64) -> (f64, f64) { (x / e.zoom + e.ox, (y - BAR) / e.zoom + e.oy) }
+pub fn Editor.scr(e: Editor, x: f64, y: f64) -> (f64, f64) { ((x - e.ox) * e.zoom, (y - e.oy) * e.zoom + BAR) }
+
+priv fn Editor.margin(e: Editor) -> f64 { if e.doc.now.backdrop is .None { 0.0 } else { std.f64.round(e.doc.now.padding) } }
+
+/// The object that follows the pointer now, or 0.
+priv fn Editor.dragged(e: Editor) -> u64 { match e.drag { .Make { id } => id, .Move { .. } | .Handle { .. } | .Slide { .. } => e.picked, _ => 0 } }
+
+/// Renders the document if it changed, and keeps a fitted view fitted.
+pub fn Editor.refresh(mut e: Editor, f: shot.Font, cfg: Config) {
+    let dragged = e.dragged()
+    if e.stale && dragged != 0 {
+        if e.doc.redraw_top(dragged, f, mut e.under, mut e.flat) is .Some(r) {
+            e.frame = e.doc.frame(f)
+            e.stale = false
+            e.look_at(r)
+        }
+    }
+    if e.stale {
+        e.under = []
+        let next = try { Option<svg.Canvas>.Some(e.doc.render_with(f, mut e.backing)?) } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
+        if move next is .Some(flat) { e.flat = move flat; e.view = [] } else { e.say = "This picture is too large to draw" }
+        let pad = e.margin()
+        let fr = e.doc.frame(f)
+        e.frame = shot.Rect { x: fr.x - pad, y: fr.y - pad, w: fr.w + pad * 2.0, h: fr.h + pad * 2.0 }
+        e.stale = false
+    }
+    let _ = cfg
+    // While something is dragged, the picture mustn't move away under it.
+    if e.fitted { e.fit() } else if dragged == 0 { e.hold() }
+}
+
+/// Keeps the picture in view: it can't be scrolled away. What's clear of the bars is what `fit` fills.
+priv fn Editor.hold(mut e: Editor) {
+    let a = e.area()
+    e.ox = shot.held(e.ox, e.frame.x, e.frame.w, 24.0 / e.zoom, (a.w - 24.0) / e.zoom)
+    e.oy = shot.held(e.oy, e.frame.y, e.frame.h, 24.0 / e.zoom, (a.h - 96.0) / e.zoom)
+    if e.zoom == 1.0 { e.ox = std.f64.round(e.ox); e.oy = std.f64.round(e.oy) }
+}
+
+pub fn Editor.fit(mut e: Editor) {
+    let a = e.area()
+    let room = shot.Rect { w: a.w - 48.0, h: a.h - 120.0 }
+    let z = std.f64.min(room.w / std.f64.max(e.frame.w, 1.0), room.h / std.f64.max(e.frame.h, 1.0))
+    e.zoom = std.num.clamp(z, 0.02, 1.0)
+    e.center(e.frame.x + e.frame.w / 2.0, e.frame.y + e.frame.h / 2.0, 36.0)
+}
+
+/// Puts an image point in the middle of the view, `lift` pixels above centre to clear the dock.
+pub fn Editor.center(mut e: Editor, x: f64, y: f64, lift: f64) {
+    let a = e.area()
+    e.ox = x - a.w / 2.0 / e.zoom
+    e.oy = y - (a.h / 2.0 - lift) / e.zoom
+    if e.zoom == 1.0 { e.ox = std.f64.round(e.ox); e.oy = std.f64.round(e.oy) }
+    e.win.dirty = true
+}
+
+pub fn Editor.zoom_at(mut e: Editor, factor: f64, sx: f64, sy: f64) {
+    let (ix, iy) = e.img(sx, sy)
+    let z = std.num.clamp(e.zoom * factor, 0.02, 40.0)
+    if z > 0.96 && z < 1.04 { z = 1.0 }
+    e.zoom = z
+    e.ox = ix - sx / z
+    e.oy = iy - (sy - BAR) / z
+    e.fitted = false
+    e.win.dirty = true
+}
+
+pub fn Editor.zoom_to(mut e: Editor, r: shot.Rect) {
+    let a = e.area()
+    e.zoom = std.num.clamp(std.f64.min(a.w / std.f64.max(r.w, 1.0), a.h / std.f64.max(r.h, 1.0)) * 0.9, 0.02, 40.0)
+    e.fitted = false
+    e.center(r.x + r.w / 2.0, r.y + r.h / 2.0, 0.0)
+}
+
+/// The kind whose options the strip shows: the picked object's, or the tool's.
+pub fn Editor.focus(e: Editor) -> Option<shot.Kind> {
+    if e.doc.index_of(e.picked) is .Some(i) { return .Some(e.doc.now.objects[i].kind) }
+    e.tool
+}
+
+pub fn Editor.style(e: Editor) -> shot.Style {
+    if e.doc.index_of(e.picked) is .Some(i) { return e.doc.now.objects[i].style }
+    if e.tool is .Some(k) { return e.styles[kind_index(k)] }
+    shot.Style {}
+}
+
+/// Changes the picked object's style, and remembers it for the next object of that kind.
+pub fn Editor.restyle(mut e: Editor, s: shot.Style) {
+    let .Some(k) = e.focus() else { return }
+    e.styles[kind_index(k)] = s
+    if e.doc.index_of(e.picked) is .Some(i) {
+        e.begin()
+        e.doc.now.objects[i].style = s
+        e.end()
+    }
+    e.touch()
+}
+
+/// Goes around a change that one undo takes back. A whole drag of a slider is one change.
+pub fn Editor.begin(mut e: Editor) { if !(e.drag is .Slide { .. }) { e.doc.checkpoint() } }
+pub fn Editor.end(mut e: Editor) { if !(e.drag is .Slide { .. }) { e.doc.settle() } }
+
+pub fn Editor.finish_typing(mut e: Editor) {
+    if e.typing == 0 { return }
+    let id = e.typing
+    e.typing = 0
+    if e.doc.index_of(id) is .Some(i) {
+        if e.doc.now.objects[i].text.trim().is_empty() {
+            e.doc.remove(id)
+            e.picked = 0
+        }
+    }
+    e.doc.settle()
+    e.touch()
+}
+
+/// The part of the picture a copy or text scan should use: the selection when there is one.
+pub fn Editor.output(e: Editor, f: shot.Font) -> svg.Canvas fails { svg.Error } {
+    if e.sel is .Some(r) {
+        let plain = e.doc.render_plain(f)?
+        let fr = e.doc.frame(f)
+        return shot.crop(plain, shot.Rect { x: std.f64.round(r.x) - fr.x, y: std.f64.round(r.y) - fr.y, w: std.f64.round(r.w), h: std.f64.round(r.h) })?
+    }
+    e.doc.render(f)?
+}
+
+// Drawing.
+
+pub fn Editor.draw(mut e: Editor, c: Conn, f: shot.Font, cfg: Config) needs { Xlib, std.Unsafe } {
+    e.refresh(f, cfg)
+    e.look()
+    let v = e.view[0].canvas.pixels.clone()
+    let u = Ui.on(svg.Canvas { width: e.win.w, height: e.win.h, pixels: move v }, e.mx, e.my)
+    e.draw_marks(mut u, f, cfg)
+    e.draw_bar(mut u, f, cfg)
+    e.draw_tools(mut u, f, cfg)
+    if e.popover is .Size { e.draw_size(mut u, f) }
+    if e.drag is .Idle { u.finish_tip(f) }
+    e.hits = std.mem.take(mut u.hits)
+    c.present_changes(e.win, u.p.into_canvas(), mut e.shown)
+    e.win.dirty = false
+    e.bar_dirty = false
+}
+
+priv const TOOLS: u64 = 140
+
+priv fn Editor.draw_tools(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
+    if e.dragged() == 0 || e.drag is .Slide { .. } || e.win.h <= TOOLS {
+        e.tools = []
+        e.draw_strip(mut u, f, cfg)
+        e.draw_dock(mut u, f, cfg)
+        return
+    }
+    if e.tools.is_empty() || e.tools[0].canvas.width != e.win.w || e.tools[0].tall != e.win.h {
+        let y = e.win.h - TOOLS
+        let .Some(k) = Ui.new(e.win.w, e.win.h, -1.0, -1.0) else { return }
+        e.draw_strip(mut k, f, cfg)
+        e.draw_dock(mut k, f, cfg)
+        let hits = std.mem.take(mut k.hits)
+        let c = try { shot.crop(k.p.canvas, shot.Rect { y: y.to_f64(), w: e.win.w.to_f64(), h: TOOLS.to_f64() })? } catch { _ => return }
+        e.tools = [Tools { y, tall: e.win.h, canvas: move c, hits: move hits }]
+    }
+    shot.blit(mut u.p.canvas, e.tools[0].canvas, 0, e.tools[0].y.to_i64(), 1.0)
+    for h in e.tools[0].hits { u.hits.push(h) }
+}
+
+/// Draws the picture where the window shows it, unless that's how it already is.
+priv fn Editor.look(mut e: Editor) {
+    let x = e.ox - e.frame.x
+    let y = e.oy - e.frame.y
+    if !e.view.is_empty() && e.view[0].ox == x && e.view[0].oy == y && e.view[0].zoom == e.zoom && e.view[0].canvas.width == e.win.w && e.view[0].canvas.height == e.win.h { return }
+    let c = svg.Canvas { width: e.win.w, height: e.win.h, pixels: Vec.filled<u8>(e.win.w * e.win.h * 4, 0) }
+    svg.canvas_clear(mut c, INK.packed())
+    // A quiet checkerboard shows through wherever the picture is transparent.
+    shot.blit_tiled(mut c, e.flat, e.area(), x, y, e.zoom, .Some(TILES))
+    e.view = [View { ox: x, oy: y, zoom: e.zoom, canvas: move c }]
+}
+
+priv const TILES: (shot.Color, shot.Color) = (shot.Color { r: 0x2B, g: 0x28, b: 0x30 }, shot.Color { r: 0x35, g: 0x31, b: 0x3B })
+
+/// Draws one part of the picture again.
+priv fn Editor.look_at(mut e: Editor, r: shot.Rect) {
+    if e.view.is_empty() { return }
+    let a = e.area()
+    let v = std.mem.take(mut e.view)
+    let (ox, oy, z) = (v[0].ox, v[0].oy, v[0].zoom)
+    let x = std.f64.floor((r.x - ox) * z + a.x) - 2.0
+    let y = std.f64.floor((r.y - oy) * z + a.y) - 2.0
+    shot.blit_part(mut v[0].canvas, e.flat, a, shot.Rect { x, y, w: std.f64.ceil(r.w * z) + 5.0, h: std.f64.ceil(r.h * z) + 5.0 }, ox, oy, z, .Some(TILES))
+    e.view = move v
+}
+
+/// The bar alone, for the colour under the pointer.
+pub fn Editor.redraw_bar(mut e: Editor, c: Conn, f: shot.Font, cfg: Config) needs { Xlib, std.Unsafe } {
+    e.bar_dirty = false
+    let .Some(u) = Ui.new(e.win.w, BAR.to_u64(), e.mx, e.my) else { return }
+    e.draw_bar(mut u, f, cfg)
+    c.present(e.win, u.p.canvas)
+    if !e.shown.is_empty() { shot.stamp(mut e.shown[0], u.p.canvas) }
+}
+
+/// The control at a point, and whether the picture is there.
+priv fn Editor.under(e: Editor, x: f64, y: f64) -> (i64, bool) {
+    let (ix, iy) = e.img(x, y)
+    (hit_at(e.hits.view_of(), x, y), y > BAR && e.frame.contains(ix, iy))
+}
+
+/// Notes a pointer move that nothing follows but the bar and whatever control it's over.
+pub fn Editor.hover(mut e: Editor, x: f64, y: f64) {
+    let was = e.under(e.mx, e.my)
+    let now = e.under(x, y)
+    if was != now || !(e.probe is .Off) { e.win.dirty = true } else if now.1 { e.bar_dirty = true }
+}
+
+priv fn Editor.sel_on_screen(e: Editor, r: shot.Rect) -> shot.Rect {
+    let (x0, y0) = e.scr(r.x, r.y)
+    let (x1, y1) = e.scr(r.right(), r.bottom())
+    shot.Rect.from_corners(std.f64.round(x0), std.f64.round(y0), std.f64.round(x1), std.f64.round(y1))
+}
+
+priv fn Editor.draw_marks(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
+    if e.sel is .Some(r) {
+        let s = e.sel_on_screen(r)
+        let a = e.area()
+        let shade = shot.Color {}.with_alpha(0.38)
+        u.p.rect(shot.Rect { x: 0.0, y: a.y, w: a.w, h: std.f64.max(s.y - a.y, 0.0) }, 0.0, shade)
+        u.p.rect(shot.Rect { x: 0.0, y: s.bottom(), w: a.w, h: std.f64.max(a.bottom() - s.bottom(), 0.0) }, 0.0, shade)
+        u.p.rect(shot.Rect { x: 0.0, y: s.y, w: std.f64.max(s.x, 0.0), h: s.h }, 0.0, shade)
+        u.p.rect(shot.Rect { x: s.right(), y: s.y, w: std.f64.max(a.w - s.right(), 0.0), h: s.h }, 0.0, shade)
+        u.p.border(shot.grow(s, 1.0), 0.0, 1.0, ACCENT)
+        let label = "${std.f64.round(r.w).to_u64()} × ${std.f64.round(r.h).to_u64()}   ${e.contrast(r, cfg)}"
+        let w = f.width(label, 12.0) + 16.0
+        let y = if s.y - 28.0 > a.y { s.y - 28.0 } else { s.y + 6.0 }
+        let box = shot.Rect { x: std.num.clamp(s.x, 4.0, std.f64.max(a.w - w - 4.0, 4.0)), y, w, h: 22.0 }
+        u.p.rect(box, 6.0, INK)
+        u.centered(f, label, 12.0, box, TEXT)
+        if e.drag is .Idle { u.hits.push(Hit { r: box, act: .NextContrast }) }
+    }
+    if e.drag is .Zoom { x, y } { u.p.border(shot.Rect.from_corners(x, y, e.mx, e.my), 0.0, 1.0, TEXT) }
+    if e.doc.index_of(e.picked) is .Some(i) {
+        let o = e.doc.now.objects[i].clone()
+        if !(o.kind is .Arrow | .Ruler | .Guide) { u.p.border(e.sel_on_screen(o.body(f)), 0.0, 1.0, ACCENT.with_alpha(0.7)) }
+        if o.kind is .Loupe { u.p.border(e.sel_on_screen(o.source()), 0.0, 1.0, ACCENT.with_alpha(0.7)) }
+        for h in e.doc.now.objects[i].handles(f, ROOMY / e.zoom) {
+            let (x, y) = e.scr(h.x, h.y)
+            // An end is ringed, so that an arrow's head stays in sight.
+            if h.id == 8 || h.id == 9 {
+                u.p.border(shot.Rect { x: x - 9.0, y: y - 9.0, w: 18.0, h: 18.0 }, 9.0, 3.5, TEXT)
+                u.p.border(shot.Rect { x: x - 8.0, y: y - 8.0, w: 16.0, h: 16.0 }, 8.0, 1.5, ACCENT)
+                continue
+            }
+            u.p.circle(x, y, 5.5, ACCENT)
+            u.p.circle(x, y, 3.8, TEXT)
+        }
+        if e.typing == e.picked { e.draw_caret(mut u, f, i) }
+    }
+    let (ix, iy) = e.img(e.mx, e.my)
+    if act_at(u.hits.view_of(), e.mx, e.my) is .None && e.my > BAR {
+        match e.probe {
+            .Off => {}
+            .Measure { vertical } => if e.probe_span(ix, iy, vertical, cfg) is .Some(m) {
+                let (x0, y0) = e.scr(m.x0, m.y0)
+                let (x1, y1) = e.scr(m.x1, m.y1)
+                let blue = e.styles[kind_index(.Ruler)].color
+                u.p.line(x0, y0, x1, y1, 1.5, blue)
+                let tx: f64 = if vertical { 5.0 } else { 0.0 }
+                let ty = 5.0 - tx
+                u.p.line(x0 - tx, y0 - ty, x0 + tx, y0 + ty, 1.5, blue)
+                u.p.line(x1 - tx, y1 - ty, x1 + tx, y1 + ty, 1.5, blue)
+                let s = "${(m.x1 - m.x0 + m.y1 - m.y0).to_u64()} px"
+                let box = shot.Rect { x: e.mx + 14.0, y: e.my + 12.0, w: f.width(s, 13.0) + 16.0, h: 24.0 }
+                u.p.rect(box, 6.0, blue)
+                u.centered(f, s, 13.0, box, shot.ink_on(blue))
+            }
+            .Guide { vertical } => if vertical { u.p.line(std.f64.floor(e.mx) + 0.5, BAR, std.f64.floor(e.mx) + 0.5, e.win.h.to_f64(), 1.0, shot.Color.rgb(0x2F6FED)) }
+                else { u.p.line(0.0, std.f64.floor(e.my) + 0.5, e.win.w.to_f64(), std.f64.floor(e.my) + 0.5, 1.0, shot.Color.rgb(0x2F6FED)) }
+        }
+    }
+}
+
+/// How far apart two handles must be on screen to be told apart.
+priv const ROOMY: f64 = 22.0
+
+/// The handle of the picked object at a point in the window.
+pub fn Editor.handle_at(e: Editor, f: shot.Font, x: f64, y: f64) -> Option<u8> {
+    let .Some(i) = e.doc.index_of(e.picked) else { return .None }
+    let near = 10.0
+    let found: Option<u8> = .None
+    for h in e.doc.now.objects[i].handles(f, ROOMY / e.zoom) {
+        let (hx, hy) = e.scr(h.x, h.y)
+        let far = std.f64.hypot(hx - x, hy - y)
+        if far < near { near = far; found = .Some(h.id) }
+    }
+    found
+}
+
+/// The sides of the selection at a point in the picture, as `Drag.Edge` counts them.
+pub fn Editor.side_at(e: Editor, ix: f64, iy: f64) -> u8 {
+    let .Some(r) = e.sel else { return 0 }
+    let near = 7.0 / e.zoom
+    if !shot.grow(r, near).contains(ix, iy) { return 0 }
+    let across: u8 = if std.f64.abs(ix - r.x) <= near { 1 } else if std.f64.abs(ix - r.right()) <= near { 2 } else { 0 }
+    let down: u8 = if std.f64.abs(iy - r.y) <= near { 4 } else if std.f64.abs(iy - r.bottom()) <= near { 8 } else { 0 }
+    across + down
+}
+
+/// What the pointer should look like where it is: what a click there would do.
+pub fn Editor.pointer(e: Editor, f: shot.Font) -> u32 {
+    match e.drag {
+        .Idle => {}
+        .Slide { .. } => return HAND
+        .Pan { .. } | .Move { .. } | .Carry { .. } => return MOVE
+        .Handle { id } => return handle_shape(id)
+        .Edge { side, .. } => return side_shape(side)
+        _ => return CROSS_HAIR
+    }
+    let act = act_at(e.hits.view_of(), e.mx, e.my)
+    if act is .Nothing { return ARROW }
+    if !(act is .None) { return HAND }
+    if e.space { return MOVE }
+    if e.zed || e.probe is .Guide { .. } { return CROSS_HAIR }
+    if e.handle_at(f, e.mx, e.my) is .Some(id) { return handle_shape(id) }
+    let (ix, iy) = e.img(e.mx, e.my)
+    if e.doc.hit(f, ix, iy, 5.0 / e.zoom) is .Some(id) && e.may_pick(id) { return if id == e.typing { BEAM } else { MOVE } }
+    if e.tool.is_none() {
+        let side = e.side_at(ix, iy)
+        if side != 0 { return side_shape(side) }
+        if e.sel is .Some(r) && r.contains(ix, iy) { return MOVE }
+    }
+    if e.tool == Option.Some(shot.Kind.Text) { BEAM } else { CROSS_HAIR }
+}
+
+priv fn side_shape(side: u8) -> u32 { match side { 1 => 70, 2 => 96, 4 => 138, 8 => 16, 5 => 134, 6 => 136, 9 => 12, _ => 14 } }
+priv fn handle_shape(id: u8) -> u32 { match id % 20 { 0 => 134, 1 => 14, 2 => 136, 3 => 12, 4 => 138, 5 => 96, 6 => 16, 7 => 70, _ => MOVE } }
+
+priv fn Editor.draw_caret(e: Editor, mut u: Ui, f: shot.Font, i: u64) {
+    let size = e.doc.now.objects[i].text_size()
+    let b = e.doc.now.objects[i].text_box(f)
+    let pad = if e.doc.now.objects[i].style.back { size * 0.45 } else { 0.0 }
+    let lines = e.doc.now.objects[i].text.split("\n")
+    let n = lines.len()
+    let x = b.x + pad + f.width(lines[n - 1], size)
+    let y = b.y + pad / 2.0 + size * 1.25 * (n - 1).to_f64()
+    let (x0, y0) = e.scr(x + 1.0, y + size * 0.1)
+    let (_, y1) = e.scr(x, y + size * 1.2)
+    let ink = if e.doc.now.objects[i].style.back { shot.ink_on(e.doc.now.objects[i].style.color) } else { ACCENT }
+    u.p.line(x0, y0, x0, y1, 2.0, ink)
+}
+
+pub fn Editor.probe_span(e: Editor, ix: f64, iy: f64, vertical: bool, cfg: Config) -> Option<shot.Span> {
+    shot.measure(e.doc.base(), std.f64.floor(ix).to_i64(), std.f64.floor(iy).to_i64(), vertical, e.shift, cfg.threshold.to_u32())
+}
+
+priv fn Editor.contrast(e: Editor, r: shot.Rect, cfg: Config) -> str {
+    let (bg, ink) = shot.text_and_background(e.doc.base(), r)
+    if cfg.apca { return "Lc ${shot.fixed(shot.apca_contrast(ink, bg), 0)}" }
+    let k = shot.wcag_contrast(ink, bg)
+    let grade = if k >= 7.0 { "AAA" } else if k >= 4.5 { "AA" } else if k >= 3.0 { "AA large" } else { "low" }
+    "${shot.fixed(k, 1)}:1 $grade"
+}
+
+priv fn Editor.draw_bar(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
+    let w = e.win.w.to_f64()
+    u.p.rect(shot.Rect { w, h: BAR }, 0.0, PANEL)
+    u.p.rect(shot.Rect { y: BAR - 1.0, w, h: 1.0 }, 0.0, LINE)
+    u.hits.push(Hit { r: shot.Rect { w, h: BAR }, act: .Nothing })
+    let x = 10.0
+    let copy = shot.Rect { x, y: 8.0, w: 82.0, h: 30.0 }
+    u.drop(copy, 10.0, if u.over(copy) { ACCENT.mix(TEXT, 0.12) } else { ACCENT })
+    u.icon(.Copy, x + 9.0, 13.0, 20.0, TEXT)
+    let _ = u.text(f, "Copy", 13.0, x + 35.0, 27.5, TEXT)
+    u.hits.push(Hit { r: copy, act: .Copy })
+    x += 90.0
+    u.icon_button(.Save, shot.Rect { x, y: 8.0, w: 30.0, h: 30.0 }, .Save, false, "Save  Ctrl+S")
+    x += 34.0
+    u.icon_button(.Pin, shot.Rect { x, y: 8.0, w: 30.0, h: 30.0 }, .Pin, false, "Pin on screen")
+    x += 34.0
+    if cfg.can_upload() {
+        u.icon_button(.Upload, shot.Rect { x, y: 8.0, w: 30.0, h: 30.0 }, .Upload, false, "Upload and copy link  Ctrl+E")
+        x += 34.0
+    }
+    if e.doc.can_undo() || e.doc.can_redo() {
+        x += 8.0
+        u.icon_button(.Undo, shot.Rect { x, y: 8.0, w: 30.0, h: 30.0 }, .Undo, false, "Undo  Ctrl+Z")
+        x += 34.0
+        if e.doc.can_redo() { u.icon_button(.Redo, shot.Rect { x, y: 8.0, w: 30.0, h: 30.0 }, .Redo, false, "Redo  Ctrl+Shift+Z") }
+    }
+    let zoom = "${std.f64.round(e.zoom * 100.0).to_u64()}%"
+    let right = w - 10.0
+    let zw = f.width(zoom, 13.0) + 20.0
+    let _ = u.button(f, zoom, right - zw, 8.0, 30.0, if e.zoom == 1.0 { .ZoomFit } else { .ZoomFull }, false, if e.zoom == 1.0 { "Fit to window  Ctrl+1" } else { "Actual size  Ctrl+0" })
+    right -= zw + 4.0
+    let size = "${e.frame.w.to_u64()} × ${e.frame.h.to_u64()}"
+    let sw = f.width(size, 13.0) + 20.0
+    let _ = u.button(f, size, right - sw, 8.0, 30.0, .ShowSize, e.popover is .Size, "Resize and rotate")
+    right -= sw + 4.0
+    let (ix, iy) = e.img(e.mx, e.my)
+    if e.my > BAR && e.frame.contains(ix, iy) {
+        let q = shot.color_at(e.flat, std.f64.floor(ix - e.frame.x).to_i64(), std.f64.floor(iy - e.frame.y).to_i64())
+        let s = q.format(cfg.color_format)
+        let cw = f.width(s, 12.0) + 40.0
+        if right - cw > x + 40.0 {
+            u.p.rect(shot.Rect { x: right - cw + 8.0, y: 15.0, w: 16.0, h: 16.0 }, 4.0, q)
+            u.p.border(shot.Rect { x: right - cw + 8.0, y: 15.0, w: 16.0, h: 16.0 }, 4.0, 1.0, LINE)
+            let _ = u.text(f, s, 12.0, right - cw + 30.0, 27.5, MUTED)
+        }
+    } else {
+        let s = cfg.color_format.label()
+        let cw = f.width(s, 13.0) + 20.0
+        let _ = u.button(f, s, right - cw, 8.0, 30.0, .NextFormat, false, "Colour format. Press Tab over a pixel to copy it")
+    }
+}
+
+priv fn Editor.draw_dock(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
+    let _ = f
+    let n = if cfg.more_tools { LISTED } else { COMMON }
+    let count = n.to_f64() + (if cfg.more_tools { 3.0 } else { 2.0 })
+    let w = count * 40.0 + 8.0
+    let x = std.f64.round((e.win.w.to_f64() - w) / 2.0)
+    let y = e.win.h.to_f64() - 60.0
+    u.panel(shot.Rect { x, y, w, h: 48.0 }, 12.0)
+    let cx = x + 6.0
+    u.icon_button(.Select, shot.Rect { x: cx, y: y + 6.0, w: 36.0, h: 36.0 }, .SelectTool, e.tool.is_none(), "Select and crop  V")
+    cx += 40.0
+    for i in 0..n {
+        let k = KINDS[i]
+        u.icon_button(kind_icon(k), shot.Rect { x: cx, y: y + 6.0, w: 36.0, h: 36.0 }, .Tool(k), e.tool == Option.Some(k), kind_tip(k))
+        cx += 40.0
+    }
+    if cfg.more_tools {
+        u.icon_button(.Backdrop, shot.Rect { x: cx, y: y + 6.0, w: 36.0, h: 36.0 }, .ShowBackdrop, e.popover is .Backdrop, "Backdrop")
+        cx += 40.0
+    }
+    u.icon_button(if cfg.more_tools { .Close } else { .More }, shot.Rect { x: cx, y: y + 6.0, w: 36.0, h: 36.0 }, .More, false, if cfg.more_tools { "Fewer tools" } else { "More tools" })
+}
+
+/// A slider with its name before it, if it has one.
+priv fn level(mut u: Ui, f: shot.Font, label: str, x: f64, y: f64, knob: Knob, value: f64) -> f64 {
+    let at = x
+    if !label.is_empty() { at = u.text(f, label, 12.0, x, y + 19.0, MUTED) + 2.0 }
+    u.slider(at, y + 15.0, 112.0, knob, value)
+    at + 120.0
+}
+
+priv fn swatches(mut u: Ui, x: f64, y: f64, current: shot.Color) -> f64 {
+    let cx = x
+    for i in 0..8u64 {
+        let c = shot.Color.rgb(SWATCHES[i])
+        if c == current { u.p.circle(cx + 11.0, y + 15.0, 11.0, TEXT) }
+        u.p.circle(cx + 11.0, y + 15.0, if c == current { 9.0 } else { 8.5 }, c)
+        if c != current && i == 7 { u.p.border(shot.Rect { x: cx + 2.5, y: y + 6.5, w: 17.0, h: 17.0 }, 8.0, 1.0, MUTED) }
+        u.hits.push(Hit { r: shot.Rect { x: cx, y, w: 24.0, h: 30.0 }, act: .Color(i) })
+        cx += 24.0
+    }
+    cx + 8.0
+}
+
+/// The options that matter right now, and nothing else.
+priv fn Editor.draw_strip(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
+    let y = e.win.h.to_f64() - 112.0
+    let full = e.win.w.to_f64()
+    if e.popover is .Backdrop {
+        let w = 760.0
+        let x = std.f64.round((full - w) / 2.0)
+        u.panel(shot.Rect { x, y: y - 4.0, w, h: 44.0 }, 11.0)
+        let cx = x + 10.0
+        for b in shot.BACKDROPS {
+            let r = shot.Rect { x: cx, y: y + 5.0, w: 26.0, h: 26.0 }
+            let (from, to) = b.colors()
+            if b == e.doc.now.backdrop { u.p.rect(shot.grow(r, 2.0), 8.0, TEXT) }
+            if b is .None { u.p.rect(r, 6.0, INK); u.icon(.Close, r.x + 5.0, r.y + 5.0, 16.0, MUTED) } else { u.p.gradient(r, 6.0, from, to, 60.0) }
+            u.hits.push(Hit { r, act: .Backdrop(b) })
+            cx += 32.0
+        }
+        cx = level(mut u, f, "Space", cx + 6.0, y + 3.0, .Padding, e.doc.now.padding)
+        cx = level(mut u, f, "Corners", cx, y + 3.0, .Radius, e.doc.now.radius)
+        let _ = level(mut u, f, "Shadow", cx, y + 3.0, .Shadow, e.doc.now.shadow)
+        return
+    }
+    if e.picked == 0 && e.tool.is_none() {
+        if e.sel.is_some() && e.drag is .Idle {
+            let w = 32.0
+            for label in ["Crop", "Blur", "Erase", "Copy text", "Fit to content"] { w += std.f64.ceil(f.width(label, 13.0)) + 20.0 }
+            let x = std.f64.round((full - w) / 2.0)
+            u.panel(shot.Rect { x, y: y - 4.0, w, h: 42.0 }, 11.0)
+            let cx = u.button(f, "Crop", x + 8.0, y + 2.0, 30.0, .Crop, true, "Enter") + 4.0
+            cx = u.button(f, "Blur", cx, y + 2.0, 30.0, .BlurSelection, false, "B") + 4.0
+            cx = u.button(f, "Erase", cx, y + 2.0, 30.0, .EraseSelection, false, "Delete") + 4.0
+            cx = u.button(f, "Copy text", cx, y + 2.0, 30.0, .Scan, false, "Ctrl+O") + 4.0
+            let _ = u.button(f, "Fit to content", cx, y + 2.0, 30.0, .Tighten, false, "A")
+        }
+        return
+    }
+    let .Some(k) = e.focus() else { return }
+    let s = e.style()
+    let paints = !(k is .Blur | .Erase | .Spotlight | .Overlay)
+    let extras: Vec<(str, Act, bool)> = []
+    match k {
+        .Box | .Oval => {
+            extras.push((match s.fill { .Outline => "Outline", .Tint => "Tinted", .Solid => "Filled" }, .NextFill, false))
+            extras.push(("Hand-drawn", .Sketch, s.sketch))
+        }
+        .Arrow => {
+            extras.push((match s.head { .Classic => "Tapered", .Slim => "Slim", .Open => "Open", .Double => "Double" }, .NextHead, false))
+            extras.push(("Hand-drawn", .Sketch, s.sketch))
+        }
+        .Text => {
+            extras.push(("Background", .Back, s.back))
+            extras.push(("Pointer", .Tail, s.tail))
+        }
+        .Step => extras.push(("Pointer", .Tail, s.tail))
+        .Marker | .Pen => extras.push(("Square tip", .Cap, s.square_cap))
+        .Loupe => extras.push(("Square", .Cap, s.square_cap))
+        .Blur => extras.push((match s.blur { .Pixelate => "Pixelate", .Smooth => "Smooth", .TextOnly => "Text only" }, .NextBlur, false))
+        .Overlay => extras.push((if s.opacity < 1.0 { "Half see-through" } else { "Solid" }, .Opacity, s.opacity < 1.0))
+        _ => {}
+    }
+    let sized = !(k is .Erase | .Guide | .Ruler | .Overlay)
+    let w = 16.0 + (if paints { 200.0 } else { 0.0 }) + (if sized { 122.0 } else { 0.0 }) + (if k is .Ruler { 68.0 + 146.0 + std.f64.ceil(f.width("Threshold", 12.0)) } else { 0.0 })
+    for x in extras { w += std.f64.ceil(f.width(x.0, 13.0)) + 24.0 }
+    if e.picked != 0 { w += 34.0 }
+    if w < 40.0 { return }
+    let x = std.f64.round((full - w) / 2.0)
+    u.panel(shot.Rect { x, y: y - 4.0, w, h: 42.0 }, 11.0)
+    let cx = x + 10.0
+    if paints { cx = swatches(mut u, cx, y + 2.0, s.color) }
+    if sized {
+        if k is .Spotlight { cx = level(mut u, f, "", cx, y + 2.0, .Shade, e.doc.now.shade) } else { cx = level(mut u, f, "", cx, y + 2.0, .Size, s.size) }
+    }
+    if k is .Ruler {
+        u.icon_button(.Upright, shot.Rect { x: cx, y: y + 2.0, w: 30.0, h: 30.0 }, .Measure { vertical: true }, e.upright, "Measure down  1")
+        u.icon_button(.Ruler, shot.Rect { x: cx + 32.0, y: y + 2.0, w: 30.0, h: 30.0 }, .Measure { vertical: false }, !e.upright, "Measure across  2")
+        cx = level(mut u, f, "Threshold", cx + 74.0, y + 2.0, .Threshold, cfg.threshold.to_f64())
+        let _ = u.text(f, "${cfg.threshold}", 12.0, cx - 4.0, y + 21.0, TEXT)
+        cx += 20.0
+    }
+    for q in extras { cx = u.button(f, q.0, cx, y + 2.0, 30.0, q.1, q.2, "") + 4.0 }
+    if e.picked != 0 { u.icon_button(.Close, shot.Rect { x: cx, y: y + 2.0, w: 30.0, h: 30.0 }, .Delete, false, "Delete") }
+}
+
+priv fn Editor.draw_size(mut e: Editor, mut u: Ui, f: shot.Font) {
+    let w = 214.0
+    let x = e.win.w.to_f64() - w - 10.0
+    u.panel(shot.Rect { x, y: BAR + 4.0, w, h: 116.0 }, 11.0)
+    let cx = x + 8.0
+    let steps: [u8; 4] = [75, 50, 33, 25]
+    for v in steps { cx = u.button(f, "$v%", cx, BAR + 12.0, 30.0, .Scale(v), false, "") + 2.0 }
+    let _ = u.button(f, "Turn left", u.button(f, "Turn right", x + 8.0, BAR + 46.0, 30.0, .Rotate { clockwise: true }, false, "") + 2.0, BAR + 46.0, 30.0, .Rotate { clockwise: false }, false, "")
+    let _ = u.button(f, "Merge", u.button(f, "Undo crop", x + 8.0, BAR + 80.0, 30.0, .ResetCrop, false, "") + 2.0, BAR + 80.0, 30.0, .Rasterize, false, "Merge annotations  Ctrl+Shift+R")
+}

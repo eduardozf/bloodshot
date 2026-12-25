@@ -1,0 +1,128 @@
+namespace shot
+
+// Room around a picture that looks as if the picture simply went on.
+
+/// Colours this close count as the same surface.
+priv const ALIKE: u32 = 8
+/// Further apart than this, two surfaces meet at a line instead of blending.
+priv const APART: u32 = 24
+
+/// `src` on a larger canvas, `dx` from its left and `dy` from its top, with its edges carried on.
+pub fn extended(src: svg.Canvas, w: u64, h: u64, dx: u64, dy: u64) -> svg.Canvas fails { svg.Error } {
+    let out = svg.canvas_try_new(w, h)?
+    let (sw, sh) = (src.width, src.height)
+    let sp = src.pixels.view_of()
+    let left = calm([std.bytes.load_u32_le(sp, y * sw * 4) for y in 0..sh])
+    let right = calm([std.bytes.load_u32_le(sp, (y * sw + sw - 1) * 4) for y in 0..sh])
+    let top = calm([std.bytes.load_u32_le(sp, x * 4) for x in 0..sw])
+    let bottom = calm([std.bytes.load_u32_le(sp, ((sh - 1) * sw + x) * 4) for x in 0..sw])
+    let total = out.pixels.len()
+    let dp = out.pixels.items.slice_mut(0, total)
+    for y in 0..h {
+        let inside = y >= dy && y < dy + sh
+        for x in 0..w {
+            let v = if inside {
+                let sy = y - dy
+                if x < dx { left[sy] } else if x >= dx + sw { right[sy] } else { std.bytes.load_u32_le(sp, (sy * sw + x - dx) * 4) }
+            } else {
+                let sx = if x < dx { 0 } else { std.num.min(x - dx, sw - 1) }
+                if y < dy { top[sx] } else { bottom[sx] }
+            }
+            std.bytes.store_u32_le_slice(mut dp, (y * w + x) * 4, v)
+        }
+    }
+    move out
+}
+
+/// What to carry on from one edge of a picture: its surfaces, such as a page, a sidebar or a
+/// gradient, without the text and small things that happen to touch it. They would leave streaks.
+priv fn calm(line: Vec<u32>) -> Vec<u32> {
+    let n = line.len()
+    let least = std.num.clamp(n / 8, 1, 24)
+    // Where each wide surface begins and ends.
+    let wide: Vec<(u64, u64)> = []
+    let covered: u64 = 0
+    let from: u64 = 0
+    for i in 1..=n {
+        if i < n && channels_apart(line[i], line[i - 1]) <= ALIKE { continue }
+        if i - from >= least { wide.push((from, i)); covered += i - from }
+        from = i
+    }
+    // A photo has none to speak of: its colours, softened, are the best guess.
+    if covered * 5 < n * 2 { return softened(line, std.num.max(n / 16, 2)) }
+    let out = line.clone()
+    for k in 0..=wide.len() {
+        let start = if k == 0 { 0 } else { wide[k - 1].1 }
+        let end = if k == wide.len() { n } else { wide[k].0 }
+        if start >= end { continue }
+        let before = if k == 0 { line[end] } else { line[start - 1] }
+        let after = if k == wide.len() { before } else { line[end] }
+        let blend = channels_apart(before, after) <= APART
+        let len = end - start
+        for i in start..end {
+            let t = (i - start + 1) * 255 / (len + 1)
+            out[i] = if blend { lerp_px(before, after, t.to_u32()) } else if t < 128 { before } else { after }
+        }
+    }
+    move out
+}
+
+/// Each colour averaged with its neighbours, up to `r` away.
+priv fn softened(line: Vec<u32>, r: u64) -> Vec<u32> {
+    let n = line.len()
+    let out: Vec<u32> = Vec.with_capacity(n)
+    let sums: [u64; 4] = [0, 0, 0, 0]
+    let (lo, hi): (u64, u64) = (0, 0)
+    for i in 0..n {
+        while hi < std.num.min(i + r + 1, n) {
+            for c in 0..4u64 { sums[c] += (line[hi] >> (c * 8).to_u32() & 255).to_u64() }
+            hi += 1
+        }
+        while lo + r < i {
+            for c in 0..4u64 { sums[c] -= (line[lo] >> (c * 8).to_u32() & 255).to_u64() }
+            lo += 1
+        }
+        let v: u32 = 0
+        for c in 0..4u64 { v = v | (sums[c] / (hi - lo)).to_u32() << (c * 8).to_u32() }
+        out.push(v)
+    }
+    move out
+}
+
+/// The largest difference between two packed colours in any channel.
+priv fn channels_apart(a: u32, b: u32) -> u32 {
+    if a == b { return 0 }
+    let most: u32 = 0
+    for c in 0..4u32 {
+        let x = a >> c * 8 & 255
+        let y = b >> c * 8 & 255
+        most = std.num.max(most, if x > y { x - y } else { y - x })
+    }
+    most
+}
+
+test "room around a picture goes on with its surfaces, not with what touches the edge" {
+    let page = Color.rgb(0xF4F4F4)
+    let side = Color.rgb(0x203040)
+    let p = Painter.new(200, 120)?
+    p.clear(page)
+    p.rect(Rect { w: 60.0, h: 120.0 }, 0.0, side)
+    // Letters, or something like them, run into the top and right edges.
+    for i in 0..6u64 { p.rect(Rect { x: 90.0 + i.to_f64() * 9.0, y: 0.0, w: 4.0, h: 12.0 }, 0.0, Color.rgb(0x111111)) }
+    p.rect(Rect { x: 180.0, y: 50.0, w: 20.0, h: 9.0 }, 0.0, Color.rgb(0xCC2244))
+    let c = extended(p.canvas, 260, 180, 20, 30)?
+    assert (c.width, c.height) == (260, 180)
+    assert color_at(c, 40, 5) == side && color_at(c, 5, 90) == side && color_at(c, 0, 0) == side
+    for x in 90i64..260 { assert color_at(c, x, 3) == page }
+    for y in 0i64..180 { assert color_at(c, 240, y) == page }
+    // The picture itself is untouched.
+    for y in 0i64..120 { for x in 0i64..200 { assert pixel(c, x + 20, y + 30) == pixel(p.canvas, x, y) } }
+}
+
+test "a photo's edge is softened, and nothing in it is left out" (seed: u64, mut random: std.Tape) {
+    let line: Vec<u32> = []
+    for _ in 0u64..96 { line.push(0xFF000000 | random.pick(0x1000000).to_u32()) }
+    let soft = calm(line)
+    assert soft.len() == 96
+    for i in 1u64..96 { assert channels_apart(soft[i], soft[i - 1]) < 64 && soft[i] >> 24 == 255 }
+}

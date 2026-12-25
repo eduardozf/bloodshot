@@ -1,0 +1,155 @@
+namespace shot
+
+/// Walks from (`x`, `y`) in one direction while the colour stays within `tolerance` of the start.
+/// Returns how many steps it took before an edge, or the image border, stopped it.
+priv fn reach(c: svg.Canvas, x: i64, y: i64, dx: i64, dy: i64, tolerance: u32) -> i64 {
+    let from = color_at(c, x, y)
+    let n: i64 = 0
+    while true {
+        let nx = x + dx * (n + 1)
+        let ny = y + dy * (n + 1)
+        if nx < 0 || ny < 0 || nx >= c.width.to_i64() || ny >= c.height.to_i64() { break }
+        if color_distance(color_at(c, nx, ny), from) > tolerance { break }
+        n += 1
+    }
+    n
+}
+
+/// The same walk, but it stops where the background resumes, so it spans a whole element.
+priv fn reach_outer(c: svg.Canvas, x: i64, y: i64, dx: i64, dy: i64, tolerance: u32) -> i64 {
+    let bg = color_at(c, if dx == 0 { x } else if dx < 0 { 0 } else { c.width.to_i64() - 1 }, if dy == 0 { y } else if dy < 0 { 0 } else { c.height.to_i64() - 1 })
+    let n: i64 = 0
+    let last: i64 = 0
+    while true {
+        let nx = x + dx * n
+        let ny = y + dy * n
+        if nx < 0 || ny < 0 || nx >= c.width.to_i64() || ny >= c.height.to_i64() { break }
+        if color_distance(color_at(c, nx, ny), bg) > tolerance { last = n }
+        n += 1
+    }
+    last
+}
+
+/// A measured span, as pixel edges: `x1 - x0` or `y1 - y0` is the length in pixels.
+@derive(Copy, Eq, Show)
+pub struct Span { pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64 }
+
+/// The distance across a surface at a point. `threshold` is how different two colours must be, in
+/// any channel, for an edge to lie between them.
+pub fn measure(c: svg.Canvas, x: i64, y: i64, vertical: bool, outer: bool, threshold: u32) -> Option<Span> {
+    if x < 0 || y < 0 || x >= c.width.to_i64() || y >= c.height.to_i64() { return .None }
+    let t = threshold
+    let (dx, dy): (i64, i64) = if vertical { (0, 1) } else { (1, 0) }
+    let back = if outer { reach_outer(c, x, y, -dx, -dy, t) } else { reach(c, x, y, -dx, -dy, t) }
+    let ahead = if outer { reach_outer(c, x, y, dx, dy, t) } else { reach(c, x, y, dx, dy, t) }
+    let fx = x.to_f64()
+    let fy = y.to_f64()
+    if vertical { .Some(Span { x0: fx + 0.5, y0: fy - back.to_f64(), x1: fx + 0.5, y1: fy + ahead.to_f64() + 1.0 }) }
+    else { .Some(Span { x0: fx - back.to_f64(), y0: fy + 0.5, x1: fx + ahead.to_f64() + 1.0, y1: fy + 0.5 }) }
+}
+
+/// Tightens a selection to the content in it: rows and columns that match the corner colour go.
+pub fn shrink_to_content(c: svg.Canvas, r: Rect, threshold: u32) -> Rect {
+    let b = r.intersect(Rect { w: c.width.to_f64(), h: c.height.to_f64() })
+    if b.is_empty() { return r }
+    let x0 = std.f64.floor(b.x).to_i64()
+    let y0 = std.f64.floor(b.y).to_i64()
+    let x1 = std.f64.ceil(b.right()).to_i64()
+    let y1 = std.f64.ceil(b.bottom()).to_i64()
+    let bg = color_at(c, x0, y0)
+    let t = threshold
+    let lx = x1
+    let ly = y1
+    let hx = x0
+    let hy = y0
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if color_distance(color_at(c, x, y), bg) <= t { continue }
+            lx = std.num.min(lx, x)
+            ly = std.num.min(ly, y)
+            hx = std.num.max(hx, x + 1)
+            hy = std.num.max(hy, y + 1)
+        }
+    }
+    if lx >= hx || ly >= hy { return r }
+    Rect { x: lx.to_f64(), y: ly.to_f64(), w: (hx - lx).to_f64(), h: (hy - ly).to_f64() }
+}
+
+/// The box around the connected area of one colour under a click.
+pub fn solid_region(c: svg.Canvas, x: i64, y: i64, threshold: u32) -> Option<Rect> {
+    let w = c.width.to_i64()
+    let h = c.height.to_i64()
+    if x < 0 || y < 0 || x >= w || y >= h { return .None }
+    let from = color_at(c, x, y)
+    let t = threshold
+    let seen = Vec.filled<bool>(c.width * c.height, false)
+    let stack: Vec<(i64, i64)> = [(x, y)]
+    seen[(y * w + x).to_u64()] = true
+    let lx = x
+    let hx = x
+    let ly = y
+    let hy = y
+    while (try stack.pop()).ok() is .Some(p) {
+        lx = std.num.min(lx, p.0)
+        hx = std.num.max(hx, p.0)
+        ly = std.num.min(ly, p.1)
+        hy = std.num.max(hy, p.1)
+        let next: [(i64, i64); 4] = [(p.0 + 1, p.1), (p.0 - 1, p.1), (p.0, p.1 + 1), (p.0, p.1 - 1)]
+        for q in next {
+            if q.0 < 0 || q.1 < 0 || q.0 >= w || q.1 >= h { continue }
+            let at = (q.1 * w + q.0).to_u64()
+            if seen[at] || color_distance(color_at(c, q.0, q.1), from) > t { continue }
+            seen[at] = true
+            stack.push(q)
+        }
+    }
+    .Some(Rect { x: lx.to_f64(), y: ly.to_f64(), w: (hx - lx + 1).to_f64(), h: (hy - ly + 1).to_f64() })
+}
+
+pub fn average_color(c: svg.Canvas, r: Rect) -> Option<Color> {
+    let b = r.intersect(Rect { w: c.width.to_f64(), h: c.height.to_f64() })
+    if b.w < 1.0 || b.h < 1.0 { return .None }
+    let one = svg.Canvas { width: 1, height: 1, pixels: Vec.filled<u8>(4, 0) }
+    std.bytes.store_u32_le(mut one.pixels.items, 0, average(c.pixels.view_of(), c.width.to_i64(), b.x.to_i64(), b.y.to_i64(), b.right().to_i64(), b.bottom().to_i64()))
+    .Some(color_at(one, 0, 0))
+}
+
+/// The colour of the text near a point: the pixel within 10 px that stands out most from the
+/// background, so anti-aliased edges don't dilute it.
+pub fn text_color(c: svg.Canvas, x: i64, y: i64) -> Color {
+    let (_, ink) = text_and_background(c, Rect { x: x.to_f64() - 10.0, y: y.to_f64() - 10.0, w: 20.0, h: 20.0 })
+    ink
+}
+
+/// The most common colour in a box and the one that contrasts with it most.
+pub fn text_and_background(c: svg.Canvas, r: Rect) -> (Color, Color) {
+    let b = r.intersect(Rect { w: c.width.to_f64(), h: c.height.to_f64() })
+    let counts: Map<u32, u64> = Map.new()
+    let bg: u32 = 0
+    let most: u64 = 0
+    // Big selections are sampled: a few tens of thousands of pixels settle both colours.
+    let step = std.f64.max(std.f64.ceil(std.f64.max(b.w, b.h) / 256.0), 1.0).to_i64()
+    let y = b.y.to_i64()
+    while y < b.bottom().to_i64() {
+        let x = b.x.to_i64()
+        while x < b.right().to_i64() {
+            let v = pixel(c, x, y)
+            let n = (counts.get_cloned(v) ?? 0) + 1
+            counts.insert(v, n)
+            if n > most { most = n; bg = v }
+            x += step
+        }
+        y += step
+    }
+    let back = unpack(bg)
+    let ink = back
+    let best = 1.0
+    for v in counts.keys_view() {
+        let q = unpack(v)
+        let k = wcag_contrast(q, back)
+        if k > best { best = k; ink = q }
+    }
+    (back, ink)
+}
+
+priv fn unpack(v: u32) -> Color { Color { r: (v & 255).to_u8(), g: (v >> 8 & 255).to_u8(), b: (v >> 16 & 255).to_u8(), a: (v >> 24).to_u8() } }

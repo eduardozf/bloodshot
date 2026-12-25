@@ -1,0 +1,363 @@
+namespace shot
+
+/// A canvas plus the scratch the rasteriser reuses between calls.
+pub struct Painter {
+    pub canvas: svg.Canvas
+    priv scratch: svg.RasterScratch
+    priv strokes: svg.StrokeScratch
+    priv path: svg.PathBuf
+    priv outline: svg.PathBuf
+}
+
+pub fn Painter.new(w: u64, h: u64) -> Painter fails { svg.Error } {
+    Painter.on(svg.canvas_try_new(w, h)?)
+}
+
+pub fn Painter.on(move canvas: svg.Canvas) -> Painter {
+    let scratch = svg.raster_scratch_new(canvas.width, canvas.height)
+    Painter { canvas: move canvas, scratch: move scratch, strokes: svg.stroke_scratch_new(), path: svg.path_buf_new(64), outline: svg.path_buf_new(256) }
+}
+
+pub fn Painter.into_canvas(move p: Painter) -> svg.Canvas {
+    let Painter { canvas, .. } = move p
+    move canvas
+}
+
+pub fn Painter.clear(mut p: Painter, c: Color) { svg.canvas_clear(mut p.canvas, c.packed()) }
+
+pub fn Painter.fill(mut p: Painter, path: svg.PathBuf, tf: svg.Transform, c: Color) {
+    svg.raster_fill_solid(mut p.canvas, path, tf, .NonZero, c.packed(), mut p.scratch)
+}
+
+pub fn Painter.stroke(mut p: Painter, path: svg.PathBuf, tf: svg.Transform, width: f64, cap: svg.LineCap, c: Color) {
+    let tol = 0.1 / std.f64.max(tf.max_scale(), 0.01)
+    svg.expand_stroke(path, svg.StrokeStyle { width, cap, join: .Round, miter_limit: 4.0 }, tol, mut p.strokes, mut p.outline)
+    svg.raster_fill_solid(mut p.canvas, p.outline, tf, .NonZero, c.packed(), mut p.scratch)
+}
+
+pub fn Painter.rect(mut p: Painter, r: Rect, radius: f64, c: Color) {
+    p.path.clear()
+    svg.build_rect_path(mut p.path, r.x, r.y, r.w, r.h, radius, radius)
+    svg.raster_fill_solid(mut p.canvas, p.path, svg.tf_identity(), .NonZero, c.packed(), mut p.scratch)
+}
+
+/// Strokes just inside `r`, so a 1 px border on whole coordinates stays crisp.
+pub fn Painter.border(mut p: Painter, r: Rect, radius: f64, width: f64, c: Color) {
+    p.path.clear()
+    let i = width / 2.0
+    svg.build_rect_path(mut p.path, r.x + i, r.y + i, std.f64.max(r.w - width, 0.0), std.f64.max(r.h - width, 0.0), radius, radius)
+    svg.expand_stroke(p.path, svg.StrokeStyle { width, cap: .Butt, join: .Miter, miter_limit: 4.0 }, 0.1, mut p.strokes, mut p.outline)
+    svg.raster_fill_solid(mut p.canvas, p.outline, svg.tf_identity(), .NonZero, c.packed(), mut p.scratch)
+}
+
+pub fn Painter.circle(mut p: Painter, x: f64, y: f64, r: f64, c: Color) {
+    p.path.clear()
+    svg.build_ellipse_path(mut p.path, x, y, r, r)
+    svg.raster_fill_solid(mut p.canvas, p.path, svg.tf_identity(), .NonZero, c.packed(), mut p.scratch)
+}
+
+pub fn Painter.line(mut p: Painter, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, c: Color) {
+    p.path.clear()
+    p.path.move_to(x0, y0)
+    p.path.line_to(x1, y1)
+    svg.expand_stroke(p.path, svg.StrokeStyle { width, cap: .Butt, join: .Round, miter_limit: 4.0 }, 0.1, mut p.strokes, mut p.outline)
+    svg.raster_fill_solid(mut p.canvas, p.outline, svg.tf_identity(), .NonZero, c.packed(), mut p.scratch)
+}
+
+/// Draws one line of text with its baseline at `y`. Returns the pen's end x.
+pub fn Painter.text(mut p: Painter, f: Font, text: str, size: f64, x: f64, y: f64, c: Color) -> f64 {
+    p.path.clear()
+    let end = f.outline(text, size, x, y, mut p.path)
+    svg.raster_fill_solid(mut p.canvas, p.path, svg.tf_identity(), .NonZero, c.packed(), mut p.scratch)
+    end
+}
+
+pub fn Painter.gradient(mut p: Painter, r: Rect, radius: f64, from: Color, to: Color, angle_deg: f64) {
+    let g = svg.linear_gradient_new(svg.span_empty())
+    let rad = angle_deg * std.f64.PI / 180.0
+    let dx = std.f64.cos(rad) / 2.0
+    let dy = std.f64.sin(rad) / 2.0
+    g.x1 = 0.5 - dx
+    g.y1 = 0.5 - dy
+    g.x2 = 0.5 + dx
+    g.y2 = 0.5 + dy
+    g.stops.push(svg.GradStop { offset: 0.0, color: svg.Rgba8 { r: from.r, g: from.g, b: from.b, a: from.a }, opacity: 1.0 })
+    g.stops.push(svg.GradStop { offset: 1.0, color: svg.Rgba8 { r: to.r, g: to.g, b: to.b, a: to.a }, opacity: 1.0 })
+    p.path.clear()
+    svg.build_rect_path(mut p.path, r.x, r.y, r.w, r.h, radius, radius)
+    let shader = svg.grad_shader_new()
+    let box = svg.BBox { valid: true, min_x: r.x, min_y: r.y, max_x: r.right(), max_y: r.bottom() }
+    if svg.prepare_linear_gradient(g, svg.tf_identity(), box, 1.0, mut shader) {
+        svg.raster_fill_gradient(mut p.canvas, p.path, svg.tf_identity(), .NonZero, shader, mut p.scratch)
+    }
+}
+
+/// A soft drop shadow of a rounded rectangle, computed at quarter size and scaled up.
+pub fn Painter.shadow(mut p: Painter, r: Rect, radius: f64, blur: f64, c: Color) {
+    let q = 4.0
+    let pad = blur * 2.0
+    let w = std.f64.ceil((r.w + pad * 2.0) / q).to_u64() + 1
+    let h = std.f64.ceil((r.h + pad * 2.0) / q).to_u64() + 1
+    let small = try { Painter.new(w, h)? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return }
+    small.rect(Rect { x: pad / q, y: pad / q, w: r.w / q, h: r.h / q }, radius / q, c)
+    let n = std.num.max(std.f64.round(blur / q / 2.0).to_u64(), 1)
+    for _ in 0..3u64 { box_blur(mut small.canvas, n) }
+    blit_smooth(mut p.canvas, small.canvas, r.x - pad, r.y - pad, q)
+}
+
+/// One horizontal and one vertical box blur of radius `n`, on all four premultiplied channels.
+pub fn box_blur(mut c: svg.Canvas, n: u64) {
+    if n == 0 || c.width == 0 || c.height == 0 { return }
+    let w = c.width
+    let h = c.height
+    let out = Vec.filled<u8>(c.pixels.len(), 0)
+    blur_axis(c.pixels.view_of(), mut out.items.slice_mut(0, c.pixels.len()), w, h, 4, w * 4, n)
+    blur_axis(out.view_of(), mut c.pixels.items.slice_mut(0, out.len()), h, w, w * 4, 4, n)
+}
+
+priv fn blur_axis(src: [u8], mut dst: [u8], len: u64, lines: u64, step: u64, stride: u64, n: u64) {
+    let div = (n * 2 + 1).to_u32()
+    for line in 0..lines {
+        for ch in 0..4u64 {
+            let base = line * stride + ch
+            let sum: u32 = src[base].to_u32() * (n.to_u32() + 1)
+            for i in 1..=n { sum += src[base + std.num.min(i, len - 1) * step].to_u32() }
+            for i in 0..len {
+                dst[base + i * step] = (sum / div).to_u8()
+                let add = std.num.min(i + n + 1, len - 1)
+                let sub = if i > n { i - n } else { 0 }
+                sum = sum + src[base + add * step].to_u32() - src[base + sub * step].to_u32()
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn over(dst: u32, src: u32) -> u32 {
+    let a = src >> 24
+    if a == 255 { return src }
+    if a == 0 { return dst }
+    let inv = 255 - a
+    let rb = (dst & 0xFF00FF) * inv + 0x800080
+    let ag = (dst >> 8 & 0xFF00FF) * inv + 0x800080
+    src + ((rb + (rb >> 8 & 0xFF00FF)) >> 8 & 0xFF00FF) + ((ag + (ag >> 8 & 0xFF00FF)) & 0xFF00FF00)
+}
+
+@overflow(wrap)
+priv fn scale_px(px: u32, a: u32) -> u32 {
+    let rb = (px & 0xFF00FF) * a + 0x800080
+    let ag = (px >> 8 & 0xFF00FF) * a + 0x800080
+    ((rb + (rb >> 8 & 0xFF00FF)) >> 8 & 0xFF00FF) | ((ag + (ag >> 8 & 0xFF00FF)) & 0xFF00FF00)
+}
+
+pub fn pixel(c: svg.Canvas, x: i64, y: i64) -> u32 {
+    if x < 0 || y < 0 || x >= c.width.to_i64() || y >= c.height.to_i64() { return 0 }
+    std.bytes.load_u32_le(c.pixels.view_of(), (y.to_u64() * c.width + x.to_u64()) * 4)
+}
+
+/// The straight colour at a pixel.
+pub fn color_at(c: svg.Canvas, x: i64, y: i64) -> Color {
+    let v = pixel(c, x, y)
+    let a = v >> 24
+    if a == 0 { return Color { a: 0 } }
+    Color { r: unpremul(v & 255, a), g: unpremul(v >> 8 & 255, a), b: unpremul(v >> 16 & 255, a), a: a.to_u8() }
+}
+
+priv fn unpremul(ch: u32, a: u32) -> u8 { std.num.min((ch * 255 + a / 2) / a, 255).to_u8() }
+
+/// Copies `src` over `dst` with its top-left at (`x`, `y`), clipped, at the given opacity.
+pub fn blit(mut dst: svg.Canvas, src: svg.Canvas, x: i64, y: i64, opacity: f64) {
+    let op = std.f64.round(std.num.clamp(opacity, 0.0, 1.0) * 255.0).to_u32()
+    let x0 = std.num.max(x, 0)
+    let x1 = std.num.min(x + src.width.to_i64(), dst.width.to_i64())
+    let y0 = std.num.max(y, 0)
+    let y1 = std.num.min(y + src.height.to_i64(), dst.height.to_i64())
+    if x0 >= x1 || y0 >= y1 || op == 0 { return }
+    let n = (x1 - x0).to_u64()
+    let sp = src.pixels.view_of()
+    let total = dst.pixels.len()
+    let dw = dst.width
+    let dp = dst.pixels.items.slice_mut(0, total)
+    for row in y0.to_u64()..y1.to_u64() {
+        let s = ((row.to_i64() - y).to_u64() * src.width + (x0 - x).to_u64()) * 4
+        let d = (row * dw + x0.to_u64()) * 4
+        for i in 0..n {
+            let px = std.bytes.load_u32_le(sp, s + i * 4)
+            let v = if op == 255 { px } else { scale_px(px, op) }
+            std.bytes.store_u32_le_slice(mut dp, d + i * 4, over(std.bytes.load_u32_le(dp, d + i * 4), v))
+        }
+    }
+}
+
+/// Overwrites the top of `dst` with `src`, which is just as wide.
+pub fn stamp(mut dst: svg.Canvas, src: svg.Canvas) {
+    let n = std.num.min(src.pixels.len(), dst.pixels.len())
+    for i in 0..n / 4 { std.bytes.store_u32_le(mut dst.pixels.items, i * 4, std.bytes.load_u32_le(src.pixels.view_of(), i * 4)) }
+}
+
+/// Draws `src` magnified by `scale`, bilinear, with its top-left at (`x`, `y`).
+pub fn blit_smooth(mut dst: svg.Canvas, src: svg.Canvas, x: f64, y: f64, scale: f64) {
+    let x0 = std.f64.max(std.f64.floor(x), 0.0).to_u64()
+    let y0 = std.f64.max(std.f64.floor(y), 0.0).to_u64()
+    let x1 = std.num.min(std.f64.max(std.f64.ceil(x + src.width.to_f64() * scale), 0.0).to_u64(), dst.width)
+    let y1 = std.num.min(std.f64.max(std.f64.ceil(y + src.height.to_f64() * scale), 0.0).to_u64(), dst.height)
+    for py in y0..y1 {
+        let sy = (py.to_f64() + 0.5 - y) / scale - 0.5
+        for px in x0..x1 {
+            let v = sample(src, (px.to_f64() + 0.5 - x) / scale - 0.5, sy)
+            let at = (py * dst.width + px) * 4
+            let under = std.bytes.load_u32_le(dst.pixels.view_of(), at)
+            std.bytes.store_u32_le(mut dst.pixels.items, at, over(under, v))
+        }
+    }
+}
+
+priv fn sample(c: svg.Canvas, x: f64, y: f64) -> u32 {
+    let fx = std.f64.floor(x)
+    let fy = std.f64.floor(y)
+    let ix = fx.to_i64()
+    let iy = fy.to_i64()
+    let tx = std.f64.round((x - fx) * 255.0).to_u32()
+    let ty = std.f64.round((y - fy) * 255.0).to_u32()
+    let top = lerp_px(pixel(c, ix, iy), pixel(c, ix + 1, iy), tx)
+    let bottom = lerp_px(pixel(c, ix, iy + 1), pixel(c, ix + 1, iy + 1), tx)
+    lerp_px(top, bottom, ty)
+}
+
+@overflow(wrap)
+priv fn lerp_px(a: u32, b: u32, t: u32) -> u32 {
+    if a == b { return a }
+    let u = 255 - t
+    let rb = (a & 0xFF00FF) * u + (b & 0xFF00FF) * t + 0x800080
+    let ag = (a >> 8 & 0xFF00FF) * u + (b >> 8 & 0xFF00FF) * t + 0x800080
+    ((rb + (rb >> 8 & 0xFF00FF)) >> 8 & 0xFF00FF) | ((ag + (ag >> 8 & 0xFF00FF)) & 0xFF00FF00)
+}
+
+/// Shows `src` inside `area` of `dst`, where image pixel (`ox`, `oy`) lands on the area's corner.
+/// Magnified pixels stay square; reduced ones are averaged so thin text survives.
+pub fn blit_view(mut dst: svg.Canvas, src: svg.Canvas, area: Rect, ox: f64, oy: f64, zoom: f64) { blit_tiled(mut dst, src, area, ox, oy, zoom, .None) }
+
+/// `blit_view` over a checkerboard of two colours, painted only where the picture is see-through.
+pub fn blit_tiled(mut dst: svg.Canvas, src: svg.Canvas, area: Rect, ox: f64, oy: f64, zoom: f64, tiles: Option<(Color, Color)>) { blit_part(mut dst, src, area, area, ox, oy, zoom, tiles) }
+
+/// `blit_tiled`, but only the pixels of `area` that are also in `part`.
+@overflow(wrap)
+pub fn blit_part(mut dst: svg.Canvas, src: svg.Canvas, area: Rect, part: Rect, ox: f64, oy: f64, zoom: f64, tiles: Option<(Color, Color)>) {
+    let on = area.intersect(part)
+    let x0 = std.f64.max(on.x, 0.0).to_u64()
+    let y0 = std.f64.max(on.y, 0.0).to_u64()
+    let x1 = std.num.min(std.f64.max(on.right(), 0.0).to_u64(), dst.width)
+    let y1 = std.num.min(std.f64.max(on.bottom(), 0.0).to_u64(), dst.height)
+    if x0 >= x1 || y0 >= y1 || src.width == 0 { return }
+    let cols: Vec<i64> = Vec.with_capacity(x1 - x0 + 1)
+    for px in x0..=x1 { cols.push(std.f64.floor((px.to_f64() - area.x) / zoom + ox).to_i64()) }
+    let sw = src.width.to_i64()
+    let sh = src.height.to_i64()
+    let sp = src.pixels.view_of()
+    let total = dst.pixels.len()
+    let dw = dst.width
+    let dp = dst.pixels.items.slice_mut(0, total)
+    let dark: u32 = 0
+    let light: u32 = 0
+    if tiles is .Some(t) { dark = t.0.packed(); light = t.1.packed() }
+    let checked = tiles.is_some()
+    for py in y0..y1 {
+        let sy = std.f64.floor((py.to_f64() - area.y) / zoom + oy).to_i64()
+        let sy1 = std.f64.floor((py.to_f64() + 1.0 - area.y) / zoom + oy).to_i64()
+        if sy < 0 || sy >= sh { continue }
+        for px in x0..x1 {
+            let sx = cols[px - x0]
+            if sx < 0 || sx >= sw { continue }
+            let v = if zoom >= 1.0 { std.bytes.load_u32_le(sp, (sy * sw + sx).to_u64() * 4) }
+                else { average(sp, sw, sx, sy, std.num.min(cols[px - x0 + 1], sw), std.num.min(sy1, sh)) }
+            let at = (py * dw + px) * 4
+            let under = if !checked { std.bytes.load_u32_le(dp, at) } else if (px / 10 + py / 10) % 2 == 0 { light } else { dark }
+            std.bytes.store_u32_le_slice(mut dp, at, over(under, v))
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn average(sp: [u8], sw: i64, x0: i64, y0: i64, x1: i64, y1: i64) -> u32 {
+    // Between half and full size, most screen pixels show exactly one image pixel.
+    if x1 <= x0 + 1 && y1 <= y0 + 1 { return std.bytes.load_u32_le(sp, (y0 * sw + x0).to_u64() * 4) }
+    let rb: u64 = 0
+    let ag: u64 = 0
+    let n: u64 = 0
+    for y in y0..std.num.max(y1, y0 + 1) {
+        for x in x0..std.num.max(x1, x0 + 1) {
+            let v = std.bytes.load_u32_le(sp, (y * sw + x).to_u64() * 4).to_u64()
+            rb += (v & 0xFF) | (v & 0xFF0000) << 16
+            ag += (v >> 8 & 0xFF) | (v >> 8 & 0xFF0000) << 16
+            n += 1
+        }
+    }
+    let half = n / 2
+    let r = ((rb & 0xFFFFFFFF) + half) / n
+    let b = ((rb >> 32) + half) / n
+    let g = ((ag & 0xFFFFFFFF) + half) / n
+    let a = ((ag >> 32) + half) / n
+    (a << 24 | b << 16 | g << 8 | r).to_u32()
+}
+
+/// A copy of the pixels inside `r`, clipped to the source. Fails when nothing is left.
+pub fn crop(src: svg.Canvas, r: Rect) -> svg.Canvas fails { svg.Error } {
+    let c = r.intersect(Rect { x: 0.0, y: 0.0, w: src.width.to_f64(), h: src.height.to_f64() })
+    let x = std.f64.floor(c.x).to_u64()
+    let y = std.f64.floor(c.y).to_u64()
+    let w = std.f64.ceil(c.right()).to_u64() - x
+    let h = std.f64.ceil(c.bottom()).to_u64() - y
+    if w == 0 || h == 0 { fail svg.Error.InvalidDimension }
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for row in y..y + h { pixels.append_copy(src.pixels.view_of()[(row * src.width + x) * 4..(row * src.width + x + w) * 4].to_vec()) }
+    svg.Canvas { width: w, height: h, pixels: move pixels }
+}
+
+/// A quarter turn.
+pub fn rotate(src: svg.Canvas, clockwise: bool) -> svg.Canvas fails { svg.Error } {
+    let out = svg.canvas_try_new(src.height, src.width)?
+    for y in 0..src.height {
+        for x in 0..src.width {
+            let (dx, dy) = if clockwise { (src.height - 1 - y, x) } else { (y, src.width - 1 - x) }
+            std.bytes.store_u32_le(mut out.pixels.items, (dy * out.width + dx) * 4, std.bytes.load_u32_le(src.pixels.view_of(), (y * src.width + x) * 4))
+        }
+    }
+    move out
+}
+
+pub fn to_image(c: svg.Canvas) -> image.Image {
+    let pixels: Vec<u8> = Vec.with_capacity(c.pixels.len())
+    svg.canvas_to_rgba8(c, mut pixels)
+    image.Image { w: c.width.to_u32(), h: c.height.to_u32(), pixels: move pixels }
+}
+
+pub fn from_image(move im: image.Image) -> svg.Canvas {
+    let image.Image { w, h, pixels } = move im
+    let i: u64 = 0
+    while i + 4 <= pixels.len() {
+        let a = pixels[i + 3].to_u32()
+        if a != 255 {
+            for k in 0..3u64 { pixels[i + k] = ((pixels[i + k].to_u32() * a + 127) / 255).to_u8() }
+        }
+        i += 4
+    }
+    svg.Canvas { width: w.to_u64(), height: h.to_u64(), pixels: move pixels }
+}
+
+/// 0 picks by content, 1 is PNG, 2 is JPEG, 3 is WebP. Answers the bytes and the extension.
+pub fn encode(c: svg.Canvas, format: u8) -> Option<(Vec<u8>, str)> {
+    let kind = if format == 0 { if prefers_png(c) { 1 } else { 2 } } else { format }
+    let im = to_image(c)
+    try {
+        match kind {
+            2 => .Some((image.jpeg_encode(image.flatten_rgba(im, 0xFFFFFF)?, 90)?, "jpg"))
+            3 => .Some((image.webp_encode(im)?, "webp"))
+            _ => .Some((image.png_encode(im)?, "png"))
+        }
+    } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None }
+}
+
+/// High-quality resize to exactly `w` by `h`.
+pub fn resize(c: svg.Canvas, w: u64, h: u64) -> svg.Canvas fails { image.Error } {
+    from_image(image.resize(to_image(c), w.to_u32(), h.to_u32())?)
+}

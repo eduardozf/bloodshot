@@ -1,0 +1,29 @@
+{
+ "date": "2026-12-24",
+ "cpu": "Intel(R) Core(TM) i7-7700 CPU @ 3.60GHz",
+ "gnome": "",
+ "screen": "1920x1080",
+ "rounds": 10,
+ "others_busy_percent": 14,
+ "tools": {
+  "Bloodshot": {
+   "version": "0.1.0",
+   "missed": 0,
+   "memory_idle_mb": 3.4,
+   "cpu_idle_percent": 0.0,
+   "save_size": "1920x1080",
+   "save_bytes": 1642225,
+   "memory_after_mb": 125.6,
+   "move_cpu_percent": 54,
+   "picker_ms": 117.4,
+   "picker_p95_ms": 131.6,
+   "picker_n": 10,
+   "first_ms": 117.4,
+   "first_p95_ms": 131.6,
+   "first_n": 10,
+   "save_ms": 657.9,
+   "save_p95_ms": 661.8,
+   "save_n": 10
+  }
+ }
+}

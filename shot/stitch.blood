@@ -1,0 +1,116 @@
+namespace shot
+
+/// Joins frames of a scrolling area into one tall picture.
+/// Headers and footers that stay put while the content moves are kept once.
+pub struct Stitcher {
+    pub width: u64
+    pub height: u64
+    priv rows: Vec<u8>
+    priv last: Vec<u8>
+    priv frame_h: u64
+    priv sticky_top: u64
+    priv sticky_bottom: u64
+    pub max_height: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum StitchStep { Added { rows: u64 }, Still, Lost, Full }
+
+pub fn Stitcher.new(move first: svg.Canvas, max_height: u64) -> Stitcher {
+    let svg.Canvas { width, height, pixels } = move first
+    Stitcher { width, height, last: pixels.clone(), rows: move pixels, frame_h: height, sticky_top: 0, sticky_bottom: 0, max_height }
+}
+
+priv fn row(px: [u8], w: u64, y: u64) -> [u8] { px[y * w * 4..(y + 1) * w * 4] }
+
+/// Rows that differ in only a few pixels count as equal, so a blinking caret doesn't break a match.
+priv fn same_row(a: [u8], b: [u8]) -> bool {
+    if a.eq(b) { return true }
+    let off: u64 = 0
+    let limit = a.len() / 4 / 50 + 1
+    let i: u64 = 0
+    while i < a.len() {
+        if std.bytes.load_u32_le(a, i) != std.bytes.load_u32_le(b, i) {
+            off += 1
+            if off > limit { return false }
+        }
+        i += 4
+    }
+    true
+}
+
+priv fn is_flat(r: [u8]) -> bool {
+    let i: u64 = 4
+    while i < r.len() {
+        if std.bytes.load_u32_le(r, i) != std.bytes.load_u32_le(r, 0) { return false }
+        i += 4
+    }
+    true
+}
+
+pub fn Stitcher.push(mut s: Stitcher, frame: svg.Canvas) -> StitchStep {
+    if frame.width != s.width || frame.height != s.frame_h { return .Lost }
+    let h = s.frame_h
+    let w = s.width
+    let now = frame.pixels.view_of()
+    if now.eq(s.last.view_of()) { return .Still }
+    let top: u64 = 0
+    while top < h / 3 && row(s.last.view_of(), w, top).eq(row(now, w, top)) { top += 1 }
+    let bottom: u64 = 0
+    while bottom < h / 3 && row(s.last.view_of(), w, h - 1 - bottom).eq(row(now, w, h - 1 - bottom)) { bottom += 1 }
+    // A flat margin matches by accident; only rows with something in them prove a sticky bar.
+    top = sticky(now, w, 0, top, false)
+    bottom = sticky(now, w, h - bottom, bottom, true)
+    let shift = best_shift(s.last.view_of(), now, w, top, h - bottom)
+    if shift == 0 { return .Lost }
+    if s.rows.len() == s.last.len() { s.sticky_top = top; s.sticky_bottom = bottom }
+    let foot = std.num.max(s.sticky_bottom, bottom)
+    // The old footer is cut off, the new rows go in, and the footer returns at the end.
+    let keep = s.height - foot
+    if keep + shift + foot > s.max_height { return .Full }
+    s.rows.truncate(keep * w * 4)
+    s.rows.append_copy(now[(h - foot - shift) * w * 4..h * w * 4].to_vec())
+    s.height = keep + shift + foot
+    s.last = now.to_vec()
+    .Added { rows: shift }
+}
+
+priv fn sticky(px: [u8], w: u64, from: u64, count: u64, at_end: bool) -> u64 {
+    if count < 2 { return 0 }
+    for i in 0..count {
+        // Trim flat rows on the content side.
+        let y = if at_end { from + i } else { from + count - 1 - i }
+        if !is_flat(row(px, w, y)) { return count - i }
+    }
+    0
+}
+
+/// The scroll distance that lines up the most non-flat rows of both frames.
+priv fn best_shift(a: [u8], b: [u8], w: u64, y0: u64, y1: u64) -> u64 {
+    if y1 <= y0 + 8 { return 0 }
+    let n = y1 - y0
+    let best: u64 = 0
+    let best_score: u64 = 0
+    for shift in 1..n - 7 {
+        let rows = n - shift
+        let score: u64 = 0
+        let bad: u64 = 0
+        for i in 0..rows {
+            let ra = row(a, w, y0 + shift + i)
+            if !same_row(ra, row(b, w, y0 + i)) {
+                bad += 1
+                if bad * 20 > rows { break }
+            } else if !is_flat(ra) { score += 1 }
+        }
+        if bad * 20 <= rows && score > best_score && score >= 4 {
+            best_score = score
+            best = shift
+        }
+    }
+    best
+}
+
+pub fn Stitcher.finish(move s: Stitcher) -> svg.Canvas {
+    let Stitcher { width, height, rows, .. } = move s
+    svg.Canvas { width, height, pixels: move rows }
+}

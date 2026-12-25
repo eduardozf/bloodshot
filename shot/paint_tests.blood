@@ -1,0 +1,87 @@
+namespace shot
+
+test "over, blit and crop keep exact pixels" {
+    let a = Painter.new(8, 8)?
+    a.clear(Color.rgb(0x102030))
+    a.rect(Rect { x: 2.0, y: 2.0, w: 3.0, h: 3.0 }, 0.0, Color.rgb(0xFF0000))
+    let cut = crop(a.canvas, Rect { x: 2.0, y: 2.0, w: 4.0, h: 4.0 })?
+    assert cut.width == 4 && cut.height == 4
+    assert color_at(cut, 0, 0) == Color.rgb(0xFF0000)
+    assert color_at(cut, 3, 3) == Color.rgb(0x102030)
+    let half = Painter.new(8, 8)?
+    half.clear(Color.rgb(0))
+    blit(mut half.canvas, cut, 6, 6, 0.5)
+    assert color_at(half.canvas, 6, 6) == Color.rgb(0x800000)
+    assert color_at(half.canvas, 0, 0) == Color.rgb(0)
+}
+
+test "rotating four times is the identity, and one turn moves corners correctly" {
+    let p = Painter.new(5, 3)?
+    p.clear(Color.rgb(0x00FF00))
+    p.rect(Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, 0.0, Color.rgb(0x0000FF))
+    let r = rotate(p.canvas, true)?
+    assert r.width == 3 && r.height == 5 && color_at(r, 2, 0) == Color.rgb(0x0000FF)
+    let back = rotate(r, false)?
+    assert back.pixels == p.canvas.pixels
+}
+
+test "a zoomed-out view averages instead of dropping pixels" {
+    let p = Painter.new(4, 4)?
+    p.clear(Color.rgb(0xFFFFFF))
+    p.rect(Rect { x: 0.0, y: 0.0, w: 1.0, h: 4.0 }, 0.0, Color.rgb(0))
+    let v = Painter.new(2, 2)?
+    blit_view(mut v.canvas, p.canvas, Rect { w: 2.0, h: 2.0 }, 0.0, 0.0, 0.5)
+    assert color_at(v.canvas, 0, 0) == Color.rgb(0x808080)
+    assert color_at(v.canvas, 1, 1) == Color.rgb(0xFFFFFF)
+}
+
+test "blurring a flat image changes nothing" (seed: u64, mut random: std.Tape) {
+    let c = Color.rgb(random.pick(0x1000000).to_u32())
+    let p = Painter.new(random.pick(12) + 1, random.pick(12) + 1)?
+    p.clear(c)
+    box_blur(mut p.canvas, random.pick(5) + 1)
+    assert color_at(p.canvas, 0, 0) == c
+}
+
+test "png round trip keeps transparency" {
+    let p = Painter.new(3, 1)?
+    p.rect(Rect { x: 1.0, w: 1.0, h: 1.0 }, 0.0, Color.rgb(0x3366CC))
+    let back = from_image(image.decode(image.png_encode(to_image(p.canvas))?, image.Caps.default())?)
+    assert back.pixels == p.canvas.pixels
+}
+
+test "a kept backdrop gives the same picture as a fresh one" {
+    // No text is drawn, so a font with no glyphs will do.
+    let f = Font { data: [], glyf: 0, loca: 0, hmtx: 0, cmap: 0, cmap_format: 0, long_loca: false, glyphs: 0, h_metrics: 0, upem: 1000.0, ascent: 0.0, descent: 0.0 }
+    let p = Painter.new(41, 30)?
+    p.clear(Color.rgb(0x336699))
+    let d = Doc.new(p.into_canvas())
+    d.now.backdrop = .Tide
+    let kept: Vec<Backing> = []
+    for padding in [16.0f64, 32.0, 32.0] {
+        d.now.padding = padding
+        assert d.render_with(f, mut kept)?.pixels == d.render(f)?.pixels
+    }
+    d.now.shadow = 0.0
+    d.now.backdrop = .Ink
+    assert d.render_with(f, mut kept)?.pixels == d.render(f)?.pixels
+}
+
+test "rounding cuts all four corners alike and leaves the middle" {
+    let p = Painter.new(21, 21)?
+    p.clear(Color.rgb(0xFFFFFF))
+    let c = p.into_canvas()
+    round_corners(mut c, 99.0)
+    assert pixel(c, 0, 0) == 0 && pixel(c, 20, 20) == 0
+    assert pixel(c, 10, 10) == 0xFFFFFFFF && pixel(c, 10, 1) == 0xFFFFFFFF
+    for i in 0..21i64 { assert pixel(c, i, 3) == pixel(c, 20 - i, 17) }
+}
+
+test "transparent parts show the checkerboard and solid parts hide it" {
+    let p = Painter.new(2, 1)?
+    p.rect(Rect { w: 1.0, h: 1.0 }, 0.0, Color.rgb(0x112233))
+    let v = Painter.new(2, 1)?
+    blit_tiled(mut v.canvas, p.canvas, Rect { w: 2.0, h: 1.0 }, 0.0, 0.0, 1.0, .Some((Color.rgb(1), Color.rgb(2))))
+    assert color_at(v.canvas, 0, 0) == Color.rgb(0x112233)
+    assert color_at(v.canvas, 1, 0) == Color.rgb(2)
+}

@@ -1,0 +1,52 @@
+# Working on Bloodshot
+
+Bug reports, ideas and pull requests are welcome. For anything bigger than a fix, open an issue first, so that nobody works for nothing. Everyone is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Where things are
+
+| Folder | Holds |
+| --- | --- |
+| `shot` | Everything that needs no screen: the document, drawing, measuring, stitching, the capture sound |
+| `app` | The Linux program. It calls X11 and D-Bus directly from Blood |
+| `frames` | `bloodshot-frame`, which takes pictures through PipeWire on GNOME |
+| `gnome` | The GNOME Shell extension that freezes the screen and hears shortcuts over open menus |
+| `e2e` | Tests that drive the real program on hidden displays |
+| `bench` | The comparison with other tools |
+
+## Building and testing
+
+You need [Blood 0.0.22](https://github.com/anomalyco/blood/releases) and the packages named in the [README](README.md#install).
+
+```sh
+blood test --all-reaching                          # unit and property tests
+blood build bloodshot.main --release -o build/bloodshot
+frames/build.sh                                    # build/bloodshot-frame, next to it
+e2e/run.sh                                         # the real program on hidden X11 and Sway displays
+STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot e2e/gnome.sh   # and in a hidden GNOME
+```
+
+`STILL=1` runs the hidden GNOME with the extension, and leaving it out runs it without. Both must work. Neither these nor `e2e/run.sh` touch your own desktop. What `e2e/run.sh` needs installed is in its first lines.
+
+CI runs the unit tests and `e2e/run.sh` on every pull request. It has no GNOME, so run `e2e/gnome.sh` yourself when you change how captures work there.
+
+Blood is a young language and this pins version 0.0.22. Expect to adjust the code for newer ones.
+
+## How a capture works on Wayland
+
+Bloodshot's windows run through XWayland.
+
+- **GNOME:** the extension shows a still picture of the screen, the picker opens over it, and `bloodshot-frame` takes the area through PipeWire. GNOME shows its recording sign for that moment, but it's never in the picture. Without the extension, the picker lies over a picture the helper took of the whole desktop, with the real top bar put back in afterwards. Without the helper, or if anything goes wrong with it, pictures come from the desktop portal.
+- **Sway, Hyprland and similar:** `grim` takes the picture first and the picker shows it.
+- **Elsewhere:** the desktop portal.
+
+Wayland hides other programs' windows, so only X11 windows can be picked, and keeps shortcuts to itself, so they're set in the desktop's settings.
+
+## Known gaps
+
+- Text is set in Inter Medium (`assets/fonts`, SIL Open Font License, hints and layout tables taken out), which `install.sh` puts in `~/.local/share/bloodshot`. `BLOODSHOT_FONT=/path/to.ttf` tries another. It has to be TrueType; OpenType fonts with CFF outlines aren't read.
+- No before-and-after GIFs: Blood's GIF encoder writes single frames.
+- The extension is only tried on GNOME 46, so it only loads there.
+
+## Making a release
+
+Change the version in `app/main.blood`, describe it in `CHANGELOG.md`, and push a tag such as `v0.2.0`. The release workflow builds the package and publishes it.

@@ -1,0 +1,133 @@
+namespace frames
+
+@derive(Copy) @repr(transparent) pub struct Conn { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Message { priv raw: u64 }
+
+pub shareable extern service Bus {
+    fn session(kind: i32, error: u64) -> Option<Conn> = "dbus_bus_get";
+    fn keep_running(c: Conn, exit: u32) = "dbus_connection_set_exit_on_disconnect";
+    fn add_match(c: Conn, rule: std.ffi.CStr, error: u64) = "dbus_bus_add_match";
+    fn method(to: std.ffi.CStr, path: std.ffi.CStr, face: std.ffi.CStr, name: std.ffi.CStr) -> Option<Message> = "dbus_message_new_method_call";
+    fn append_to(m: Message, @ptr mut it: [u8]) = "dbus_message_iter_init_append";
+    fn append_text(@ptr mut it: [u8], kind: i32, mut value: u64) -> u32 = "dbus_message_iter_append_basic";
+    fn append_number(@ptr mut it: [u8], kind: i32, mut value: u32) -> u32 = "dbus_message_iter_append_basic";
+    fn open(@ptr mut it: [u8], kind: i32, signature: Option<std.ffi.CStr>, @ptr mut sub: [u8]) -> u32 = "dbus_message_iter_open_container";
+    fn close(@ptr mut it: [u8], @ptr mut sub: [u8]) -> u32 = "dbus_message_iter_close_container";
+    fn ask(c: Conn, m: Message, ms: i32, error: u64) -> Option<Message> = "dbus_connection_send_with_reply_and_block";
+    fn pump(c: Conn, ms: i32) -> u32 = "dbus_connection_read_write";
+    fn next(c: Conn) -> Option<Message> = "dbus_connection_pop_message";
+    fn is_signal(m: Message, face: std.ffi.CStr, name: std.ffi.CStr) -> u32 = "dbus_message_is_signal";
+    fn unref(m: Message) = "dbus_message_unref";
+    fn read_from(m: Message, @ptr mut it: [u8]) -> u32 = "dbus_message_iter_init";
+    fn kind(@ptr mut it: [u8]) -> i32 = "dbus_message_iter_get_arg_type";
+    fn number(@ptr mut it: [u8], mut v: u32) = "dbus_message_iter_get_basic";
+    fn text(@ptr mut it: [u8], mut v: Option<std.ffi.CStr>) = "dbus_message_iter_get_basic";
+}
+
+/// A part of the screen, in desktop pixels.
+@derive(Copy)
+pub struct Area { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+priv const ITER: u64 = 128
+priv const CAST: str = "org.gnome.Mutter.ScreenCast"
+
+/// What a call passes: nothing, an empty set of options, or an area and how to record it.
+priv enum Args { None, Options, Record(Area) }
+
+/// A recording GNOME knows of but hasn't begun, which shows nowhere yet.
+pub struct Session { priv c: Conn, priv path: str }
+
+pub fn Session.open() -> Option<Session> needs { Bus } {
+    let .Some(c) = Bus.session(0, 0) else { return .None }
+    Bus.keep_running(c, 0)
+    provide { std.mem.Arena } {
+        try {
+            let path = call(c, "/org/gnome/Mutter/ScreenCast", CAST, "CreateSession", .Options)?
+            Bus.add_match(c, std.ffi.CStr.from_str("type='signal',interface='$CAST.Stream',member='PipeWireStreamAdded'")?, 0)
+            if path.is_empty() { .None } else { .Some(Session { c, path }) }
+        } catch { std.Malformed { .. } => .None }
+    }
+}
+
+/// Has GNOME offer a part of the screen to PipeWire, and answers the node to connect to. GNOME
+/// stops, and takes its recording sign away, as soon as this process ends.
+pub fn Session.offer(s: Session, a: Area) -> Option<u32> needs { Bus, std.sys.Clock } {
+    let c = s.c
+    provide { std.mem.Arena } {
+        try {
+            if call(c, s.path, "$CAST.Session", "RecordArea", .Record(a))?.is_empty() { return .None }
+            let added = std.ffi.CStr.from_str("PipeWireStreamAdded")?
+            let face = std.ffi.CStr.from_str("$CAST.Stream")?
+            let _ = call(c, s.path, "$CAST.Session", "Start", .None)?
+            let until = std.sys.Clock.now() + 500_000_000
+            while std.sys.Clock.now() < until {
+                while Bus.next(c) is .Some(m) {
+                    let node: u32 = 0
+                    let it = Vec.filled<u8>(ITER, 0)
+                    if Bus.is_signal(m, face, added) != 0 && Bus.read_from(m, mut it.items.slice_mut(0, ITER)) != 0 && Bus.kind(mut it.items.slice_mut(0, ITER)) == 'u' { Bus.number(mut it.items.slice_mut(0, ITER), mut node) }
+                    Bus.unref(m)
+                    if node != 0 { return .Some(node) }
+                }
+                if Bus.pump(c, 50) == 0 { return .None }
+            }
+            .None
+        } catch { std.Malformed { .. } => .None }
+    }
+}
+
+/// Ends the recording. GNOME has taken its sign away by the time this returns.
+pub fn Session.stop(s: Session) needs { Bus } {
+    provide { std.mem.Arena } {
+        try { let _ = call(s.c, s.path, "$CAST.Session", "Stop", .None)? } catch { std.Malformed { .. } => {} }
+    }
+}
+
+/// Calls GNOME and answers the object path it replies with, or nothing.
+priv fn call(c: Conn, path: str, face: str, name: str, args: Args) -> str needs { Bus, std.mem.Arena } fails { std.Malformed } {
+    let .Some(m) = Bus.method(std.ffi.CStr.from_str(CAST)?, std.ffi.CStr.from_str(path)?, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str(name)?) else { return "" }
+    let it = Vec.filled<u8>(ITER, 0)
+    Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+    match args {
+        .None => {}
+        .Options => options(mut it, [])?
+        .Record(a) => {
+            for v in [a.x, a.y, a.w, a.h] {
+                let n = v.to_u32()
+                let _ = Bus.append_number(mut it.items.slice_mut(0, ITER), 'i', mut n)
+            }
+            // No pointer in the picture, and shown as a recording by the small sign on the top bar.
+            options(mut it, [("cursor-mode", 'u', 0), ("is-recording", 'b', 1)])?
+        }
+    }
+    let reply = Bus.ask(c, m, 1000, 0)
+    Bus.unref(m)
+    let .Some(r) = reply else { return "" }
+    let back = Vec.filled<u8>(ITER, 0)
+    let out = ""
+    if Bus.read_from(r, mut back.items.slice_mut(0, ITER)) != 0 && Bus.kind(mut back.items.slice_mut(0, ITER)) == 'o' {
+        let p: Option<std.ffi.CStr> = .None
+        Bus.text(mut back.items.slice_mut(0, ITER), mut p)
+        if p is .Some(s) { out = s.to_str()? }
+    }
+    Bus.unref(r)
+    out
+}
+
+/// Appends an `a{sv}` of numbers.
+priv fn options(mut it: Vec<u8>, all: Vec<(str, i32, u32)>) needs { Bus, std.mem.Arena } fails { std.Malformed } {
+    let list = Vec.filled<u8>(ITER, 0)
+    let pair = Vec.filled<u8>(ITER, 0)
+    let value = Vec.filled<u8>(ITER, 0)
+    let _ = Bus.open(mut it.items.slice_mut(0, ITER), 'a', .Some(std.ffi.CStr.from_str("{sv}")?), mut list.items.slice_mut(0, ITER))
+    for o in all {
+        let key = std.ffi.CStr.from_str(o.0)?.as_ptr()
+        let n = o.2
+        let _ = Bus.open(mut list.items.slice_mut(0, ITER), 'e', .None, mut pair.items.slice_mut(0, ITER))
+        let _ = Bus.append_text(mut pair.items.slice_mut(0, ITER), 's', mut key)
+        let _ = Bus.open(mut pair.items.slice_mut(0, ITER), 'v', .Some(std.ffi.CStr.from_str(if o.1 == 'b' { "b" } else { "u" })?), mut value.items.slice_mut(0, ITER))
+        let _ = Bus.append_number(mut value.items.slice_mut(0, ITER), o.1, mut n)
+        let _ = Bus.close(mut pair.items.slice_mut(0, ITER), mut value.items.slice_mut(0, ITER))
+        let _ = Bus.close(mut list.items.slice_mut(0, ITER), mut pair.items.slice_mut(0, ITER))
+    }
+    let _ = Bus.close(mut it.items.slice_mut(0, ITER), mut list.items.slice_mut(0, ITER))
+}

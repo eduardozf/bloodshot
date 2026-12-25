@@ -1,0 +1,447 @@
+namespace shot
+
+/// What an annotation is. Its geometry is two anchors plus, for some kinds, a point list.
+@derive(Copy, Eq, Show)
+pub enum Kind { Text, Arrow, Box, Oval, Pen, Marker, Spotlight, Blur, Erase, Step, Loupe, Ruler, Guide, Overlay }
+
+@derive(Copy, Eq, Show)
+pub enum Fill { Outline, Tint, Solid }
+
+@derive(Copy, Eq, Show)
+pub enum ArrowHead { Classic, Slim, Open, Double }
+
+@derive(Copy, Eq, Show)
+pub enum BlurMode { Pixelate, Smooth, TextOnly }
+
+/// Every adjustable property. A kind ignores the ones that don't apply to it.
+@derive(Copy, Eq)
+pub struct Style {
+    pub color: Color = Color { r: 0xE5, g: 0x2B, b: 0x3F }
+    /// 1 to 9 on the slider, scaled per kind. Pulling at a corner can go past both ends.
+    pub size: f64 = 4.0
+    pub fill: Fill = Fill.Outline
+    pub head: ArrowHead = ArrowHead.Classic
+    pub blur: BlurMode = BlurMode.Pixelate
+    pub sketch: bool = false
+    pub seed: u64 = 1
+    pub square_cap: bool = false
+    /// Text only: a filled box behind it.
+    pub back: bool = true
+    /// Text and steps: a pointer from them to what they're about.
+    pub tail: bool = true
+    pub opacity: f64 = 1.0
+}
+
+/// Text, steps and magnifiers have two parts: `x1`, `y1` is where they are, and `x0`, `y0` what
+/// they're about, the pointer's tip or the middle of the magnified area.
+@derive(Eq)
+pub struct Object {
+    pub id: u64
+    pub kind: Kind
+    pub x0: f64
+    pub y0: f64
+    pub x1: f64
+    pub y1: f64
+    /// How far the middle of an arrow is pulled off its straight line.
+    pub bend_x: f64 = 0.0
+    pub bend_y: f64 = 0.0
+    pub points: Vec<(f64, f64)> = []
+    pub text: str = ""
+    /// Step number, or the overlay's image index.
+    pub value: u64 = 0
+    /// Half the width and height of the area a magnifier shows.
+    pub rx: f64 = 26.0
+    pub ry: f64 = 26.0
+    /// A crop went through it, so it no longer makes the picture larger. Moving it changes that.
+    pub cut: bool = false
+    pub style: Style = Style {}
+}
+
+pub fn Object.rect(o: Object) -> Rect { Rect.from_corners(o.x0, o.y0, o.x1, o.y1) }
+
+/// Stroke width in image pixels.
+pub fn Object.stroke_width(o: Object) -> f64 {
+    let s = o.style.size
+    match o.kind {
+        .Marker => 6.0 + s * 4.0
+        .Pen | .Arrow | .Box | .Oval => 1.0 + s * 0.9
+        _ => 2.0
+    }
+}
+
+pub fn Object.text_size(o: Object) -> f64 { 10.0 + o.style.size * 4.0 }
+pub fn Object.step_radius(o: Object) -> f64 { 9.0 + o.style.size * 2.5 }
+/// How many times a magnifier enlarges.
+pub fn Object.zoom(o: Object) -> f64 { std.f64.max(1.5 + o.style.size * 0.375, 1.1) }
+
+/// A magnifier's lens, and the area it shows.
+pub fn Object.lens(o: Object) -> Rect { around(o.x1, o.y1, o.rx * o.zoom(), o.ry * o.zoom()) }
+pub fn Object.source(o: Object) -> Rect { around(o.x0, o.y0, o.rx, o.ry) }
+
+priv fn around(x: f64, y: f64, rx: f64, ry: f64) -> Rect { Rect { x: x - rx, y: y - ry, w: rx * 2.0, h: ry * 2.0 } }
+
+/// The curve's control point: a quadratic through the pulled midpoint.
+pub fn Object.control(o: Object) -> (f64, f64) {
+    ((o.x0 + o.x1) / 2.0 + o.bend_x * 2.0, (o.y0 + o.y1) / 2.0 + o.bend_y * 2.0)
+}
+
+pub fn Object.midpoint(o: Object) -> (f64, f64) {
+    ((o.x0 + o.x1) / 2.0 + o.bend_x, (o.y0 + o.y1) / 2.0 + o.bend_y)
+}
+
+pub fn Object.move_by(mut o: Object, dx: f64, dy: f64) {
+    o.x0 += dx
+    o.x1 += dx
+    o.y0 += dy
+    o.y1 += dy
+    for p in mut o.points { p = (p.0 + dx, p.1 + dy) }
+}
+
+/// The space the text of a label takes, without its padding.
+pub fn Object.text_extent(o: Object, f: Font) -> (f64, f64) {
+    let size = o.text_size()
+    let w = 0.0
+    let lines = o.text.split("\n")
+    for line in lines { w = std.f64.max(w, f.width(line, size)) }
+    (std.f64.max(w, size * 0.4), size * 1.25 * lines.len().to_f64())
+}
+
+pub fn Object.text_box(o: Object, f: Font) -> Rect {
+    let (w, h) = o.text_extent(f)
+    let pad = if o.style.back { o.text_size() * 0.45 } else { 0.0 }
+    Rect { x: o.x1, y: o.y1, w: w + pad * 2.0, h: h + pad }
+}
+
+/// The object without its pointer or anything else that lies apart from it. This is what the corner
+/// handles pull at.
+pub fn Object.body(o: Object, f: Font) -> Rect {
+    match o.kind {
+        .Text => o.text_box(f)
+        .Step => around(o.x1, o.y1, o.step_radius(), o.step_radius())
+        .Loupe => o.lens()
+        .Pen | .Marker => {
+            let b = Rect { x: o.x0, y: o.y0 }
+            for p in o.points { b = union(b, Rect { x: p.0, y: p.1 }) }
+            b
+        }
+        _ => o.rect()
+    }
+}
+
+/// The pointer of a text or a step, a wedge that grows out of it: the middle and half the width of
+/// its broad end, where it comes out, and its tip.
+@derive(Copy, Eq, Show)
+pub struct Tail { pub ax: f64, pub ay: f64, pub half: f64, pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64 }
+
+priv fn along(ax: f64, ay: f64, cx: f64, cy: f64, bx: f64, by: f64, t: f64) -> (f64, f64) {
+    let u = 1.0 - t
+    (u * u * ax + 2.0 * u * t * cx + t * t * bx, u * u * ay + 2.0 * u * t * cy + t * t * by)
+}
+
+priv fn Object.within(o: Object, b: Rect, x: f64, y: f64) -> bool { if o.kind is .Step { std.f64.hypot(x - o.x1, y - o.y1) < b.w / 2.0 } else { b.contains(x, y) } }
+
+/// None while it's off, or its tip lies under the object itself.
+pub fn Object.tail(o: Object, f: Font) -> Option<Tail> {
+    if !(o.kind is .Text | .Step) || !o.style.tail { return .None }
+    let b = o.body(f)
+    // Bare letters need some air; a box and a disc are touched.
+    if o.kind is .Text && !o.style.back { b = grow(b, o.text_size() * 0.2) }
+    if o.within(b, o.x0, o.y0) { return .None }
+    let half = if o.kind is .Step { b.w * 0.5 } else { o.text_size() * (if o.style.back { 0.4 } else { 0.26 }) }
+    // A wide box is left where the tip is, not from its middle.
+    let ax = if o.kind is .Step { o.x1 } else { std.num.clamp(o.x0, b.x + half * 1.6, std.f64.max(b.right() - half * 1.6, b.x + half * 1.6)) }
+    let ay = b.y + b.h / 2.0
+    let from = 0.0
+    for i in 1..=128u64 {
+        let t = i.to_f64() / 128.0
+        if o.within(b, ax + (o.x0 - ax) * t, ay + (o.y0 - ay) * t) { from = t }
+    }
+    let x0 = ax + (o.x0 - ax) * from
+    let y0 = ay + (o.y0 - ay) * from
+    // Nothing covers a broad end under bare letters, so there it starts beside them.
+    if o.kind is .Text && !o.style.back { return .Some(Tail { ax: x0, ay: y0, half: std.f64.min(half, std.f64.hypot(o.x0 - x0, o.y0 - y0) * 0.4), x0, y0, x1: o.x0, y1: o.y0 }) }
+    .Some(Tail { ax, ay, half, x0, y0, x1: o.x0, y1: o.y0 })
+}
+
+/// Gives the object a pointer, down and to the left unless that's outside `on`.
+pub fn Object.give_tail(mut o: Object, f: Font, on: Rect) {
+    o.style.tail = true
+    if o.tail(f).is_some() { return }
+    let b = o.body(f)
+    let far = std.f64.min(b.h * 0.3, 40.0) + 10.0
+    o.x0 = if b.x - far < on.x { b.right() + far } else { b.x - far }
+    o.y0 = if b.bottom() + far > on.bottom() { b.y - far } else { b.bottom() + far }
+}
+
+/// Everything the object paints, as a box.
+pub fn Object.bounds(o: Object, f: Font) -> Rect {
+    match o.kind {
+        .Text | .Step => {
+            let b = o.body(f)
+            if o.tail(f) is .Some(t) {
+                b = union(b, grow(Rect { x: t.x1, y: t.y1 }, 2.0))
+                b = union(b, grow(Rect { x: t.ax, y: t.ay }, t.half))
+            }
+            b
+        }
+        .Pen | .Marker => grow(o.body(f), o.stroke_width() / 2.0)
+        .Arrow => {
+            let (mx, my) = o.midpoint()
+            grow(union(o.rect(), Rect { x: mx, y: my }), o.stroke_width() * 2.6)
+        }
+        .Box | .Oval => grow(o.rect(), o.stroke_width() / 2.0)
+        .Loupe => union(o.lens(), o.source())
+        _ => o.rect()
+    }
+}
+
+/// A box that nothing the object paints can leave, however it's styled. `bounds` is the one to
+/// show: curves, unsteady lines, square ends and a ruler's number may stray a little past it.
+pub fn Object.reach(o: Object, f: Font) -> Rect {
+    let b = o.bounds(f)
+    if o.kind is .Arrow {
+        let (cx, cy) = o.control()
+        b = union(b, Rect { x: cx, y: cy })
+    }
+    grow(b, if o.kind is .Ruler { 60.0 } else if o.kind is .Text | .Step { 20.0 } else { 14.0 + o.stroke_width() })
+}
+
+pub fn union(a: Rect, b: Rect) -> Rect {
+    let x = std.f64.min(a.x, b.x)
+    let y = std.f64.min(a.y, b.y)
+    Rect { x, y, w: std.f64.max(a.right(), b.right()) - x, h: std.f64.max(a.bottom(), b.bottom()) - y }
+}
+
+pub fn grow(r: Rect, by: f64) -> Rect {
+    Rect { x: r.x - by, y: r.y - by, w: std.f64.max(r.w + by * 2.0, 0.0), h: std.f64.max(r.h + by * 2.0, 0.0) }
+}
+
+priv fn seg_distance(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = bx - ax
+    let dy = by - ay
+    let len = dx * dx + dy * dy
+    let t = if len < 1e-9 { 0.0 } else { std.num.clamp(((px - ax) * dx + (py - ay) * dy) / len, 0.0, 1.0) }
+    std.f64.hypot(px - ax - dx * t, py - ay - dy * t)
+}
+
+/// Whether a click at (`x`, `y`) lands on the object, allowing `slop` pixels.
+pub fn Object.hit(o: Object, f: Font, x: f64, y: f64, slop: f64) -> bool {
+    let near = o.stroke_width() / 2.0 + slop
+    match o.kind {
+        .Arrow => {
+            let (cx, cy) = o.control()
+            let px = o.x0
+            let py = o.y0
+            for i in 1..=16u64 {
+                let (qx, qy) = along(o.x0, o.y0, cx, cy, o.x1, o.y1, i.to_f64() / 16.0)
+                if seg_distance(x, y, px, py, qx, qy) <= near { return true }
+                px = qx
+                py = qy
+            }
+            false
+        }
+        .Ruler | .Guide => seg_distance(x, y, o.x0, o.y0, o.x1, o.y1) <= 4.0 + slop
+        .Pen | .Marker => {
+            if o.points.len() == 1 { return std.f64.hypot(x - o.points[0].0, y - o.points[0].1) <= near }
+            for i in 1..o.points.len() {
+                let a = o.points[i - 1]
+                let b = o.points[i]
+                if seg_distance(x, y, a.0, a.1, b.0, b.1) <= near { return true }
+            }
+            false
+        }
+        .Box | .Oval => {
+            let r = grow(o.rect(), near)
+            if !r.contains(x, y) { return false }
+            if !(o.style.fill is .Outline) { return true }
+            let inner = grow(o.rect(), -near)
+            if o.kind is .Box { return !inner.contains(x, y) }
+            !in_ellipse(inner, x, y) && in_ellipse(r, x, y)
+        }
+        .Text | .Step | .Loupe => o.part_at(f, x, y, slop).is_some()
+        _ => grow(o.bounds(f), slop).contains(x, y)
+    }
+}
+
+priv fn in_ellipse(r: Rect, x: f64, y: f64) -> bool {
+    if r.is_empty() { return false }
+    let u = (x - r.x - r.w / 2.0) / (r.w / 2.0)
+    let v = (y - r.y - r.h / 2.0) / (r.h / 2.0)
+    u * u + v * v <= 1.0
+}
+
+/// What of an object was grabbed. Parts that lie apart move apart.
+@derive(Copy, Eq, Show)
+pub enum Part { All, Body, Target }
+
+/// The part at a point, or none if that's beside the object.
+pub fn Object.part_at(o: Object, f: Font, x: f64, y: f64, slop: f64) -> Option<Part> {
+    match o.kind {
+        .Text | .Step => {
+            let b = grow(o.body(f), slop)
+            let t = o.tail(f)
+            if o.within(b, x, y) { return .Some(if t.is_some() { .Body } else { .All }) }
+            if t is .Some(q) {
+                // The nearer the tip, the narrower.
+                let away = std.f64.hypot(x - q.x1, y - q.y1) / std.f64.max(std.f64.hypot(q.ax - q.x1, q.ay - q.y1), 1.0)
+                if seg_distance(x, y, q.x0, q.y0, q.x1, q.y1) <= q.half * std.f64.min(away, 1.0) + slop { return .Some(.Target) }
+            }
+            .None
+        }
+        .Loupe => {
+            let l = grow(o.lens(), slop)
+            if if o.style.square_cap { l.contains(x, y) } else { in_ellipse(l, x, y) } { return .Some(.Body) }
+            if grow(o.source(), slop).contains(x, y) { .Some(.Target) } else { .None }
+        }
+        _ => if o.hit(f, x, y, slop) { .Some(.All) } else { .None }
+    }
+}
+
+pub fn Object.move_part(mut o: Object, part: Part, dx: f64, dy: f64) {
+    o.cut = false
+    match part {
+        .All => o.move_by(dx, dy)
+        .Body => { o.x1 += dx; o.y1 += dy }
+        .Target => { o.x0 += dx; o.y0 += dy }
+    }
+}
+
+/// A point to pull a picked object by. 0 to 3 are the corners of its body, from the top left to
+/// the bottom right, top right and bottom left; 4 to 7 its sides, from the top clockwise. 8 is a
+/// pointer's tip or the first end, 9 the other end, 10 the bend. 20 to 23 are the corners of a magnified area.
+@derive(Copy, Eq, Show)
+pub struct Handle { pub id: u8, pub x: f64, pub y: f64 }
+
+priv fn corner(r: Rect, id: u8) -> (f64, f64) {
+    match id {
+        0 => (r.x, r.y), 1 => (r.right(), r.bottom()), 2 => (r.right(), r.y), 3 => (r.x, r.bottom())
+        4 => (r.x + r.w / 2.0, r.y), 5 => (r.right(), r.y + r.h / 2.0), 6 => (r.x + r.w / 2.0, r.bottom()), _ => (r.x, r.y + r.h / 2.0)
+    }
+}
+
+/// `roomy` leaves out handles that would lie on top of each other: it's how far apart two must be.
+pub fn Object.handles(o: Object, f: Font, roomy: f64) -> Vec<Handle> {
+    let out: Vec<Handle> = []
+    if o.kind is .Arrow | .Ruler | .Guide {
+        out.push(Handle { id: 8, x: o.x0, y: o.y0 })
+        out.push(Handle { id: 9, x: o.x1, y: o.y1 })
+        if o.kind is .Arrow {
+            let (x, y) = o.midpoint()
+            out.push(Handle { id: 10, x, y })
+        }
+        return move out
+    }
+    let b = o.body(f)
+    for id in 0..4u8 {
+        let (x, y) = corner(b, id)
+        out.push(Handle { id, x, y })
+    }
+    if o.kind is .Loupe {
+        for id in 0..4u8 {
+            let (x, y) = corner(o.source(), id)
+            out.push(Handle { id: 20 + id, x, y })
+        }
+    }
+    // Only shapes can be stretched one way.
+    if !(o.kind is .Text | .Step | .Loupe | .Pen | .Marker) {
+        for id in 4..8u8 {
+            if (if id % 2 == 0 { b.w } else { b.h }) < roomy * 2.0 { continue }
+            let (x, y) = corner(b, id)
+            out.push(Handle { id, x, y })
+        }
+    }
+    if o.tail(f) is .Some(t) {
+        out.push(Handle { id: 8, x: t.x1, y: t.y1 })
+    }
+    move out
+}
+
+/// Pulls handle `id` to a point. `square` keeps shapes square and lines on 45 degree steps.
+pub fn Object.drag_handle(mut o: Object, f: Font, id: u8, x: f64, y: f64, square: bool) {
+    o.cut = false
+    if id == 10 {
+        o.bend_x = x - (o.x0 + o.x1) / 2.0
+        o.bend_y = y - (o.y0 + o.y1) / 2.0
+        // A nearly straight arrow snaps back to straight.
+        if std.f64.hypot(o.bend_x, o.bend_y) < 3.0 { o.bend_x = 0.0; o.bend_y = 0.0 }
+        return
+    }
+    if id == 8 || id == 9 {
+        let first = id == 8
+        let two = o.kind is .Text | .Step
+        let (ax, ay) = if two { corner_mid(o.body(f)) } else if first { (o.x1, o.y1) } else { (o.x0, o.y0) }
+        let to = if square { squared(ax, ay, x, y, true) } else { (x, y) }
+        // What's level or upright was measured that way, and stays so.
+        if o.kind is .Ruler | .Guide && !square {
+            if o.y0 == o.y1 { to = (x, o.y0) } else if o.x0 == o.x1 { to = (o.x0, y) }
+        }
+        if first { o.x0 = to.0; o.y0 = to.1 } else { o.x1 = to.0; o.y1 = to.1 }
+        return
+    }
+    if id >= 20 {
+        let (ax, ay) = corner(o.source(), across(id - 20))
+        let (px, py) = if square { squared(ax, ay, x, y, false) } else { (x, y) }
+        let r = Rect.from_corners(ax, ay, px, py)
+        o.rx = std.f64.max(r.w / 2.0, 4.0)
+        o.ry = std.f64.max(r.h / 2.0, 4.0)
+        o.x0 = r.x + r.w / 2.0
+        o.y0 = r.y + r.h / 2.0
+        return
+    }
+    let b = o.body(f)
+    match o.kind {
+        // These grow from their middle, and keep their shape.
+        .Step => o.style.size = std.num.clamp((std.f64.max(std.f64.abs(x - o.x1), std.f64.abs(y - o.y1)) - 9.0) / 2.5, 0.0, 80.0)
+        .Loupe => o.style.size = std.num.clamp((std.f64.max(std.f64.abs(x - o.x1) / o.rx, std.f64.abs(y - o.y1) / o.ry) - 1.5) / 0.375, -1.0, 40.0)
+        .Text => {
+            // The opposite corner stays, and so does the pointer's tip.
+            let (ax, ay) = corner(b, across(id))
+            let k = std.f64.max(std.f64.abs(x - ax) / std.f64.max(b.w, 1.0), std.f64.abs(y - ay) / std.f64.max(b.h, 1.0))
+            o.style.size = std.num.clamp((o.text_size() * k - 10.0) / 4.0, 0.0, 100.0)
+            let now = corner(o.body(f), across(id))
+            o.x1 += ax - now.0
+            o.y1 += ay - now.1
+        }
+        .Pen | .Marker => {
+            let (ax, ay) = corner(b, across(id))
+            let (cx, cy) = corner(b, id)
+            let kx = if b.w < 1.0 { 1.0 } else { std.f64.max((x - ax) / (cx - ax), 0.02) }
+            let ky = if b.h < 1.0 { 1.0 } else { std.f64.max((y - ay) / (cy - ay), 0.02) }
+            if square { kx = std.f64.max(kx, ky); ky = kx }
+            o.x0 = ax + (o.x0 - ax) * kx
+            o.y0 = ay + (o.y0 - ay) * ky
+            for p in mut o.points { p = (ax + (p.0 - ax) * kx, ay + (p.1 - ay) * ky) }
+        }
+        _ => {
+            let (ax, ay) = match id { 0 => (o.x1, o.y1), 1 => (o.x0, o.y0), 2 => (o.x0, o.y1), _ => (o.x1, o.y0) }
+            let to = if square && id < 4 { squared(ax, ay, x, y, false) } else { (x, y) }
+            match id {
+                0 => { o.x0 = to.0; o.y0 = to.1 }
+                1 => { o.x1 = to.0; o.y1 = to.1 }
+                2 => { o.x1 = to.0; o.y0 = to.1 }
+                3 => { o.x0 = to.0; o.y1 = to.1 }
+                4 => o.y0 = y
+                5 => o.x1 = x
+                6 => o.y1 = y
+                _ => o.x0 = x
+            }
+        }
+    }
+}
+
+priv fn corner_mid(r: Rect) -> (f64, f64) { (r.x + r.w / 2.0, r.y + r.h / 2.0) }
+priv fn across(id: u8) -> u8 { match id { 0 => 1, 1 => 0, 2 => 3, _ => 2 } }
+
+/// Constrains a drag: lines snap to 45 degree steps, shapes become square.
+pub fn squared(x0: f64, y0: f64, x: f64, y: f64, line: bool) -> (f64, f64) {
+    let dx = x - x0
+    let dy = y - y0
+    if line {
+        let step = std.f64.PI / 4.0
+        let a = std.f64.round(std.f64.atan2(dy, dx) / step) * step
+        let len = std.f64.hypot(dx, dy)
+        return (x0 + std.f64.cos(a) * len, y0 + std.f64.sin(a) * len)
+    }
+    let m = std.f64.max(std.f64.max(dx, -dx), std.f64.max(dy, -dy))
+    (x0 + (if dx < 0.0 { -m } else { m }), y0 + (if dy < 0.0 { -m } else { m }))
+}

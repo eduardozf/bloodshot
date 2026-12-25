@@ -1,0 +1,33 @@
+#!/bin/sh
+# Uploading to, and deleting from, a stand-in S3 server.
+N=23; . "$(dirname "$0")/desktop.sh"
+cat > "$HOME/s3.py" <<'P'
+import http.server, os, sys
+d = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def log(self, kind, n=0):
+        a = self.headers.get('Authorization', '')
+        open(d + '/s3.log', 'a').write(f"{kind} {self.path} {n} {self.headers.get('Content-Type')} {a[:60]}\n")
+    def do_PUT(self):
+        b = self.rfile.read(int(self.headers['Content-Length'])); open(d + '/got.png', 'wb').write(b); self.log('PUT', len(b)); self.end(200)
+    def do_DELETE(self): self.log('DELETE'); self.end(204)
+    def end(self, c): self.send_response(c); self.send_header('Content-Length', '0'); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(('127.0.0.1', 9023), H).serve_forever()
+P
+python3 "$HOME/s3.py" "$HOME" & P=$!
+mkdir -p "$HOME/.config/bloodshot"
+printf 's3-endpoint = http://127.0.0.1:9023\ns3-bucket = pics\ns3-access-key = AKTEST\ns3-secret-key = secret/with"quote\n' > "$HOME/.config/bloodshot/config"
+"$BIN" & sleep 1
+"$BIN" grab/area; window "Bloodshot capture" >/dev/null; drag 100 100 400 300; window Bloodshot >/dev/null; sleep 0.3
+xdotool key F2; sleep 1.5
+L=$(timeout 5 xclip -selection clipboard -o); case "$L" in http://127.0.0.1:9023/pics/????????????.png) ok "the link is copied, $L";; *) bad "link: $L";; esac
+[ "$(size_of "$HOME/got.png")" = 300x200 ] && ok "the picture arrived" || bad "upload"
+grep -q 'PUT .* image/png AWS4-HMAC-SHA256 Credential=AKTEST/' "$HOME/s3.log" && ok "the request is signed" || bad "signature: $(cat "$HOME/s3.log")"
+[ "$(stat -c %a "$HOME/.config/bloodshot/uploads")" = 600 ] && ok "the upload list is private" || bad "upload list mode"
+"$BIN" uploads; window "Bloodshot settings" >/dev/null; sleep 0.4; snap uploads; echo > /dev/null
+place "$(window 'Bloodshot settings')"
+click $((X+530)) $((Y+393)); sleep 1.2; grep -q DELETE "$HOME/s3.log" && ok "deleting removes it from the bucket" || bad "delete"
+[ -s "$HOME/.config/bloodshot/uploads" ] && bad "list still has it" || ok "and from the list"
+kill $P; "$BIN" quit
+exit $FAILS

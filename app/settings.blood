@@ -1,0 +1,244 @@
+namespace bloodshot
+
+priv const PAGES: [str; 5] = ["General", "Capture", "Saving", "Shortcuts", "Upload"]
+
+/// The preferences window. Changes apply as they are made; there is nothing to confirm.
+pub struct Settings {
+    pub win: Win
+    pub page: u8
+    pub field: Option<Setting>
+    /// Which shortcut is waiting for its keys.
+    pub recording: Option<u8>
+    priv hits: Vec<Hit>
+    priv mx: f64
+    priv my: f64
+}
+
+pub fn Settings.open(c: Conn, page: u8) -> Settings needs { Xlib, std.Unsafe } {
+    let m = c.monitor()
+    let win = c.window("Bloodshot settings", .Dialog, m.x + (m.w - 600) / 2, m.y + (m.h - 560) / 2, 600, 560, false)
+    c.show(win)
+    Settings { win: move win, page, field: .None, recording: .None, hits: [], mx: -1.0, my: -1.0 }
+}
+
+priv fn heading(mut u: Ui, f: shot.Font, y: f64, label: str, note: str) {
+    let _ = u.text(f, label, 14.0, 32.0, y + 5.0, TEXT)
+    if !note.is_empty() { let _ = u.text(f, note, 11.5, 32.0, y + 22.0, MUTED) }
+}
+
+priv fn switch_row(mut u: Ui, f: shot.Font, cfg: Config, mut y: f64, flag: Flag, label: str, note: str) {
+    heading(mut u, f, y, label, note)
+    u.toggle(530.0, y - 11.0, cfg.on(flag), .Flip(flag))
+    y += if note.is_empty() { 40.0 } else { 52.0 }
+}
+
+priv fn choice_row(mut u: Ui, f: shot.Font, mut y: f64, which: Choice, label: str, value: str) {
+    heading(mut u, f, y, label, "")
+    let w = f.width(value, 13.0) + 44.0
+    let r = shot.Rect { x: 568.0 - w, y: y - 15.0, w, h: 30.0 }
+    u.p.rect(r, 7.0, if u.over(r) { LIFT } else { PANEL })
+    u.p.border(r, 7.0, 1.0, LINE)
+    let _ = u.text(f, value, 13.0, r.x + 12.0, y + 4.5, TEXT)
+    u.p.line(r.right() - 20.0, y - 2.0, r.right() - 16.0, y + 2.0, 1.5, MUTED)
+    u.p.line(r.right() - 16.0, y + 2.0, r.right() - 12.0, y - 2.0, 1.5, MUTED)
+    u.hits.push(Hit { r, act: .Cycle(which) })
+    y += 44.0
+}
+
+priv fn Settings.text_row(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, mut y: f64, which: Setting, label: str, hint: str) {
+    let _ = u.text(f, label, 13.0, 32.0, y + 5.0, TEXT)
+    let r = shot.Rect { x: 200.0, y: y - 16.0, w: 368.0, h: 32.0 }
+    let on = s.field == Option.Some(which)
+    u.p.rect(r, 7.0, PANEL)
+    u.p.border(r, 7.0, if on { 1.5 } else { 1.0 }, if on { ACCENT } else { LINE })
+    let v: str = cfg.text(which).to_owned()
+    let secret = which is .SecretKey
+    if secret { v = "•".repeat(std.num.min(v.char_count(), 32)) }
+    // Long values show their end, which is where typing happens.
+    let shown = v.clone()
+    while f.width(shown, 13.0) > 344.0 { shown = drop_first(shown) }
+    let end = if v.is_empty() && !on { u.text(f, hint, 13.0, r.x + 12.0, y + 4.5, MUTED.mix(PANEL, 0.35)) } else { u.text(f, shown, 13.0, r.x + 12.0, y + 4.5, TEXT) }
+    if on { u.p.rect(shot.Rect { x: end + 1.0, y: y - 8.0, w: 1.5, h: 16.0 }, 0.0, ACCENT) }
+    u.hits.push(Hit { r, act: .Field(which) })
+    y += 44.0
+}
+
+/// An upload is remembered as its link, a tab, and its name in the bucket.
+pub fn link_of(line: str) -> str { line[0..line.find("\t") ?? line.len()].clone() }
+
+priv fn drop_first(s: str) -> str {
+    let out = ""
+    let first = true
+    for ch in s.chars() { if first { first = false } else { out.push(char_text(ch)) } }
+    out
+}
+
+priv fn drop_last(s: str) -> str {
+    let out = ""
+    let held = ""
+    for ch in s.chars() { out.push(held); held = char_text(ch) }
+    out
+}
+
+pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links: Vec<str>, holds: bool) needs { std.sys.Env, Xlib, std.Unsafe, std.sys.Clock } {
+    s.win.dirty = false
+    let .Some(u) = Ui.new(s.win.w, s.win.h, s.mx, s.my) else { return }
+    u.p.clear(INK)
+    u.mark(24.0, 15.0, 34.0, ACCENT, ACCENT)
+    let x = 70.0
+    for i in 0..5u8 { x = u.button(f, PAGES[i.to_u64()], x, 16.0, 32.0, .Page(i), s.page == i, "") + 6.0 }
+    u.p.rect(shot.Rect { x: 0.0, y: 63.0, w: s.win.w.to_f64(), h: 1.0 }, 0.0, ACCENT)
+    u.drips(0.0, 63.5, [(41.0, 19.0, 6.0), (54.0, 9.0, 4.5), (22.0, 11.0, 5.0)], ACCENT)
+    let y = 98.0
+    match s.page {
+        0 => {
+            choice_row(mut u, f, mut y, .AfterArea, "After a capture", if cfg.to_thumb { "Show a small preview" } else { "Open the editor" })
+            choice_row(mut u, f, mut y, .EscDoes, "When you close it", match cfg.esc { 1 => "Copy it", 2 => "Save it", 3 => "Copy and save it", _ => "Just close" })
+            switch_row(mut u, f, cfg, mut y, .CloseOnCopy, "Close it after copying", "")
+            switch_row(mut u, f, cfg, mut y, .AutoCopy, "Copy every capture", "")
+            switch_row(mut u, f, cfg, mut y, .AutoSave, "Save every capture", "")
+            switch_row(mut u, f, cfg, mut y, .Sound, "Play a sound with every capture", "")
+            switch_row(mut u, f, cfg, mut y, .KeepThumb, "Keep the preview until I dismiss it", "")
+            switch_row(mut u, f, cfg, mut y, .OnTop, "Keep the editor above other windows", "")
+            switch_row(mut u, f, cfg, mut y, .Notify, "Show messages", "Confirmations such as “Copied”. Problems are always shown.")
+            switch_row(mut u, f, cfg, mut y, .HideTray, "Hide the tray icon", "Shortcuts keep working. Start Bloodshot again to get this menu back.")
+        }
+        1 => {
+            choice_row(mut u, f, mut y, .WindowShadow, "Around window captures", match cfg.window_shadow { 1 => "Shadow, clear background", 2 => "Shadow on white", _ => "Nothing" })
+            // Elsewhere the picker shows a picture of the screen anyway.
+            if on_gnome() { switch_row(mut u, f, cfg, mut y, .Freeze, "Freeze the screen while picking", if holds { "So that menus and tips can't vanish." } else { "Needs Bloodshot's GNOME extension. If that's new, log out and in again." }) }
+            switch_row(mut u, f, cfg, mut y, .LegacyArea, "Don't dim the screen while picking", "Also hides the magnifier.")
+            switch_row(mut u, f, cfg, mut y, .Guides, "Lines across the screen while picking", "For lining an area up with something far away. Uses more processor.")
+            switch_row(mut u, f, cfg, mut y, .ScrollUp, "Scroll upwards in scrolling captures", "Start at the bottom of the page.")
+            switch_row(mut u, f, cfg, mut y, .JoinLines, "Join lines in copied text", "Turns wrapped paragraphs back into single lines.")
+            s.text_row(mut u, f, cfg, mut y, .OcrLanguage, "Text language", "eng")
+            let _ = u.text(f, "A Tesseract language code, such as eng, deu or por+eng.", 11.5, 200.0, y - 8.0, MUTED)
+        }
+        2 => {
+            s.text_row(mut u, f, cfg, mut y, .Folder, "Folder", "")
+            s.text_row(mut u, f, cfg, mut y, .Template, "File name", "")
+            let sample = shot.file_name(cfg.text(.Template), local_stamp(), 1280, 720, cfg.count)
+            let _ = u.text(f, fit_text(f, "For example: $sample", 11.5, 368.0), 11.5, 200.0, y - 10.0, MUTED)
+            let _ = u.text(f, "Also {year} {month} {day} {hour} {minute} {second},", 11.5, 200.0, y + 8.0, MUTED)
+            let _ = u.text(f, "{w} and {h} for its size, and {n} for a counter.", 11.5, 200.0, y + 25.0, MUTED)
+            y += 64.0
+            choice_row(mut u, f, mut y, .Format, "File type", match cfg.format { 1 => "PNG", 2 => "JPEG", 3 => "WebP", _ => "Choose for me" })
+            switch_row(mut u, f, cfg, mut y, .Downscale, "Save at half size", "For screens that draw everything twice as large.")
+        }
+        3 => {
+            for i in 0..11u64 {
+                heading(mut u, f, y, BINDABLE[i].label(), "")
+                let on = s.recording == Option.Some(i.to_u8())
+                let v = if on { "Press keys…" } else if cfg.keys[i].is_empty() { "Set" } else { pretty_keys(cfg.keys[i]) }
+                let w = std.f64.max(f.width(v, 13.0) + 24.0, 60.0)
+                let r = shot.Rect { x: 568.0 - w, y: y - 14.0, w, h: 28.0 }
+                u.p.rect(r, 7.0, if on { ACCENT } else if u.over(r) { LIFT } else { PANEL })
+                u.p.border(r, 7.0, 1.0, LINE)
+                u.centered(f, v, 13.0, r, if cfg.keys[i].is_empty() && !on { MUTED } else { TEXT })
+                u.hits.push(Hit { r, act: .Record(i.to_u8()) })
+                y += 37.0
+            }
+            let _ = u.text(f, if on_wayland() { "On Wayland, set shortcuts in your desktop's keyboard settings instead." } else { "Backspace clears a shortcut. Esc keeps the old one." }, 11.5, 32.0, y + 6.0, MUTED)
+        }
+        _ => {
+            s.text_row(mut u, f, cfg, mut y, .Endpoint, "S3 address", "https://s3.amazonaws.com")
+            s.text_row(mut u, f, cfg, mut y, .Region, "Region", "us-east-1")
+            s.text_row(mut u, f, cfg, mut y, .Bucket, "Bucket", "my-captures")
+            s.text_row(mut u, f, cfg, mut y, .AccessKey, "Access key", "")
+            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", "")
+            s.text_row(mut u, f, cfg, mut y, .PublicUrl, "Link starts with", "Same as the S3 address")
+            if links.is_empty() {
+                let _ = u.text(f, if cfg.can_upload() { "Ready. Upload from the editor with F2." } else { "Fill in a bucket and its keys to turn on uploads." }, 12.0, 32.0, y + 8.0, MUTED)
+            } else {
+                let _ = u.text(f, "Uploads", 14.0, 32.0, y + 8.0, TEXT)
+                y += 32.0
+                let n = links.len()
+                for k in 0..std.num.min(n, 5) {
+                    let i = n - 1 - k
+                    let _ = u.text(f, fit_text(f, link_of(links[i]), 12.0, 380.0), 12.0, 32.0, y + 5.0, MUTED)
+                    let end = u.button(f, "Copy link", 424.0, y - 13.0, 26.0, .CopyLink(i), false, "")
+                    let _ = u.button(f, "Delete", end + 2.0, y - 13.0, 26.0, .ForgetLink(i), false, "Deletes the picture from the bucket")
+                    y += 28.0
+                }
+            }
+        }
+    }
+    u.finish_tip(f)
+    s.hits = std.mem.take(mut u.hits)
+    c.present(s.win, u.p.canvas)
+}
+
+pub fn Settings.pointer(s: Settings) -> u32 { hand(s.hits.view_of(), s.mx, s.my) }
+
+pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -> Act needs { Xlib } {
+    if ev.kind() != MOTION { s.win.dirty = true }
+    match ev.kind() {
+        CONFIGURE => {
+            s.win.w = ev.int(56).to_u64()
+            s.win.h = ev.int(60).to_u64()
+        }
+        MOTION => {
+            let x = ev.x().to_f64()
+            let y = ev.y().to_f64()
+            if hit_at(s.hits.view_of(), x, y) != hit_at(s.hits.view_of(), s.mx, s.my) { s.win.dirty = true }
+            s.mx = x
+            s.my = y
+        }
+        LEAVE => s.mx = -1.0
+        CLIENT_MESSAGE => if ev.word(40) == c.atoms.wm_protocols { return .Dismiss }
+        BUTTON_PRESS => if ev.detail() == 1 {
+            let act = act_at(s.hits.view_of(), ev.x().to_f64(), ev.y().to_f64())
+            s.field = .None
+            if s.recording.is_some() && !(act is .Record(_)) { return .Record(255) }
+            match act {
+                .Page(p) => s.page = p
+                .Field(w) => s.field = .Some(w)
+                .Flip(flag) => {
+                    let i = flag_index(flag)
+                    cfg.flags[i] = !cfg.flags[i]
+                    return act
+                }
+                .Cycle(.AfterArea) => cfg.to_thumb = !cfg.to_thumb
+                .Cycle(.EscDoes) => cfg.esc = (cfg.esc + 1) % 4
+                .Cycle(.Format) => cfg.format = (cfg.format + 1) % 4
+                .Cycle(.WindowShadow) => cfg.window_shadow = (cfg.window_shadow + 1) % 3
+                _ => return act
+            }
+        }
+        KEY_PRESS => {
+            let (sym, typed) = ev.key()
+            if s.recording is .Some(i) {
+                let plain = ev.plain_key()
+                // A modifier alone is only the start of a shortcut.
+                if plain >= 0xFFE1 && plain <= 0xFFEE || plain == 0xFE03 { return .None }
+                if plain == K_BACK { cfg.keys[i.to_u64()] = "" }
+                else if plain != K_ESC {
+                    let k = hotkey_text(plain, ev.mods() & (CTRL | SHIFT | ALT | SUPER))
+                    if !k.is_empty() {
+                        // One shortcut does one thing: taking it frees it elsewhere.
+                        for j in 0..11u64 { if cfg.keys[j] == k { cfg.keys[j] = "" } }
+                        cfg.keys[i.to_u64()] = k
+                    }
+                }
+                return .Record(255)
+            }
+            let ctrl = ev.mods() & CTRL != 0
+            if ctrl && lower(sym) == 'w' { return .Dismiss }
+            if s.field is .Some(w) {
+                let i = setting_index(w)
+                if ctrl && lower(sym) == 'v' { return .PasteImage }
+                if ctrl && lower(sym) == 'a' || ctrl && lower(sym) == 'u' { cfg.texts[i] = ""; return .None }
+                match sym {
+                    K_ESC | K_RETURN | K_ENTER => s.field = .None
+                    K_TAB => s.field = .Some(SETTINGS[(i + 1) % 9])
+                    K_BACK => cfg.texts[i] = drop_last(cfg.texts[i])
+                    _ => if !ctrl { cfg.texts[i].push(typed) }
+                }
+                return .None
+            }
+            if sym == K_ESC { return .Dismiss }
+        }
+        _ => {}
+    }
+    .None
+}

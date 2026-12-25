@@ -1,0 +1,255 @@
+namespace bloodshot
+
+@derive(Copy) @repr(transparent) pub struct BusConn { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct BusMessage { priv raw: u64 }
+
+/// The few libdbus calls one portal request needs.
+pub shareable extern service Bus {
+    fn session(kind: i32, error: u64) -> Option<BusConn> = "dbus_bus_get";
+    fn keep_running(c: BusConn, exit: u32) = "dbus_connection_set_exit_on_disconnect";
+    fn add_match(c: BusConn, rule: std.ffi.CStr, error: u64) = "dbus_bus_add_match";
+    fn method(to: std.ffi.CStr, path: std.ffi.CStr, face: std.ffi.CStr, name: std.ffi.CStr) -> Option<BusMessage> = "dbus_message_new_method_call";
+    fn append_to(m: BusMessage, @ptr mut it: [u8]) = "dbus_message_iter_init_append";
+    fn append_text(@ptr mut it: [u8], kind: i32, mut value: u64) -> u32 = "dbus_message_iter_append_basic";
+    fn open(@ptr mut it: [u8], kind: i32, signature: Option<std.ffi.CStr>, @ptr mut sub: [u8]) -> u32 = "dbus_message_iter_open_container";
+    fn close(@ptr mut it: [u8], @ptr mut sub: [u8]) -> u32 = "dbus_message_iter_close_container";
+    fn send(c: BusConn, m: BusMessage, mut serial: u32) -> u32 = "dbus_connection_send";
+    fn pump(c: BusConn, ms: i32) -> u32 = "dbus_connection_read_write";
+    fn next(c: BusConn) -> Option<BusMessage> = "dbus_connection_pop_message";
+    fn is_signal(m: BusMessage, face: std.ffi.CStr, name: std.ffi.CStr) -> u32 = "dbus_message_is_signal";
+    fn path(m: BusMessage) -> Option<std.ffi.CStr> = "dbus_message_get_path";
+    fn type_of(m: BusMessage) -> i32 = "dbus_message_get_type";
+    fn reply_to(m: BusMessage) -> u32 = "dbus_message_get_reply_serial";
+    fn unref(m: BusMessage) = "dbus_message_unref";
+    fn read_from(m: BusMessage, @ptr mut it: [u8]) -> u32 = "dbus_message_iter_init";
+    fn kind(@ptr mut it: [u8]) -> i32 = "dbus_message_iter_get_arg_type";
+    fn step(@ptr mut it: [u8]) -> u32 = "dbus_message_iter_next";
+    fn enter(@ptr mut it: [u8], @ptr mut sub: [u8]) = "dbus_message_iter_recurse";
+    fn number(@ptr mut it: [u8], mut v: u32) = "dbus_message_iter_get_basic";
+    fn text(@ptr mut it: [u8], mut v: Option<std.ffi.CStr>) = "dbus_message_iter_get_basic";
+}
+
+/// DBusMessageIter is 72 bytes on 64-bit Linux; this leaves room to spare.
+priv const ITER: u64 = 128
+priv const REQUEST: str = "org.freedesktop.portal.Request"
+
+/// What came of asking for a picture: something captured, a no, or nobody to ask.
+pub enum Asked<T> { Got(T), Refused, Missing }
+
+/// The name GNOME files our permission under: that of the installed `.desktop` file.
+priv const APP: str = "bloodshot"
+priv const STORE: str = "org.freedesktop.impl.portal.PermissionStore"
+
+/// Drops an earlier answer about this program, so that the desktop asks again.
+pub fn forget_answer() needs { Bus } {
+    let .Some(c) = Bus.session(0, 0) else { return }
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str(STORE)?, std.ffi.CStr.from_str("/org/freedesktop/impl/portal/PermissionStore")?, std.ffi.CStr.from_str(STORE)?, std.ffi.CStr.from_str("DeletePermission")?) else { return }
+            let it = Vec.filled<u8>(ITER, 0)
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            for word in ["screenshot", "screenshot", APP] {
+                let p = std.ffi.CStr.from_str(word)?.as_ptr()
+                let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut p)
+            }
+            let serial: u32 = 0
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            let _ = Bus.pump(c, 0)
+        } catch { std.Malformed { .. } => {} }
+    }
+}
+
+/// Has GNOME show the screen as it is now until `let_go`, whatever happens on it meanwhile. That
+/// takes our own extension, see `gnome/`.
+pub fn hold_still() -> bool needs { Bus, std.sys.Clock } { ask_shell("Hold") }
+
+/// Whether that extension is there.
+pub fn can_hold() -> bool needs { Bus, std.sys.Clock } { ask_shell("Ready") }
+
+priv fn ask_shell(what: str) -> bool needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return false }
+    Bus.keep_running(c, 0)
+    let serial = tell_shell(c, what)
+    let until = std.sys.Clock.now() + 500_000_000
+    while serial != 0 && std.sys.Clock.now() < until {
+        if Bus.pump(c, 100) == 0 { return false }
+        while Bus.next(c) is .Some(r) {
+            let ours = Bus.reply_to(r) == serial
+            let it = Vec.filled<u8>(ITER, 0)
+            let yes: u32 = 0
+            if ours && !is_error(r) && Bus.read_from(r, mut it.items.slice_mut(0, ITER)) != 0 && Bus.kind(mut it.items.slice_mut(0, ITER)) == 'b' { Bus.number(mut it.items.slice_mut(0, ITER), mut yes) }
+            Bus.unref(r)
+            if ours { return yes != 0 }
+        }
+    }
+    false
+}
+
+pub fn let_go() needs { Bus } { if Bus.session(0, 0) is .Some(c) { let _ = tell_shell(c, "Release") } }
+
+/// Answers the number a reply will bear, or 0.
+priv fn tell_shell(c: BusConn, what: str) -> u32 needs { Bus } {
+    let serial: u32 = 0
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str("org.gnome.Shell")?, std.ffi.CStr.from_str("/io/bloodshot/Still")?, std.ffi.CStr.from_str("io.bloodshot.Still")?, std.ffi.CStr.from_str(what)?) else { return 0 }
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            let _ = Bus.pump(c, 0)
+        } catch { std.Malformed { .. } => {} }
+    }
+    serial
+}
+
+/// Whether the desktop has already been told that this program may capture.
+pub fn has_leave() -> bool needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return false }
+    Bus.keep_running(c, 0)
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str(STORE)?, std.ffi.CStr.from_str("/org/freedesktop/impl/portal/PermissionStore")?, std.ffi.CStr.from_str(STORE)?, std.ffi.CStr.from_str("Lookup")?) else { return false }
+            let it = Vec.filled<u8>(ITER, 0)
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            for word in ["screenshot", "screenshot"] {
+                let p = std.ffi.CStr.from_str(word)?.as_ptr()
+                let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut p)
+            }
+            let serial: u32 = 0
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            let until = std.sys.Clock.now() + 500_000_000
+            while std.sys.Clock.now() < until {
+                if Bus.pump(c, 100) == 0 { return false }
+                while Bus.next(c) is .Some(r) {
+                    let ours = Bus.reply_to(r) == serial
+                    let yes = ours && !is_error(r) && says_yes(r)
+                    Bus.unref(r)
+                    if ours { return yes }
+                }
+            }
+            false
+        } catch { std.Malformed { .. } => false }
+    }
+}
+
+/// Reads `(a{sas} permissions, v data)` and looks for our own "yes".
+priv fn says_yes(m: BusMessage) -> bool needs { Bus } {
+    let it = Vec.filled<u8>(ITER, 0)
+    let list = Vec.filled<u8>(ITER, 0)
+    let pair = Vec.filled<u8>(ITER, 0)
+    let value = Vec.filled<u8>(ITER, 0)
+    if Bus.read_from(m, mut it.items.slice_mut(0, ITER)) == 0 || Bus.kind(mut it.items.slice_mut(0, ITER)) != 'a' { return false }
+    Bus.enter(mut it.items.slice_mut(0, ITER), mut list.items.slice_mut(0, ITER))
+    while Bus.kind(mut list.items.slice_mut(0, ITER)) == 'e' {
+        Bus.enter(mut list.items.slice_mut(0, ITER), mut pair.items.slice_mut(0, ITER))
+        let who: Option<std.ffi.CStr> = .None
+        Bus.text(mut pair.items.slice_mut(0, ITER), mut who)
+        if who is .Some(k) && (k.to_str() ?? "") == APP && Bus.step(mut pair.items.slice_mut(0, ITER)) != 0 && Bus.kind(mut pair.items.slice_mut(0, ITER)) == 'a' {
+            Bus.enter(mut pair.items.slice_mut(0, ITER), mut value.items.slice_mut(0, ITER))
+            if Bus.kind(mut value.items.slice_mut(0, ITER)) != 's' { return false }
+            let said: Option<std.ffi.CStr> = .None
+            Bus.text(mut value.items.slice_mut(0, ITER), mut said)
+            return if said is .Some(v) { (v.to_str() ?? "") == "yes" } else { false }
+        }
+        if Bus.step(mut list.items.slice_mut(0, ITER)) == 0 { break }
+    }
+    false
+}
+
+/// A picture the desktop has been asked for.
+pub struct Asking { priv c: BusConn, priv serial: u32, priv token: str }
+
+/// Asks the desktop for a picture of the screen, and answers the file it wrote.
+pub fn portal_screenshot() -> Asked<str> needs { Bus, std.sys.Clock } {
+    let .Some(q) = ask_portal() else { return .Missing }
+    q.answer()
+}
+
+pub fn ask_portal() -> Option<Asking> needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return .None }
+    Bus.keep_running(c, 0)
+    let token = "bloodshot${std.sys.Clock.now()}"
+    provide { std.mem.Arena } {
+        try {
+            Bus.add_match(c, std.ffi.CStr.from_str("type='signal',interface='$REQUEST',member='Response'")?, 0)
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str("org.freedesktop.portal.Desktop")?, std.ffi.CStr.from_str("/org/freedesktop/portal/desktop")?, std.ffi.CStr.from_str("org.freedesktop.portal.Screenshot")?, std.ffi.CStr.from_str("Screenshot")?) else { return .None }
+            let it = Vec.filled<u8>(ITER, 0)
+            let list = Vec.filled<u8>(ITER, 0)
+            let pair = Vec.filled<u8>(ITER, 0)
+            let value = Vec.filled<u8>(ITER, 0)
+            let parent = std.ffi.CStr.from_str("")?.as_ptr()
+            let key = std.ffi.CStr.from_str("handle_token")?.as_ptr()
+            let held = std.ffi.CStr.from_str(token)?.as_ptr()
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut parent)
+            let _ = Bus.open(mut it.items.slice_mut(0, ITER), 'a', .Some(std.ffi.CStr.from_str("{sv}")?), mut list.items.slice_mut(0, ITER))
+            let _ = Bus.open(mut list.items.slice_mut(0, ITER), 'e', .None, mut pair.items.slice_mut(0, ITER))
+            let _ = Bus.append_text(mut pair.items.slice_mut(0, ITER), 's', mut key)
+            let _ = Bus.open(mut pair.items.slice_mut(0, ITER), 'v', .Some(std.ffi.CStr.from_str("s")?), mut value.items.slice_mut(0, ITER))
+            let _ = Bus.append_text(mut value.items.slice_mut(0, ITER), 's', mut held)
+            let _ = Bus.close(mut pair.items.slice_mut(0, ITER), mut value.items.slice_mut(0, ITER))
+            let _ = Bus.close(mut list.items.slice_mut(0, ITER), mut pair.items.slice_mut(0, ITER))
+            let _ = Bus.close(mut it.items.slice_mut(0, ITER), mut list.items.slice_mut(0, ITER))
+            let serial: u32 = 0
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            let _ = Bus.pump(c, 0)
+            .Some(Asking { c, serial, token })
+        } catch { std.Malformed { .. } => .None }
+    }
+}
+
+/// Waits for the desktop, which may show its own prompt first: up to a minute.
+pub fn Asking.answer(q: Asking) -> Asked<str> needs { Bus, std.sys.Clock } {
+    let c = q.c
+    provide { std.mem.Arena } {
+        try {
+            let face = std.ffi.CStr.from_str(REQUEST)?
+            let name = std.ffi.CStr.from_str("Response")?
+            let until = std.sys.Clock.now() + 60_000_000_000
+            while std.sys.Clock.now() < until {
+                if Bus.pump(c, 200) == 0 { return .Missing }
+                while Bus.next(c) is .Some(r) {
+                    let ours = Bus.is_signal(r, face, name) != 0 && Bus.path(r) is .Some(p) && (p.to_str() ?? "").ends_with("/${q.token}")
+                    let failed = is_error(r) && Bus.reply_to(r) == q.serial
+                    let uri = if ours { response_uri(r) } else { "" }
+                    Bus.unref(r)
+                    if ours { return if path_of_uri(uri) is .Some(p) { .Got(p) } else { .Refused } }
+                    if failed { return .Missing }
+                }
+            }
+            .Refused
+        } catch { std.Malformed { .. } => .Missing }
+    }
+}
+
+/// No portal is installed, or it has no screenshot support. This connection sends nothing else.
+priv fn is_error(m: BusMessage) -> bool needs { Bus } { Bus.type_of(m) == 3 }
+
+/// Reads `(u response, a{sv} results)` and picks out `uri`.
+priv fn response_uri(m: BusMessage) -> str needs { Bus } {
+    let it = Vec.filled<u8>(ITER, 0)
+    let list = Vec.filled<u8>(ITER, 0)
+    let pair = Vec.filled<u8>(ITER, 0)
+    let value = Vec.filled<u8>(ITER, 0)
+    if Bus.read_from(m, mut it.items.slice_mut(0, ITER)) == 0 || Bus.kind(mut it.items.slice_mut(0, ITER)) != 'u' { return "" }
+    let code: u32 = 1
+    Bus.number(mut it.items.slice_mut(0, ITER), mut code)
+    if code != 0 || Bus.step(mut it.items.slice_mut(0, ITER)) == 0 || Bus.kind(mut it.items.slice_mut(0, ITER)) != 'a' { return "" }
+    Bus.enter(mut it.items.slice_mut(0, ITER), mut list.items.slice_mut(0, ITER))
+    while Bus.kind(mut list.items.slice_mut(0, ITER)) == 'e' {
+        Bus.enter(mut list.items.slice_mut(0, ITER), mut pair.items.slice_mut(0, ITER))
+        let key: Option<std.ffi.CStr> = .None
+        Bus.text(mut pair.items.slice_mut(0, ITER), mut key)
+        if key is .Some(k) && (k.to_str() ?? "") == "uri" && Bus.step(mut pair.items.slice_mut(0, ITER)) != 0 {
+            Bus.enter(mut pair.items.slice_mut(0, ITER), mut value.items.slice_mut(0, ITER))
+            if Bus.kind(mut value.items.slice_mut(0, ITER)) != 's' { return "" }
+            let v: Option<std.ffi.CStr> = .None
+            Bus.text(mut value.items.slice_mut(0, ITER), mut v)
+            return if v is .Some(u) { u.to_str() ?? "" } else { "" }
+        }
+        if Bus.step(mut list.items.slice_mut(0, ITER)) == 0 { break }
+    }
+    ""
+}

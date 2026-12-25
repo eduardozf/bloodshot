@@ -1,0 +1,684 @@
+namespace bloodshot
+
+/// An open X connection.
+@derive(Copy) @repr(transparent) pub struct Display { priv raw: u64 }
+
+pub shareable extern service Xlib {
+    fn open_display(name: Option<std.ffi.CStr>) -> Option<Display> = "XOpenDisplay";
+    fn close_display(d: Display) -> i32 = "XCloseDisplay";
+    fn default_screen(d: Display) -> i32 = "XDefaultScreen";
+    fn root_window(d: Display, s: i32) -> u64 = "XRootWindow";
+    fn default_visual(d: Display, s: i32) -> u64 = "XDefaultVisual";
+    fn default_depth(d: Display, s: i32) -> i32 = "XDefaultDepth";
+    fn default_colormap(d: Display, s: i32) -> u64 = "XDefaultColormap";
+    fn display_width(d: Display, s: i32) -> i32 = "XDisplayWidth";
+    fn display_height(d: Display, s: i32) -> i32 = "XDisplayHeight";
+    fn match_visual(d: Display, s: i32, depth: i32, class: i32, @ptr mut info: [u8]) -> i32 = "XMatchVisualInfo";
+    fn create_colormap(d: Display, w: u64, visual: u64, alloc: i32) -> u64 = "XCreateColormap";
+    fn create_window(d: Display, parent: u64, x: i32, y: i32, w: u32, h: u32, bw: u32, depth: i32, class: u32, visual: u64, mask: u64, @ptr attrs: [u8]) -> u64 = "XCreateWindow";
+    fn set_background(d: Display, w: u64, pixel: u64) -> i32 = "XSetWindowBackground";
+    fn clear(d: Display, w: u64) -> i32 = "XClearWindow";
+    fn clear_area(d: Display, w: u64, x: i32, y: i32, wd: u32, ht: u32, expose: i32) -> i32 = "XClearArea";
+    fn set_foreground(d: Display, gc: u64, pixel: u64) -> i32 = "XSetForeground";
+    fn fill(d: Display, w: u64, gc: u64, x: i32, y: i32, wd: u32, ht: u32) -> i32 = "XFillRectangle";
+    fn destroy_window(d: Display, w: u64) -> i32 = "XDestroyWindow";
+    fn map_raised(d: Display, w: u64) -> i32 = "XMapRaised";
+    fn unmap(d: Display, w: u64) -> i32 = "XUnmapWindow";
+    fn raise(d: Display, w: u64) -> i32 = "XRaiseWindow";
+    fn move_resize(d: Display, w: u64, x: i32, y: i32, wd: u32, ht: u32) -> i32 = "XMoveResizeWindow";
+    fn create_gc(d: Display, w: u64, mask: u64, values: u64) -> u64 = "XCreateGC";
+    fn free_gc(d: Display, gc: u64) -> i32 = "XFreeGC";
+    fn create_image(d: Display, visual: u64, depth: u32, format: i32, offset: i32, @ptr data: [u8], w: u32, h: u32, pad: i32, stride: i32) -> Option<std.ffi.MutPtr<u64>> = "XCreateImage";
+    fn put_image(d: Display, w: u64, gc: u64, image: std.ffi.MutPtr<u64>, sx: i32, sy: i32, dx: i32, dy: i32, wd: u32, ht: u32) -> i32 = "XPutImage";
+    fn get_image(d: Display, w: u64, x: i32, y: i32, wd: u32, ht: u32, planes: u64, format: i32) -> Option<std.ffi.MutPtr<u64>> = "XGetImage";
+    fn free(p: std.ffi.MutPtr<u64>) -> i32 = "XFree";
+    fn free_bytes(p: std.ffi.Ptr<u8>) -> i32 = "XFree";
+    fn next_event(d: Display, @ptr mut ev: [u8]) -> i32 = "XNextEvent";
+    fn pending(d: Display) -> i32 = "XPending";
+    fn flush(d: Display) -> i32 = "XFlush";
+    fn sync(d: Display, discard: i32) -> i32 = "XSync";
+    fn connection(d: Display) -> i32 = "XConnectionNumber";
+    fn intern(d: Display, name: std.ffi.CStr, only_if: i32) -> u64 = "XInternAtom";
+    fn change_property(d: Display, w: u64, prop: u64, kind: u64, format: i32, mode: i32, @ptr data: [u8], n: i32) -> i32 = "XChangeProperty";
+    fn delete_property(d: Display, w: u64, prop: u64) -> i32 = "XDeleteProperty";
+    fn get_property(d: Display, w: u64, prop: u64, offset: i64, length: i64, delete: i32, req: u64, mut kind: u64, mut format: i32, mut items: u64, mut after: u64, mut data: u64) -> i32 = "XGetWindowProperty";
+    fn set_owner(d: Display, sel: u64, w: u64, time: u64) -> i32 = "XSetSelectionOwner";
+    fn get_owner(d: Display, sel: u64) -> u64 = "XGetSelectionOwner";
+    fn convert(d: Display, sel: u64, target: u64, prop: u64, w: u64, time: u64) -> i32 = "XConvertSelection";
+    fn send_event(d: Display, w: u64, propagate: i32, mask: i64, @ptr ev: [u8]) -> i32 = "XSendEvent";
+    fn select_input(d: Display, w: u64, mask: i64) -> i32 = "XSelectInput";
+    fn grab_key(d: Display, code: i32, mods: u32, w: u64, owner: i32, pm: i32, km: i32) -> i32 = "XGrabKey";
+    fn ungrab_key(d: Display, code: i32, mods: u32, w: u64) -> i32 = "XUngrabKey";
+    fn grab_keyboard(d: Display, w: u64, owner: i32, pm: i32, km: i32, time: u64) -> i32 = "XGrabKeyboard";
+    fn ungrab_keyboard(d: Display, time: u64) -> i32 = "XUngrabKeyboard";
+    fn grab_pointer(d: Display, w: u64, owner: i32, mask: u32, pm: i32, km: i32, confine: u64, cursor: u64, time: u64) -> i32 = "XGrabPointer";
+    fn regrab_pointer(d: Display, mask: u32, cursor: u64, time: u64) -> i32 = "XChangeActivePointerGrab";
+    fn ungrab_pointer(d: Display, time: u64) -> i32 = "XUngrabPointer";
+    fn warp(d: Display, src: u64, dst: u64, sx: i32, sy: i32, sw: u32, sh: u32, x: i32, y: i32) -> i32 = "XWarpPointer";
+    fn query_pointer(d: Display, w: u64, mut root: u64, mut child: u64, mut rx: i32, mut ry: i32, mut wx: i32, mut wy: i32, mut mask: u32) -> i32 = "XQueryPointer";
+    fn string_to_keysym(name: std.ffi.CStr) -> u64 = "XStringToKeysym";
+    fn keysym_to_string(sym: u64) -> Option<std.ffi.CStr> = "XKeysymToString";
+    fn keysym_to_code(d: Display, sym: u64) -> u8 = "XKeysymToKeycode";
+    fn lookup(@ptr ev: [u8], @ptr mut buf: [u8], n: i32, mut sym: u64, status: u64) -> i32 = "XLookupString";
+    fn geometry(d: Display, w: u64, mut root: u64, mut x: i32, mut y: i32, mut wd: u32, mut ht: u32, mut bw: u32, mut depth: u32) -> i32 = "XGetGeometry";
+    fn translate(d: Display, src: u64, dst: u64, x: i32, y: i32, mut dx: i32, mut dy: i32, mut child: u64) -> i32 = "XTranslateCoordinates";
+    fn attributes(d: Display, w: u64, @ptr mut out: [u8]) -> i32 = "XGetWindowAttributes";
+    fn query_tree(d: Display, w: u64, mut root: u64, mut parent: u64, mut kids: u64, mut n: u32) -> i32 = "XQueryTree";
+    fn font_cursor(d: Display, shape: u32) -> u64 = "XCreateFontCursor";
+    fn free_cursor(d: Display, cursor: u64) -> i32 = "XFreeCursor";
+    fn define_cursor(d: Display, w: u64, cursor: u64) -> i32 = "XDefineCursor";
+    fn set_focus(d: Display, w: u64, revert: i32, time: u64) -> i32 = "XSetInputFocus";
+    fn fake_button(d: Display, button: u32, press: i32, delay: u64) -> i32 = "XTestFakeButtonEvent";
+    fn monitors(d: Display, w: u64, active: i32, mut n: i32) -> Option<std.ffi.Ptr<u8>> = "XRRGetMonitors";
+    fn free_monitors(p: std.ffi.Ptr<u8>) = "XRRFreeMonitors";
+    fn detectable_repeat(d: Display, on: i32, supported: u64) -> i32 = "XkbSetDetectableAutoRepeat";
+    fn set_error_handler(f: std.ffi.CFn<u64>) -> u64 = "XSetErrorHandler";
+}
+
+pub shareable extern service XCallbacks {
+    @c_symbol("bloodshot_x_error") fn on_error() -> std.ffi.CFn<u64>;
+}
+
+pub shareable extern service Polling {
+    fn poll(@ptr mut fds: [u8], n: u64, ms: i32) -> i32 = "poll";
+}
+
+pub shareable extern service Memory {
+    /// Hands freed memory back to the system. The C library otherwise keeps it for next time.
+    fn trim(keep: u64) -> i32 = "malloc_trim";
+}
+
+/// Xlib's default handler ends the process. Other programs' windows can vanish at any moment, so
+/// an error about one of them is ordinary and the failed call already answered zero.
+@c_fn("bloodshot_x_error")
+pub fn on_x_error(_display: u64, _event: u64) -> i32 { 0 }
+
+// Event codes and masks from X.h.
+pub const KEY_PRESS: u8 = 2
+pub const KEY_RELEASE: u8 = 3
+pub const BUTTON_PRESS: u8 = 4
+pub const BUTTON_RELEASE: u8 = 5
+pub const MOTION: u8 = 6
+pub const ENTER: u8 = 7
+pub const LEAVE: u8 = 8
+pub const FOCUS_IN: u8 = 9
+pub const FOCUS_OUT: u8 = 10
+pub const EXPOSE: u8 = 12
+pub const DESTROYED: u8 = 17
+pub const CONFIGURE: u8 = 22
+pub const PROPERTY: u8 = 28
+pub const SELECTION_CLEAR: u8 = 29
+pub const SELECTION_REQUEST: u8 = 30
+pub const SELECTION_NOTIFY: u8 = 31
+pub const CLIENT_MESSAGE: u8 = 33
+
+pub const SHIFT: u32 = 1
+pub const LOCK: u32 = 2
+pub const CTRL: u32 = 4
+pub const ALT: u32 = 8
+pub const NUM: u32 = 16
+pub const SUPER: u32 = 64
+
+priv const INPUT_MASK: i64 = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x8000 | 0x20000 | 0x200000 | 0x400000
+
+/// Atoms this program names, interned once.
+@derive(Copy)
+pub struct Atoms {
+    pub clipboard: u64, pub targets: u64, pub utf8: u64, pub png: u64, pub incr: u64, pub uri_list: u64
+    pub transfer: u64, pub command: u64, pub wm_protocols: u64, pub wm_delete: u64, pub owner: u64
+    pub active: u64, pub frame_extents: u64, pub tray: u64, pub tray_opcode: u64, pub xembed_info: u64
+    pub dnd_enter: u64, pub dnd_position: u64, pub dnd_status: u64, pub dnd_drop: u64, pub dnd_finished: u64
+    pub dnd_leave: u64, pub dnd_selection: u64, pub dnd_copy: u64, pub dnd_aware: u64
+}
+
+/// Everything about the connection that never changes while the program runs.
+@derive(Copy)
+pub struct Conn {
+    pub d: Display
+    pub screen: i32
+    pub root: u64
+    pub atoms: Atoms
+    /// A 32-bit visual, when a compositor is running to honour its alpha channel.
+    pub argb: u64
+    pub argb_map: u64
+}
+
+pub fn intern(d: Display, name: str) -> u64 needs { Xlib } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => return 0 }
+        Xlib.intern(d, c, 0)
+    }
+}
+
+pub fn Conn.open(d: Display) -> Conn needs { Xlib, XCallbacks } {
+    let _ = Xlib.set_error_handler(XCallbacks.on_error())
+    // Without this, holding a key looks like pressing and releasing it over and over.
+    let _ = Xlib.detectable_repeat(d, 1, 0)
+    let screen = Xlib.default_screen(d)
+    let root = Xlib.root_window(d, screen)
+    let argb: u64 = 0
+    let argb_map: u64 = 0
+    if Xlib.get_owner(d, intern(d, "_NET_WM_CM_S${screen}")) != 0 {
+        let info = Vec.filled<u8>(64, 0)
+        if Xlib.match_visual(d, screen, 32, 4, mut info.items.slice_mut(0, 64)) != 0 {
+            argb = std.bytes.load_u64_le(info.view_of(), 0)
+            argb_map = Xlib.create_colormap(d, root, argb, 0)
+        }
+    }
+    let atoms = Atoms {
+        clipboard: intern(d, "CLIPBOARD"), targets: intern(d, "TARGETS"), utf8: intern(d, "UTF8_STRING")
+        png: intern(d, "image/png"), incr: intern(d, "INCR"), uri_list: intern(d, "text/uri-list")
+        transfer: intern(d, "BLOODSHOT_TRANSFER"), command: intern(d, "BLOODSHOT_COMMAND")
+        wm_protocols: intern(d, "WM_PROTOCOLS"), wm_delete: intern(d, "WM_DELETE_WINDOW")
+        owner: intern(d, "_BLOODSHOT_S${screen}"), active: intern(d, "_NET_ACTIVE_WINDOW")
+        frame_extents: intern(d, "_NET_FRAME_EXTENTS"), tray: intern(d, "_NET_SYSTEM_TRAY_S${screen}")
+        tray_opcode: intern(d, "_NET_SYSTEM_TRAY_OPCODE"), xembed_info: intern(d, "_XEMBED_INFO")
+        dnd_enter: intern(d, "XdndEnter"), dnd_position: intern(d, "XdndPosition"), dnd_status: intern(d, "XdndStatus")
+        dnd_drop: intern(d, "XdndDrop"), dnd_finished: intern(d, "XdndFinished"), dnd_leave: intern(d, "XdndLeave")
+        dnd_selection: intern(d, "XdndSelection"), dnd_copy: intern(d, "XdndActionCopy"), dnd_aware: intern(d, "XdndAware")
+    }
+    Conn { d, screen, root, atoms, argb, argb_map }
+}
+
+/// One X event, read by byte offset (the 64-bit Linux layout of `XEvent`).
+pub struct Event { priv raw: Vec<u8> }
+
+pub fn Event.new() -> Event { Event { raw: Vec.filled<u8>(192, 0) } }
+pub fn Event.word(e: Event, at: u64) -> u64 { std.bytes.load_u64_le(e.raw.view_of(), at) }
+pub fn Event.int(e: Event, at: u64) -> i32 { std.bytes.load_i32_le(e.raw.view_of(), at) }
+pub fn Event.kind(e: Event) -> u8 { e.raw[0] }
+pub fn Event.window(e: Event) -> u64 { e.word(32) }
+pub fn Event.x(e: Event) -> i32 { e.int(64) }
+pub fn Event.y(e: Event) -> i32 { e.int(68) }
+pub fn Event.root_x(e: Event) -> i32 { e.int(72) }
+pub fn Event.root_y(e: Event) -> i32 { e.int(76) }
+pub fn Event.mods(e: Event) -> u32 { std.bytes.load_u32_le(e.raw.view_of(), 80) }
+/// Key code or mouse button.
+/// When the server saw a key, button or motion event.
+pub fn Event.time(e: Event) -> u64 { e.word(56) }
+pub fn Event.detail(e: Event) -> u32 { std.bytes.load_u32_le(e.raw.view_of(), 84) }
+
+/// The key an event names: its symbol, and the text it types.
+pub fn Event.key(e: Event) -> (u64, str) needs { Xlib } {
+    let buf = Vec.filled<u8>(32, 0)
+    let sym: u64 = 0
+    let n = Xlib.lookup(e.raw.view_of(), mut buf.items.slice_mut(0, 32), 32, mut sym, 0)
+    // XLookupString answers Latin-1; anything past it comes from the symbol itself.
+    if sym >= 0x01000100 && sym <= 0x0110FFFF { return (sym, char_text((sym - 0x01000000).to_u32())) }
+    if n == 1 && buf[0] >= 32 && buf[0] != 127 { return (sym, char_text(buf[0].to_u32())) }
+    (sym, "")
+}
+
+/// The key's own symbol, as if no modifier were held.
+pub fn Event.plain_key(e: Event) -> u64 needs { Xlib } {
+    let raw = e.raw.clone()
+    std.bytes.store_u32_le(mut raw.items, 80, 0)
+    let buf = Vec.filled<u8>(32, 0)
+    let sym: u64 = 0
+    let _ = Xlib.lookup(raw.view_of(), mut buf.items.slice_mut(0, 32), 32, mut sym, 0)
+    sym
+}
+
+pub fn char_text(c: u32) -> str {
+    let b: Vec<u8> = []
+    if c < 0x80 { b.push(c.to_u8()) }
+    else if c < 0x800 { b.push((0xC0 | c >> 6).to_u8()); b.push((0x80 | c & 63).to_u8()) }
+    else if c < 0x10000 { b.push((0xE0 | c >> 12).to_u8()); b.push((0x80 | c >> 6 & 63).to_u8()); b.push((0x80 | c & 63).to_u8()) }
+    else { b.push((0xF0 | c >> 18).to_u8()); b.push((0x80 | c >> 12 & 63).to_u8()); b.push((0x80 | c >> 6 & 63).to_u8()); b.push((0x80 | c & 63).to_u8()) }
+    std.text.from_utf8(b) ?? ""
+}
+
+/// Waits up to `ms` for an event. False when none came.
+pub fn Conn.wait(c: Conn, mut e: Event, ms: i32) -> bool needs { Xlib, Polling } {
+    if Xlib.pending(c.d) == 0 {
+        let _ = Xlib.flush(c.d)
+        let fd = Vec.filled<u8>(8, 0)
+        std.bytes.store_u32_le(mut fd.items, 0, Xlib.connection(c.d).to_u32())
+        std.bytes.store_u16_le(mut fd.items, 4, 1)
+        let _ = Polling.poll(mut fd.items.slice_mut(0, 8), 1, ms)
+        if Xlib.pending(c.d) == 0 { return false }
+    }
+    let _ = Xlib.next_event(c.d, mut e.raw.items.slice_mut(0, 192))
+    true
+}
+
+/// How a window behaves on the desktop.
+@derive(Copy, Eq)
+pub enum Role { Normal, Dialog, Floating, Popup }
+
+/// An open window and the size its next frame should be.
+@derive(Copy)
+pub struct Win {
+    pub id: u64
+    pub x: i32
+    pub y: i32
+    pub w: u64
+    pub h: u64
+    pub dirty: bool
+    pub gc: u64
+    priv depth: i32
+    priv visual: u64
+    /// The pointer's shape over it, or 0 for whatever it was before.
+    priv shape: u32
+}
+
+pub fn Conn.window(c: Conn, title: str, role: Role, x: i32, y: i32, w: u64, h: u64, alpha: bool) -> Win needs { Xlib } {
+    let use_alpha = alpha && c.argb != 0
+    let depth = if use_alpha { 32 } else { Xlib.default_depth(c.d, c.screen) }
+    let visual = if use_alpha { c.argb } else { Xlib.default_visual(c.d, c.screen) }
+    let attrs = Vec.filled<u8>(112, 0)
+    std.bytes.store_u32_le(mut attrs.items, 32, 1)
+    std.bytes.store_u64_le(mut attrs.items, 72, INPUT_MASK.to_u64())
+    std.bytes.store_u32_le(mut attrs.items, 88, if role is .Popup { 1 } else { 0 })
+    std.bytes.store_u64_le(mut attrs.items, 96, if use_alpha { c.argb_map } else { Xlib.default_colormap(c.d, c.screen) })
+    let id = Xlib.create_window(c.d, c.root, x, y, w.to_u32(), h.to_u32(), 0, depth, 1, visual, 8 | 16 | 512 | 2048 | 8192, attrs.view_of())
+    c.set_text(id, "_NET_WM_NAME", c.atoms.utf8, title)
+    c.set_text(id, "WM_NAME", 31, title)
+    c.set_text(id, "WM_CLASS", 31, "bloodshot\0Bloodshot\0")
+    c.set_words(id, "WM_PROTOCOLS", 4, [c.atoms.wm_delete])
+    match role {
+        .Normal => {}
+        .Dialog => c.set_words(id, "_NET_WM_WINDOW_TYPE", 4, [intern(c.d, "_NET_WM_WINDOW_TYPE_DIALOG")])
+        .Floating => {
+            c.set_words(id, "_NET_WM_WINDOW_TYPE", 4, [intern(c.d, "_NET_WM_WINDOW_TYPE_UTILITY")])
+            c.set_words(id, "_NET_WM_STATE", 4, [intern(c.d, "_NET_WM_STATE_ABOVE"), intern(c.d, "_NET_WM_STATE_SKIP_TASKBAR"), intern(c.d, "_NET_WM_STATE_STICKY")])
+            c.set_words(id, "_MOTIF_WM_HINTS", intern(c.d, "_MOTIF_WM_HINTS"), [2, 0, 0, 0, 0])
+        }
+        .Popup => {}
+    }
+    if !(role is .Popup) {
+        // Ask the window manager to honour the position, and centre dialogs by the same rule.
+        let hints = Vec.filled<u64>(18, 0)
+        hints[0] = 5
+        c.set_words(id, "WM_NORMAL_HINTS", 41, hints)
+    }
+    Win { id, x, y, w, h, dirty: true, gc: Xlib.create_gc(c.d, id, 0, 0), depth, visual, shape: 0 }
+}
+
+pub fn Win.has_alpha(w: Win) -> bool { w.depth == 32 }
+
+pub fn Conn.show(c: Conn, w: Win) needs { Xlib } { let _ = Xlib.map_raised(c.d, w.id) }
+
+pub fn Conn.place(c: Conn, mut w: Win, x: i32, y: i32, wd: u64, ht: u64) needs { Xlib } {
+    w.x = x
+    w.y = y
+    w.w = std.num.max(wd, 1)
+    w.h = std.num.max(ht, 1)
+    w.dirty = true
+    let _ = Xlib.move_resize(c.d, w.id, x, y, w.w.to_u32(), w.h.to_u32())
+}
+
+pub fn Conn.close(c: Conn, w: Win) needs { Xlib } {
+    let _ = Xlib.free_gc(c.d, w.gc)
+    let _ = Xlib.destroy_window(c.d, w.id)
+}
+
+/// The whole screen's size now. Xlib's own answer is from when the program started.
+pub fn Conn.size(c: Conn) -> (i32, i32) needs { Xlib } {
+    let root: u64 = 0
+    let x: i32 = 0
+    let y: i32 = 0
+    let w: u32 = 0
+    let h: u32 = 0
+    let bw: u32 = 0
+    let depth: u32 = 0
+    if Xlib.geometry(c.d, c.root, mut root, mut x, mut y, mut w, mut h, mut bw, mut depth) == 0 { return (Xlib.display_width(c.d, c.screen), Xlib.display_height(c.d, c.screen)) }
+    (w.to_i32(), h.to_i32())
+}
+
+/// Gives a window's pointer a shape from the cursor font.
+pub fn Conn.point(c: Conn, mut w: Win, shape: u32) needs { Xlib } {
+    if w.shape == shape { return }
+    w.shape = shape
+    let k = Xlib.font_cursor(c.d, shape)
+    let _ = Xlib.define_cursor(c.d, w.id, k)
+    let _ = Xlib.free_cursor(c.d, k)
+}
+
+pub fn Conn.set_text(c: Conn, w: u64, prop: str, kind: u64, text: str) needs { Xlib } {
+    let b = std.bytes.of_str(text)
+    let _ = Xlib.change_property(c.d, w, intern(c.d, prop), kind, 8, 0, b.view_of(), b.len().to_i32())
+}
+
+/// Sets a 32-bit property; Xlib takes each item as a C `long`.
+pub fn Conn.set_words(c: Conn, w: u64, prop: str, kind: u64, words: Vec<u64>) needs { Xlib } {
+    let b = std.bytes.Bytes.new()
+    for v in words { b.push_u64_le(v) }
+    let _ = Xlib.change_property(c.d, w, intern(c.d, prop), kind, 32, 0, b.view_of(), words.len().to_i32())
+}
+
+/// Reads a whole property. The type is 0 when it doesn't exist.
+pub fn Conn.property(c: Conn, w: u64, prop: u64, delete: bool) -> (u64, Vec<u8>) needs { Xlib, std.Unsafe } {
+    let kind: u64 = 0
+    let format: i32 = 0
+    let items: u64 = 0
+    let after: u64 = 0
+    let data: u64 = 0
+    if Xlib.get_property(c.d, w, prop, 0, 0x1FFFFFFF, if delete { 1 } else { 0 }, 0, mut kind, mut format, mut items, mut after, mut data) != 0 || data == 0 { return (0, []) }
+    let n = items * (if format == 32 { 8 } else { (format / 8).to_u64() })
+    let p = std.ffi.Ptr.from_raw<u8>(data)
+    let out = copy_bytes(p, n)
+    let _ = Xlib.free_bytes(p)
+    (kind, move out)
+}
+
+pub fn copy_bytes(p: std.ffi.Ptr<u8>, n: u64) -> Vec<u8> needs { std.Unsafe } {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    let words = std.ffi.Ptr.from_raw<u64>(p.raw())
+    let packed = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n / 8 { packed.push_u64_le(words.read_at(i)) }
+    for i in n / 8 * 8..n { packed.push_byte(p.read_at(i)) }
+    out = std.bytes.Bytes.into_vec(move packed)
+    move out
+}
+
+/// Sends a finished frame to its window. X wants blue first, the canvas has red first.
+pub fn Conn.present(c: Conn, w: Win, frame: svg.Canvas) needs { Xlib, std.Unsafe } { c.present_at(w, frame, 0, 0) }
+
+/// Sends part of a frame, with its corner at (`x`, `y`).
+pub fn Conn.present_at(c: Conn, w: Win, frame: svg.Canvas, x: i32, y: i32) needs { Xlib, std.Unsafe } {
+    let bgra = swap_red_blue(frame.pixels.view_of())
+    let .Some(im) = Xlib.create_image(c.d, w.visual, w.depth.to_u32(), 2, 0, bgra.view_of(), frame.width.to_u32(), frame.height.to_u32(), 32, (frame.width * 4).to_i32()) else { return }
+    let _ = Xlib.put_image(c.d, w.id, w.gc, im, 0, 0, x, y, frame.width.to_u32(), frame.height.to_u32())
+    keep(bgra)
+    // Only the header is Xlib's to free: the pixels belong to `bgra`.
+    let _ = Xlib.free(im)
+}
+
+/// Sends only what differs from `last`, the frame before, and keeps this one for next time.
+pub fn Conn.present_changes(c: Conn, w: Win, move frame: svg.Canvas, mut last: Vec<svg.Canvas>) needs { Xlib, std.Unsafe } {
+    if last.is_empty() || last[0].width != frame.width || last[0].height != frame.height { c.present(w, frame) }
+    else {
+        for r in changes(last[0], frame) {
+            let part = try { shot.crop(frame, r)? } catch { _ => continue }
+            c.present_at(w, part, r.x.to_i32(), r.y.to_i32())
+        }
+    }
+    last = [move frame]
+}
+
+/// Where two equally large pictures differ, looked for in bands of rows.
+priv fn changes(a: svg.Canvas, b: svg.Canvas) -> Vec<shot.Rect> {
+    let tall: u64 = 16
+    let line = a.width * 4
+    let p = a.pixels.view_of()
+    let q = b.pixels.view_of()
+    let out: Vec<shot.Rect> = []
+    let y: u64 = 0
+    while y < a.height {
+        let end = std.num.min(y + tall, a.height)
+        if p[y * line..end * line] != q[y * line..end * line] {
+            let x0 = a.width
+            let x1: u64 = 0
+            for row in y..end {
+                let at = row * line
+                let i: u64 = 0
+                while i < x0 && std.bytes.load_u32_le(p, at + i * 4) == std.bytes.load_u32_le(q, at + i * 4) { i += 1 }
+                x0 = std.num.min(x0, i)
+                let j = a.width
+                while j > x1 && std.bytes.load_u32_le(p, at + j * 4 - 4) == std.bytes.load_u32_le(q, at + j * 4 - 4) { j -= 1 }
+                x1 = std.num.max(x1, j)
+            }
+            out.push(shot.Rect { x: x0.to_f64(), y: y.to_f64(), w: (x1 - x0).to_f64(), h: (end - y).to_f64() })
+        }
+        y = end
+    }
+    shot.gathered(out)
+}
+
+priv fn keep<T>(_v: T) {}
+
+@overflow(wrap)
+priv fn swap_red_blue(px: [u8]) -> Vec<u8> {
+    let n = px.len()
+    let out = Vec.filled<u8>(n, 0)
+    let i: u64 = 0
+    while i + 8 <= n {
+        let v = std.bytes.load_u64_le(px, i)
+        std.bytes.store_u64_le(mut out.items, i, v & 0xFF00FF00FF00FF00 | v >> 16 & 0x000000FF000000FF | v << 16 & 0x00FF000000FF0000)
+        i += 8
+    }
+    if i + 4 <= n {
+        let v = std.bytes.load_u32_le(px, i)
+        std.bytes.store_u32_le(mut out.items, i, v & 0xFF00FF00 | v >> 16 & 0xFF | v << 16 & 0xFF0000)
+    }
+    move out
+}
+
+/// The pixels of part of the screen, clipped to it.
+pub fn Conn.grab(c: Conn, x: i32, y: i32, w: i32, h: i32) -> Option<svg.Canvas> needs { Xlib, std.Unsafe } {
+    let x0 = std.num.max(x, 0)
+    let y0 = std.num.max(y, 0)
+    let (sw, sh) = c.size()
+    let x1 = std.num.min(x + w, sw)
+    let y1 = std.num.min(y + h, sh)
+    if x1 <= x0 || y1 <= y0 { return .None }
+    let wd = (x1 - x0).to_u64()
+    let ht = (y1 - y0).to_u64()
+    let .Some(im) = Xlib.get_image(c.d, c.root, x0, y0, wd.to_u32(), ht.to_u32(), std.u64.MAX, 2) else { return .None }
+    // XImage: data pointer at byte 16, bytes per line at 44, bits per pixel at 48.
+    let data = im.read_at(2)
+    let stride = im.read_at(5) >> 32
+    let bpp = im.read_at(6) & 0xFFFFFFFF
+    let out: Option<svg.Canvas> = .None
+    if bpp == 32 {
+        let raw = copy_bytes(std.ffi.Ptr.from_raw<u8>(data), stride * ht)
+        out = .Some(svg.Canvas { width: wd, height: ht, pixels: opaque_rgba(raw.view_of(), wd, ht, stride) })
+    }
+    let _ = Xlib.free(std.ffi.MutPtr.from_raw<u64>(data))
+    let _ = Xlib.free(im)
+    move out
+}
+
+@overflow(wrap)
+priv fn opaque_rgba(raw: [u8], w: u64, h: u64, stride: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(w * h * 4, 0)
+    for y in 0..h {
+        for x in 0..w {
+            let v = std.bytes.load_u32_le(raw, y * stride + x * 4)
+            std.bytes.store_u32_le(mut out.items, (y * w + x) * 4, 0xFF000000 | v & 0xFF00 | v >> 16 & 0xFF | v << 16 & 0xFF0000)
+        }
+    }
+    move out
+}
+
+@derive(Copy, Eq, Show)
+pub struct Area { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+pub fn area_of(r: shot.Rect) -> Area { Area { x: r.x.to_i32(), y: r.y.to_i32(), w: r.w.to_i32(), h: r.h.to_i32() } }
+
+pub fn Area.holds(a: Area, b: Area) -> bool { b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h }
+pub fn Area.has(a: Area, x: i32, y: i32) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
+
+pub fn Conn.pointer(c: Conn) -> (i32, i32) needs { Xlib } {
+    let root: u64 = 0
+    let child: u64 = 0
+    let x: i32 = 0
+    let y: i32 = 0
+    let wx: i32 = 0
+    let wy: i32 = 0
+    let mask: u32 = 0
+    let _ = Xlib.query_pointer(c.d, c.root, mut root, mut child, mut x, mut y, mut wx, mut wy, mut mask)
+    (x, y)
+}
+
+/// The monitor under the pointer, or the whole screen without RandR.
+pub fn Conn.monitor(c: Conn) -> Area needs { Xlib, std.Unsafe } {
+    let (x, y) = c.pointer()
+    area_at(c.monitors(), x, y)
+}
+
+/// The area holding a point, or the first one.
+pub fn area_at(of: Vec<Area>, x: i32, y: i32) -> Area {
+    for a in of { if a.has(x, y) { return a } }
+    of[0]
+}
+
+/// Every monitor, or the whole screen without RandR. Never empty.
+pub fn Conn.monitors(c: Conn) -> Vec<Area> needs { Xlib, std.Unsafe } {
+    let (sw, sh) = c.size()
+    let all = Area { x: 0, y: 0, w: sw, h: sh }
+    let n: i32 = 0
+    let .Some(p) = Xlib.monitors(c.d, c.root, 1, mut n) else { return [all] }
+    let found: Vec<Area> = []
+    let raw = copy_bytes(p, std.num.max(n, 0).to_u64() * 56)
+    for i in 0..std.num.max(n, 0).to_u64() {
+        let at = i * 56
+        let a = Area { x: std.bytes.load_i32_le(raw.view_of(), at + 20), y: std.bytes.load_i32_le(raw.view_of(), at + 24), w: std.bytes.load_i32_le(raw.view_of(), at + 28), h: std.bytes.load_i32_le(raw.view_of(), at + 32) }
+        found.push(a)
+    }
+    Xlib.free_monitors(p)
+    if found.is_empty() { [all] } else { move found }
+}
+
+/// Where a window is on screen, with the frame its window manager drew around it.
+pub fn Conn.outer_area(c: Conn, w: u64) -> Option<Area> needs { Xlib, std.Unsafe } {
+    let root: u64 = 0
+    let x: i32 = 0
+    let y: i32 = 0
+    let wd: u32 = 0
+    let ht: u32 = 0
+    let bw: u32 = 0
+    let depth: u32 = 0
+    if Xlib.geometry(c.d, w, mut root, mut x, mut y, mut wd, mut ht, mut bw, mut depth) == 0 { return .None }
+    let ax: i32 = 0
+    let ay: i32 = 0
+    let child: u64 = 0
+    let _ = Xlib.translate(c.d, w, c.root, 0, 0, mut ax, mut ay, mut child)
+    let a = Area { x: ax, y: ay, w: wd.to_i32(), h: ht.to_i32() }
+    let (kind, ext) = c.property(w, c.atoms.frame_extents, false)
+    if kind != 0 && ext.len() == 32 {
+        let l = std.bytes.load_u64_le(ext.view_of(), 0).to_i32()
+        let r = std.bytes.load_u64_le(ext.view_of(), 8).to_i32()
+        let t = std.bytes.load_u64_le(ext.view_of(), 16).to_i32()
+        let b = std.bytes.load_u64_le(ext.view_of(), 24).to_i32()
+        a = Area { x: a.x - l, y: a.y - t, w: a.w + l + r, h: a.h + t + b }
+    }
+    .Some(a)
+}
+
+pub fn Conn.active_window(c: Conn) -> Option<u64> needs { Xlib, std.Unsafe } {
+    let (kind, v) = c.property(c.root, c.atoms.active, false)
+    if kind == 0 || v.len() < 8 { return .None }
+    let w = std.bytes.load_u64_le(v.view_of(), 0)
+    if w == 0 { .None } else { .Some(w) }
+}
+
+/// Visible top-level areas, frontmost first, leaving out this program's own windows.
+pub fn Conn.window_areas(c: Conn, skip: Vec<u64>) -> Vec<Area> needs { Xlib, std.Unsafe } {
+    let root: u64 = 0
+    let parent: u64 = 0
+    let kids: u64 = 0
+    let n: u32 = 0
+    if Xlib.query_tree(c.d, c.root, mut root, mut parent, mut kids, mut n) == 0 || kids == 0 { return [] }
+    let raw = copy_bytes(std.ffi.Ptr.from_raw<u8>(kids), n.to_u64() * 8)
+    let _ = Xlib.free_bytes(std.ffi.Ptr.from_raw<u8>(kids))
+    let out: Vec<Area> = []
+    let i = n.to_u64()
+    while i > 0 {
+        i -= 1
+        let w = std.bytes.load_u64_le(raw.view_of(), i * 8)
+        if skip.contains(w) { continue }
+        let at = Vec.filled<u8>(136, 0)
+        if Xlib.attributes(c.d, w, mut at.items.slice_mut(0, 136)) == 0 { continue }
+        // Viewable, and able to show pixels at all (class InputOutput).
+        if std.bytes.load_i32_le(at.view_of(), 92) != 2 || std.bytes.load_i32_le(at.view_of(), 40) != 1 { continue }
+        let a = Area { x: std.bytes.load_i32_le(at.view_of(), 0), y: std.bytes.load_i32_le(at.view_of(), 4), w: std.bytes.load_i32_le(at.view_of(), 8), h: std.bytes.load_i32_le(at.view_of(), 12) }
+        // Nor tiny, nor parked off the screen's edge.
+        if a.w >= 8 && a.h >= 8 && a.x + a.w > 0 && a.y + a.h > 0 { out.push(a) }
+    }
+    move out
+}
+
+/// The deepest window under a point that accepts dropped files, if any.
+pub fn Conn.drop_target(c: Conn, x: i32, y: i32, skip: Vec<u64>) -> u64 needs { Xlib, std.Unsafe } {
+    let at = c.root
+    for _ in 0..12 {
+        let dx: i32 = 0
+        let dy: i32 = 0
+        let child: u64 = 0
+        let _ = Xlib.translate(c.d, c.root, at, x, y, mut dx, mut dy, mut child)
+        if child == 0 || skip.contains(child) { return 0 }
+        let (kind, _) = c.property(child, c.atoms.dnd_aware, false)
+        if kind != 0 { return child }
+        at = child
+    }
+    0
+}
+
+/// Sends a client message with up to five words.
+pub fn Conn.message(c: Conn, to: u64, about: u64, kind: u64, words: Vec<u64>, mask: i64) needs { Xlib } {
+    let ev = Vec.filled<u8>(192, 0)
+    ev[0] = CLIENT_MESSAGE
+    std.bytes.store_u64_le(mut ev.items, 32, about)
+    std.bytes.store_u64_le(mut ev.items, 40, kind)
+    std.bytes.store_u32_le(mut ev.items, 48, 32)
+    for i in 0..std.num.min(words.len(), 5) { std.bytes.store_u64_le(mut ev.items, 56 + i * 8, words[i]) }
+    let _ = Xlib.send_event(c.d, to, 0, mask, ev.view_of())
+}
+
+/// Turns the wheel at the pointer.
+pub fn Conn.scroll(c: Conn, up: bool, clicks: u64) needs { Xlib } {
+    let b: u32 = if up { 4 } else { 5 }
+    for _ in 0..clicks {
+        let _ = Xlib.fake_button(c.d, b, 1, 0)
+        let _ = Xlib.fake_button(c.d, b, 0, 0)
+    }
+    let _ = Xlib.sync(c.d, 0)
+}
+
+/// A shortcut such as `ctrl+shift+2`.
+@derive(Copy, Eq)
+pub struct Hotkey { pub sym: u64, pub mods: u32 }
+
+pub fn Hotkey.parse(text: str) -> Option<Hotkey> needs { Xlib } {
+    let mods: u32 = 0
+    let sym: u64 = 0
+    for part in text.split("+") {
+        match part {
+            "ctrl" => mods |= CTRL
+            "shift" => mods |= SHIFT
+            "alt" => mods |= ALT
+            "super" => mods |= SUPER
+            "" => return .None
+            _ => provide { std.mem.Arena } {
+                let c = try { std.ffi.CStr.from_str(part)? } catch { std.Malformed { .. } => return .None }
+                sym = Xlib.string_to_keysym(c)
+            }
+        }
+    }
+    if sym == 0 { .None } else { .Some(Hotkey { sym, mods }) }
+}
+
+pub fn hotkey_text(sym: u64, mods: u32) -> str needs { Xlib } {
+    let out = ""
+    if mods & SUPER != 0 { out.push("super+") }
+    if mods & CTRL != 0 { out.push("ctrl+") }
+    if mods & ALT != 0 { out.push("alt+") }
+    if mods & SHIFT != 0 { out.push("shift+") }
+    let .Some(name) = Xlib.keysym_to_string(sym) else { return "" }
+    out.push(name.to_str() ?? "")
+    out
+}
+
+/// A shortcut as people write it: `Ctrl+Shift+2`.
+pub fn pretty_keys(text: str) -> str {
+    let out = ""
+    let start = true
+    for ch in text.chars() {
+        out.push(char_text(if start && ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }))
+        start = ch == '+'
+    }
+    out
+}
+
+/// Takes or gives back a global shortcut, whatever Caps Lock and Num Lock are doing.
+pub fn Conn.bind(c: Conn, k: Hotkey, on: bool) needs { Xlib } {
+    let code = Xlib.keysym_to_code(c.d, k.sym).to_i32()
+    if code == 0 { return }
+    let locks: [u32; 4] = [0, LOCK, NUM, LOCK | NUM]
+    for extra in locks {
+        if on { let _ = Xlib.grab_key(c.d, code, k.mods | extra, c.root, 0, 1, 1) }
+        else { let _ = Xlib.ungrab_key(c.d, code, k.mods | extra, c.root) }
+    }
+}

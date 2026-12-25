@@ -1,0 +1,49 @@
+namespace shot
+
+priv fn piece(mut out: Vec<u8>, name: [u8], data: [u8]) {
+    push_big(mut out, data.len().to_u32())
+    let from = out.len()
+    out.push_bytes(name)
+    out.push_bytes(data)
+    let crc = std.hash.crc32(out.view_of()[from..out.len()])
+    push_big(mut out, crc)
+}
+
+priv fn push_big(mut out: Vec<u8>, v: u32) { for k in [24u32, 16, 8, 0] { out.push((v >> k & 255).to_u8()) } }
+
+test "the first rows of a PNG match the whole, however little of it is there" (seed: u64, mut random: std.Tape) {
+    let w = random.pick(40) + 1
+    let h = random.pick(20) + 1
+    let per: u64 = if random.pick(2) == 0 { 3 } else { 4 }
+    // Any bytes make a valid picture, so every filter meets every kind of neighbour.
+    let raw: Vec<u8> = []
+    for y in 0..h {
+        raw.push(random.pick(5).to_u8())
+        for i in 0..w * per { raw.push(if per == 4 && i % 4 == 3 { 0 } else { random.pick(256).to_u8() }) }
+    }
+    let png: Vec<u8> = []
+    png.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let head: Vec<u8> = []
+    push_big(mut head, w.to_u32())
+    push_big(mut head, h.to_u32())
+    head.push_bytes([8, if per == 3 { 2 } else { 6 }, 0, 0, 0])
+    piece(mut png, b"IHDR", head.view_of())
+    let packed = std.compress.deflate.deflate_zlib(raw.view_of())
+    let half = packed.len() / 2
+    piece(mut png, b"IDAT", packed.view_of()[0..half])
+    piece(mut png, b"IDAT", packed.view_of()[half..packed.len()])
+    piece(mut png, b"IEND", [])
+    let whole = image.decode(png.view_of(), image.Caps.default())?
+    let rows = random.pick(h) + 1
+    let .Some(top) = top_rows(png.view_of(), rows) else { assert false; return }
+    assert top.width == w && top.height == rows
+    assert top.pixels.view_of() == whole.pixels.view_of()[0..w * rows * 4]
+    // A file still being written gives the same rows or none, and never a wrong one.
+    if top_rows(png.view_of()[0..random.pick(png.len())], rows) is .Some(early) { assert early.pixels == top.pixels }
+    assert top_rows(png.view_of(), h + 1) is .None
+}
+
+test "the screen's pixels turn into a canvas" {
+    let c = from_screen([1, 2, 3, 0, 40, 50, 60, 9], 2, 1)
+    assert c.pixels == [3, 2, 1, 255, 60, 50, 40, 255]
+}

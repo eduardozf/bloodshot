@@ -1,0 +1,171 @@
+namespace bloodshot
+
+/// Preferences, kept as `key = value` lines in ~/.config/bloodshot/config.
+pub struct Config {
+    pub flags: Vec<bool>
+    pub texts: Vec<str>
+    pub keys: Vec<str>
+    pub to_thumb: bool = false
+    pub esc: u8 = 0
+    /// 0 picks PNG or JPEG by content, 1 is PNG, 2 is JPEG, 3 is WebP.
+    pub format: u8 = 0
+    /// Around window captures: 0 none, 1 on transparent, 2 on white.
+    pub window_shadow: u8 = 0
+    pub color_format: shot.ColorFormat = shot.ColorFormat.Hex
+    pub apca: bool = false
+    pub scroll_limit: u64 = 20_000
+    /// How different two colours must be for the ruler to stop between them.
+    pub threshold: u8 = 26
+    pub more_tools: bool = false
+    pub count: u64 = 1
+}
+
+pub fn Flag.key(f: Flag) -> str {
+    match f {
+        .AutoCopy => "copy-after-capture", .AutoSave => "save-after-capture", .KeepThumb => "keep-thumbnail"
+        .Downscale => "half-size-on-save", .JoinLines => "ocr-join-lines", .Notify => "notifications"
+        .LegacyArea => "live-area-selection", .ScrollUp => "scroll-up", .OnTop => "editor-on-top", .HideTray => "hide-tray-icon", .CloseOnCopy => "close-after-copy", .Guides => "guide-lines", .Sound => "capture-sound", .Freeze => "freeze-screen"
+    }
+}
+
+pub fn Setting.key(s: Setting) -> str {
+    match s {
+        .Folder => "folder", .Template => "file-name", .OcrLanguage => "ocr-language", .Endpoint => "s3-endpoint", .Region => "s3-region"
+        .Bucket => "s3-bucket", .AccessKey => "s3-access-key", .SecretKey => "s3-secret-key", .PublicUrl => "s3-public-url"
+    }
+}
+
+pub fn flag_index(f: Flag) -> u64 {
+    for i in 0..14u64 { if FLAGS[i] == f { return i } }
+    0
+}
+
+pub fn setting_index(s: Setting) -> u64 {
+    for i in 0..9u64 { if SETTINGS[i] == s { return i } }
+    0
+}
+
+
+pub fn Config.on(c: Config, f: Flag) -> bool { c.flags[flag_index(f)] }
+pub fn Config.text(c: Config, s: Setting) -> view str from { c } { c.texts[setting_index(s)] }
+pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && !c.text(.SecretKey).is_empty() }
+
+pub fn Config.defaults(home: str) -> Config {
+    Config {
+        flags: [false, false, false, false, false, true, false, false, false, false, true, false, true, true]
+        texts: ["$home/Pictures/Bloodshot", "Capture {date} {time}", "eng", "https://s3.amazonaws.com", "us-east-1", "", "", "", ""]
+        keys: ["ctrl+shift+2", "ctrl+shift+1", "ctrl+shift+3", "", "ctrl+shift+4", "ctrl+shift+5", "", "", "ctrl+shift+6", "", ""]
+    }
+}
+
+priv fn small(v: str, max: u64) -> u8 { std.num.min(std.num.parse_u64(v) ?? 0, max).to_u8() }
+
+/// Applies one file over the defaults. Unknown keys and bad values are skipped.
+pub fn Config.apply(mut c: Config, text: str) {
+    for line in text.split("\n") {
+        let at = line.find("=") ?? 0
+        if at == 0 || line.starts_with("#") { continue }
+        let k: str = line[0..at].trim().clone()
+        let v: str = line[at + 1..].trim().clone()
+        for i in 0..14u64 { if FLAGS[i].key() == k { c.flags[i] = v == "yes" } }
+        for i in 0..9u64 { if SETTINGS[i].key() == k { c.texts[i] = v.clone() } }
+        for i in 0..11u64 { if k == "key-${BINDABLE[i].key()}" { c.keys[i] = v.clone() } }
+        match k {
+            "after-area" => c.to_thumb = v == "thumbnail"
+            "escape" => c.esc = small(v, 3)
+            "format" => c.format = small(v, 3)
+            "window-shadow" => c.window_shadow = small(v, 2)
+            "color-format" => c.color_format = shot.ColorFormat.from_key(v) ?? shot.ColorFormat.Hex
+            "contrast" => c.apca = v == "apca"
+            "scroll-limit" => c.scroll_limit = std.num.clamp(std.num.parse_u64(v) ?? 20_000, 1000, 200_000)
+            "ruler-threshold" => c.threshold = small(v, 80)
+            "more-tools" => c.more_tools = v == "yes"
+            "count" => c.count = std.num.parse_u64(v) ?? 1
+            _ => {}
+        }
+    }
+}
+
+pub fn Config.dump(c: Config) -> str {
+    let out = "# Bloodshot settings\n"
+    for i in 0..14u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
+    for i in 0..9u64 { out.push("${SETTINGS[i].key()} = ${c.texts[i].replace("\n", " ")}\n") }
+    for i in 0..11u64 { out.push("key-${BINDABLE[i].key()} = ${c.keys[i]}\n") }
+    out.push("after-area = ${if c.to_thumb { "thumbnail" } else { "editor" }}\n")
+    out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
+    out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")
+    out.push("scroll-limit = ${c.scroll_limit}\nruler-threshold = ${c.threshold}\n")
+    out.push("more-tools = ${if c.more_tools { "yes" } else { "no" }}\ncount = ${c.count}\n")
+    out
+}
+
+pub fn config_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(d) && !d.is_empty() { return "$d/bloodshot" }
+    "${std.sys.Env.var("HOME") ?? "/tmp"}/.config/bloodshot"
+}
+
+pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
+    let c = Config.defaults(std.sys.Env.var("HOME") ?? "/tmp")
+    c.apply(std.sys.Fs.read_text("${config_dir()}/config") ?? "")
+    move c
+}
+
+/// Writes a file only its owner can read: the config holds upload keys.
+pub fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.new"
+    if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+pub fn Config.save(c: Config) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = config_dir()
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        write_private("$dir/config", c.dump())?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+test "settings survive a round trip" {
+    let a = Config.defaults("/home/x")
+    a.flags[2] = true
+    a.texts[1] = "Shot {n} = {w}"
+    a.keys[3] = "super+w"
+    a.to_thumb = true
+    a.esc = 2
+    a.color_format = .Oklch
+    a.count = 41
+    let b = Config.defaults("/other")
+    b.apply(a.dump())
+    assert b.dump() == a.dump()
+    assert b.text(.Template) == "Shot {n} = {w}"
+}
+
+test "copying closes the capture unless told otherwise" {
+    let c = Config.defaults("/home/x")
+    // A settings file from before this choice existed.
+    c.apply("keep-thumbnail = yes\n")
+    assert c.on(.CloseOnCopy)
+    c.apply("close-after-copy = no\n")
+    assert !c.on(.CloseOnCopy) && c.on(.KeepThumb)
+}
+
+test "a damaged settings file falls back to safe values" {
+    let c = Config.defaults("/home/x")
+    c.apply("escape = 99\nscroll-limit = 5\nnonsense\n= 4\ncolor-format = plaid\nruler-threshold = 900")
+    assert c.esc == 3 && c.scroll_limit == 1000 && c.threshold == 80
+    assert c.color_format == shot.ColorFormat.Hex
+}
+
+test "saving settings replaces the old file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        write_private("/c/config", "one")?
+        write_private("/c/config", "two")?
+        assert std.sys.Fs.read_text("/c/config")? == "two"
+        assert !std.sys.Fs.exists("/c/config.new")?
+    }
+}

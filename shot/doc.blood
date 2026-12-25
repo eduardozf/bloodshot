@@ -1,0 +1,295 @@
+namespace shot
+
+@derive(Copy, Eq, Show)
+pub enum Backdrop { None, Ember, Dusk, Tide, Moss, Paper, Ink }
+
+pub const BACKDROPS: [Backdrop; 7] = [.None, .Ember, .Dusk, .Tide, .Moss, .Paper, .Ink]
+
+pub fn Backdrop.colors(b: Backdrop) -> (Color, Color) {
+    match b {
+        .None => (Color { a: 0 }, Color { a: 0 })
+        .Ember => (Color.rgb(0xF26B3A), Color.rgb(0x9E1B32))
+        .Dusk => (Color.rgb(0x5B4B8A), Color.rgb(0xE59A8F))
+        .Tide => (Color.rgb(0x1F6F8B), Color.rgb(0x99D5C9))
+        .Moss => (Color.rgb(0x344E41), Color.rgb(0xA3B18A))
+        .Paper => (Color.rgb(0xF3EFE7), Color.rgb(0xDDD5C7))
+        .Ink => (Color.rgb(0x23232B), Color.rgb(0x0E0E12))
+    }
+}
+
+/// One undoable state. Images are named by index and never change once stored.
+@derive(Eq)
+pub struct State {
+    pub base: u64
+    pub crop: Rect
+    pub objects: Vec<Object> = []
+    pub backdrop: Backdrop = Backdrop.None
+    pub padding: f64 = 48.0
+    pub radius: f64 = 10.0
+    pub shadow: f64 = 0.5
+    /// How dark the spotlight shade is, 1 to 9.
+    pub shade: f64 = 5.0
+}
+
+pub struct Doc {
+    pub images: Vec<svg.Canvas>
+    /// The images as PNG files, while nobody looks at them. `images` is empty then.
+    priv packed: Vec<Vec<u8>>
+    pub now: State
+    priv undo: Vec<State>
+    priv redo: Vec<State>
+    priv next_id: u64
+}
+
+priv const MAX_UNDO: u64 = 200
+/// How far annotations may extend the picture past its edges.
+priv const MAX_EXTEND: f64 = 6000.0
+
+pub fn Doc.new(move base: svg.Canvas) -> Doc {
+    let crop = Rect { w: base.width.to_f64(), h: base.height.to_f64() }
+    let images: Vec<svg.Canvas> = []
+    images.push(move base)
+    Doc { images: move images, packed: [], now: State { base: 0, crop }, undo: [], redo: [], next_id: 1 }
+}
+
+/// Whether the pictures take their full size in memory.
+pub fn Doc.is_open(d: Doc) -> bool { !d.images.is_empty() }
+
+/// Squeezes the pictures, losing nothing, until `Doc.unpack`. A screen is eight megabytes of
+/// pixels and most often one or two as a file. False when that's done or can't be: a file rounds
+/// see-through colours, so pictures with any stay as they are.
+pub fn Doc.pack(mut d: Doc) -> bool {
+    if !d.is_open() { return false }
+    let out: Vec<Vec<u8>> = []
+    for im in d.images {
+        if !solid(im) { return false }
+        let png = try { image.png_encode(to_image(im))? } catch { _ => return false }
+        out.push(move png)
+    }
+    d.packed = move out
+    d.images = []
+    true
+}
+
+priv fn solid(im: svg.Canvas) -> bool {
+    let i: u64 = 3
+    while i < im.pixels.len() {
+        if im.pixels[i] != 255 { return false }
+        i += 4
+    }
+    true
+}
+
+pub fn Doc.unpack(mut d: Doc) {
+    if d.is_open() { return }
+    for b in d.packed {
+        d.images.push(try { from_image(image.decode(b.view_of(), image.Caps { max_pixels: 200_000_000 })?) } catch { _ => svg.Canvas { width: 1, height: 1, pixels: Vec.filled<u8>(4, 255) } })
+    }
+    d.packed = []
+}
+
+pub fn Doc.base(d: Doc) -> view svg.Canvas from { d } { d.images[d.now.base] }
+
+pub fn Doc.can_undo(d: Doc) -> bool { !d.undo.is_empty() }
+pub fn Doc.can_redo(d: Doc) -> bool { !d.redo.is_empty() }
+
+/// Call before a change that one undo should take back.
+pub fn Doc.checkpoint(mut d: Doc) {
+    if d.undo.len() >= MAX_UNDO { let _ = try d.undo.remove(0) }
+    d.undo.push(d.now.clone())
+    d.redo.clear()
+}
+
+/// Forgets the last checkpoint when the gesture it guarded changed nothing.
+pub fn Doc.settle(mut d: Doc) {
+    if d.undo.is_empty() || d.undo[d.undo.len() - 1] != d.now { return }
+    d.undo.truncate(d.undo.len() - 1)
+}
+
+pub fn Doc.undo(mut d: Doc) -> bool {
+    let .Some(prev) = (try d.undo.pop()).ok() else { return false }
+    d.redo.push(std.mem.replace(mut d.now, move prev))
+    true
+}
+
+pub fn Doc.redo(mut d: Doc) -> bool {
+    let .Some(next) = (try d.redo.pop()).ok() else { return false }
+    d.undo.push(std.mem.replace(mut d.now, move next))
+    true
+}
+
+/// Adds an object on top and returns its id.
+pub fn Doc.add(mut d: Doc, move o: Object) -> u64 {
+    let id = d.next_id
+    d.next_id += 1
+    d.now.objects.push(Object { id, ..move o })
+    id
+}
+
+pub fn Doc.index_of(d: Doc, id: u64) -> Option<u64> {
+    for i in 0..d.now.objects.len() { if d.now.objects[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Doc.remove(mut d: Doc, id: u64) {
+    if d.index_of(id) is .Some(i) { let _ = try d.now.objects.remove(i) }
+}
+
+/// Moves an object to the top of the stack.
+pub fn Doc.raise(mut d: Doc, id: u64) {
+    let .Some(i) = d.index_of(id) else { return }
+    let o = d.now.objects[i].clone()
+    let _ = try d.now.objects.remove(i)
+    d.now.objects.push(move o)
+}
+
+pub fn Doc.duplicate(mut d: Doc, id: u64, dx: f64, dy: f64) -> u64 {
+    let .Some(i) = d.index_of(id) else { return 0 }
+    let o = d.now.objects[i].clone()
+    o.move_by(dx, dy)
+    d.add(move o)
+}
+
+/// The topmost object under a point.
+pub fn Doc.hit(d: Doc, f: Font, x: f64, y: f64, slop: f64) -> Option<u64> {
+    let i = d.now.objects.len()
+    while i > 0 {
+        i -= 1
+        // What a crop took away can't be clicked.
+        if d.now.objects[i].cut && !d.now.crop.contains(x, y) { continue }
+        if d.now.objects[i].hit(f, x, y, slop) { return .Some(d.now.objects[i].id) }
+    }
+    .None
+}
+
+/// The number the next step marker takes: one more than the latest step placed.
+pub fn Doc.next_step(d: Doc) -> u64 {
+    let i = d.now.objects.len()
+    while i > 0 {
+        i -= 1
+        if d.now.objects[i].kind is .Step { return (d.now.objects[i].value + 1) % 100 }
+    }
+    1
+}
+
+/// Renumbers a step, and every step placed after it follows on.
+pub fn Doc.set_step(mut d: Doc, id: u64, value: u64) {
+    let .Some(at) = d.index_of(id) else { return }
+    let n = value
+    for i in at..d.now.objects.len() {
+        if d.now.objects[i].kind is .Step {
+            d.now.objects[i].value = n % 100
+            n += 1
+        }
+    }
+}
+
+/// Stores an image and returns its index, for overlays and new bases.
+pub fn Doc.store(mut d: Doc, move c: svg.Canvas) -> u64 {
+    d.images.push(move c)
+    d.images.len() - 1
+}
+
+/// The visible frame: the crop, widened to whole pixels around anything drawn past its edge. What
+/// only changes the picture under it has nothing to show out there.
+pub fn Doc.frame(d: Doc, f: Font) -> Rect {
+    let r = d.now.crop
+    for o in d.now.objects { if !o.cut && !(o.kind is .Guide | .Blur | .Erase | .Spotlight) { r = union(r, o.bounds(f)) } }
+    let c = r.intersect(grow(d.now.crop, MAX_EXTEND))
+    let x = std.f64.floor(c.x)
+    let y = std.f64.floor(c.y)
+    Rect { x, y, w: std.f64.ceil(c.right()) - x, h: std.f64.ceil(c.bottom()) - y }
+}
+
+pub fn Doc.crop_to(mut d: Doc, r: Rect, f: Font) {
+    let c = r.intersect(d.now.crop)
+    if c.w < 1.0 || c.h < 1.0 { return }
+    let x = std.f64.round(c.x)
+    let y = std.f64.round(c.y)
+    d.checkpoint()
+    d.now.crop = Rect { x, y, w: std.f64.max(std.f64.round(c.right()) - x, 1.0), h: std.f64.max(std.f64.round(c.bottom()) - y, 1.0) }
+    // The crop is what was asked for, so nothing already there may widen it again.
+    for o in mut d.now.objects { if union(d.now.crop, o.bounds(f)) != d.now.crop { o.cut = true } }
+}
+
+pub fn Doc.reset_crop(mut d: Doc) {
+    d.checkpoint()
+    d.now.crop = Rect { w: d.base().width.to_f64(), h: d.base().height.to_f64() }
+    for o in mut d.now.objects { o.cut = false }
+    d.settle()
+}
+
+/// Turns the base image and every annotation together, so annotations stay editable.
+pub fn Doc.rotate(mut d: Doc, clockwise: bool) fails { svg.Error } {
+    let turned = rotate(d.base(), clockwise)?
+    let w = d.base().width.to_f64()
+    let h = d.base().height.to_f64()
+    d.checkpoint()
+    d.now.base = d.store(move turned)
+    let c = d.now.crop
+    let (ax, ay) = turn(c.x, c.y, w, h, clockwise)
+    let (bx, by) = turn(c.right(), c.bottom(), w, h, clockwise)
+    d.now.crop = Rect.from_corners(ax, ay, bx, by)
+    for o in mut d.now.objects {
+        let (x0, y0) = turn(o.x0, o.y0, w, h, clockwise)
+        let (x1, y1) = turn(o.x1, o.y1, w, h, clockwise)
+        o.x0 = x0
+        o.y0 = y0
+        o.x1 = x1
+        o.y1 = y1
+        let (bx, by) = if clockwise { (-o.bend_y, o.bend_x) } else { (o.bend_y, -o.bend_x) }
+        o.bend_x = bx
+        o.bend_y = by
+        let across = o.rx
+        o.rx = o.ry
+        o.ry = across
+        for p in mut o.points { p = turn(p.0, p.1, w, h, clockwise) }
+    }
+}
+
+priv fn turn(x: f64, y: f64, w: f64, h: f64, clockwise: bool) -> (f64, f64) {
+    if clockwise { (h - y, x) } else { (y, w - x) }
+}
+
+/// Scales the picture and its annotations.
+pub fn Doc.scale(mut d: Doc, k: f64) fails { image.Error } {
+    let w = std.num.max(std.f64.round(d.base().width.to_f64() * k).to_u64(), 1)
+    let h = std.num.max(std.f64.round(d.base().height.to_f64() * k).to_u64(), 1)
+    let smaller = resize(d.base(), w, h)?
+    d.checkpoint()
+    d.now.base = d.store(move smaller)
+    let c = d.now.crop
+    d.now.crop = Rect { x: std.f64.round(c.x * k), y: std.f64.round(c.y * k), w: std.f64.max(std.f64.round(c.w * k), 1.0), h: std.f64.max(std.f64.round(c.h * k), 1.0) }
+        .intersect(Rect { w: w.to_f64(), h: h.to_f64() })
+    for o in mut d.now.objects {
+        o.x0 *= k
+        o.y0 *= k
+        o.x1 *= k
+        o.y1 *= k
+        o.bend_x *= k
+        o.bend_y *= k
+        o.rx = std.f64.max(o.rx * k, 4.0)
+        o.ry = std.f64.max(o.ry * k, 4.0)
+        for p in mut o.points { p = (p.0 * k, p.1 * k) }
+    }
+}
+
+/// Merges everything into one flat picture. Undo brings the objects back.
+pub fn Doc.rasterize(mut d: Doc, f: Font) fails { svg.Error } {
+    let flat = d.render(f)?
+    let crop = Rect { w: flat.width.to_f64(), h: flat.height.to_f64() }
+    d.checkpoint()
+    let base = d.store(move flat)
+    d.now = State { base, crop }
+}
+
+/// Places `c` beside the current picture as an overlay, growing the canvas to fit it.
+pub fn Doc.append(mut d: Doc, move c: svg.Canvas, f: Font) -> u64 {
+    let fr = d.frame(f)
+    let w = c.width.to_f64()
+    let h = c.height.to_f64()
+    d.checkpoint()
+    let value = d.store(move c)
+    let y = fr.bottom() + 16.0
+    d.add(Object { id: 0, kind: .Overlay, x0: fr.x, y0: y, x1: fr.x + w, y1: y + h, value })
+}

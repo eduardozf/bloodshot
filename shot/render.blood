@@ -1,0 +1,568 @@
+namespace shot
+
+/// Paints the document at image scale. The canvas's corner is `Doc.frame`'s corner.
+pub fn Doc.render_plain(d: Doc, f: Font) -> svg.Canvas fails { svg.Error } {
+    let fr = d.frame(f)
+    let visible = crop(d.base(), d.now.crop)?
+    let w = std.f64.max(fr.w, 1.0).to_u64()
+    let h = std.f64.max(fr.h, 1.0).to_u64()
+    // Usually nothing reaches past the picture, and its copy is the canvas to paint on.
+    let p = if visible.width == w && visible.height == h { Painter.on(move visible) } else {
+        Painter.on(extended(visible, w, h, (d.now.crop.x - fr.x).to_u64(), (d.now.crop.y - fr.y).to_u64())?)
+    }
+    let tf = svg.tf_translate(-fr.x, -fr.y)
+    for o in d.now.objects { if o.kind is .Erase { erase(mut p, o, d.base(), fr) } }
+    for o in d.now.objects { if o.kind is .Blur { blur(mut p.canvas, o, fr) } }
+    // Loupes magnify the picture itself, never other annotations.
+    let clean = if has_kind(d.now.objects.view_of(), .Loupe) { p.canvas.pixels.clone() } else { [] }
+    spotlight(mut p, d.now.objects.view_of(), fr, d.now.shade)
+    for o in d.now.objects {
+        if o.kind is .Overlay && o.value < d.images.len() { overlay(mut p.canvas, o, d.images[o.value], fr) }
+    }
+    for o in d.now.objects { draw_object(mut p, o, f, tf, fr, clean.view_of()) }
+    p.into_canvas()
+}
+
+priv fn draw_object(mut p: Painter, o: Object, f: Font, tf: svg.Transform, fr: Rect, clean: [u8]) {
+    match o.kind {
+        .Erase | .Blur | .Spotlight | .Overlay => {}
+        .Text => draw_text(mut p, o, f, tf)
+        .Arrow => draw_arrow(mut p, o, tf)
+        .Box | .Oval => draw_shape(mut p, o, tf)
+        .Pen | .Marker => draw_strokes(mut p, o, tf)
+        .Step => draw_step(mut p, o, f, tf)
+        .Loupe => draw_loupe(mut p, o, clean, fr)
+        .Ruler => draw_ruler(mut p, o, f, tf)
+        .Guide => p.line(o.x0 - fr.x, o.y0 - fr.y, o.x1 - fr.x, o.y1 - fr.y, 1.0, o.style.color)
+    }
+}
+
+/// The picture without its top object, kept while that one is dragged about.
+pub struct Under { priv canvas: svg.Canvas, priv frame: Rect, priv id: u64, priv at: Rect }
+
+/// Brings `flat`, an earlier `render_plain`, up to date after only object `id` changed, and
+/// answers which part of it that touched. `.None` when the picture needs drawing afresh: the
+/// object isn't on top, changes what lies below it, or reaches past the edges.
+pub fn Doc.redraw_top(mut d: Doc, id: u64, f: Font, mut kept: Vec<Under>, mut flat: svg.Canvas) -> Option<Rect> {
+    let n = d.now.objects.len()
+    if n == 0 || d.now.objects[n - 1].id != id || !(d.now.backdrop is .None) || d.now.objects[n - 1].kind is .Erase | .Blur | .Spotlight | .Overlay | .Loupe { return .None }
+    let fr = d.frame(f)
+    if kept.is_empty() || kept[0].id != id || kept[0].frame != fr {
+        kept = []
+        let o = try { d.now.objects.pop()? } catch { std.NotFound { .. } => return .None }
+        let below: Option<svg.Canvas> = if d.frame(f) == fr { try { .Some(d.render_plain(f)?) } catch { _ => .None } } else { .None }
+        d.now.objects.push(move o)
+        let .Some(c) = move below else { return .None }
+        flat = c.clone()
+        kept = [Under { at: Rect { w: c.width.to_f64(), h: c.height.to_f64() }, canvas: move c, frame: fr, id }]
+    }
+    let all = Rect { w: flat.width.to_f64(), h: flat.height.to_f64() }
+    let r = d.now.objects[n - 1].reach(f)
+    let now = Rect { x: std.f64.floor(r.x - fr.x), y: std.f64.floor(r.y - fr.y), w: std.f64.ceil(r.w) + 1.0, h: std.f64.ceil(r.h) + 1.0 }.intersect(all)
+    let was = kept[0].at
+    let part = if now.is_empty() { was } else if was.is_empty() { now } else { union(was, now) }
+    copy_part(mut flat, kept[0].canvas, part)
+    let p = Painter.on(std.mem.replace(mut flat, svg.Canvas { width: 0, height: 0, pixels: [] }))
+    draw_object(mut p, d.now.objects[n - 1], f, svg.tf_translate(-fr.x, -fr.y), fr, [])
+    flat = p.into_canvas()
+    kept[0].at = now
+    .Some(part)
+}
+
+/// Copies a part of `src` to the same place in `dst`, an equally large canvas.
+priv fn copy_part(mut dst: svg.Canvas, src: svg.Canvas, r: Rect) {
+    if r.is_empty() { return }
+    let w = dst.width
+    let sp = src.pixels.view_of()
+    let total = dst.pixels.len()
+    let dp = dst.pixels.items.slice_mut(0, total)
+    for y in r.y.to_u64()..r.bottom().to_u64() {
+        for x in r.x.to_u64()..r.right().to_u64() { std.bytes.store_u32_le_slice(mut dp, (y * w + x) * 4, std.bytes.load_u32_le(sp, (y * w + x) * 4)) }
+    }
+}
+
+/// A painted backdrop with its shadow, kept while only the picture on it changes.
+pub struct Backing { priv w: u64, priv h: u64, priv look: Backdrop, priv pad: f64, priv radius: f64, priv shadow: f64, priv canvas: svg.Canvas }
+
+priv fn Doc.paint_backing(d: Doc, w: u64, h: u64) -> Backing fails { svg.Error } {
+    let pad = std.f64.round(d.now.padding)
+    let area = Rect { w: w.to_f64() + pad * 2.0, h: h.to_f64() + pad * 2.0 }
+    let p = Painter.new(area.w.to_u64(), area.h.to_u64())?
+    let (from, to) = d.now.backdrop.colors()
+    p.gradient(area, 0.0, from, to, 60.0)
+    if d.now.shadow > 0.0 {
+        p.shadow(Rect { x: pad, y: pad + 8.0, w: w.to_f64(), h: h.to_f64() }, d.now.radius, 24.0, Color {}.with_alpha(d.now.shadow))
+    }
+    Backing { w, h, look: d.now.backdrop, pad, radius: d.now.radius, shadow: d.now.shadow, canvas: p.into_canvas() }
+}
+
+/// The finished picture, with its backdrop if it has one.
+pub fn Doc.render(d: Doc, f: Font) -> svg.Canvas fails { svg.Error } {
+    let none: Vec<Backing> = []
+    d.render_with(f, mut none)?
+}
+
+/// `render`, reusing the backdrop in `kept` (which holds one at most) when it still fits.
+pub fn Doc.render_with(d: Doc, f: Font, mut kept: Vec<Backing>) -> svg.Canvas fails { svg.Error } {
+    let inner = d.render_plain(f)?
+    if d.now.backdrop is .None { return move inner }
+    let pad = std.f64.round(d.now.padding)
+    let fits = !kept.is_empty() && kept[0].w == inner.width && kept[0].h == inner.height && kept[0].look == d.now.backdrop && kept[0].pad == pad && kept[0].radius == d.now.radius && kept[0].shadow == d.now.shadow
+    if !fits { kept = [d.paint_backing(inner.width, inner.height)?] }
+    let out = svg.Canvas { width: kept[0].canvas.width, height: kept[0].canvas.height, pixels: kept[0].canvas.pixels.clone() }
+    round_corners(mut inner, d.now.radius)
+    blit(mut out, inner, pad.to_i64(), pad.to_i64(), 1.0)
+    move out
+}
+
+priv fn has_kind(os: [Object], k: Kind) -> bool {
+    for o in os { if o.kind == k { return true } }
+    false
+}
+
+/// Rounds off the corners, touching only the pixels the curve passes through or cuts away.
+pub fn round_corners(mut c: svg.Canvas, radius: f64) {
+    let r = std.f64.min(radius, std.num.min(c.width, c.height).to_f64() / 2.0)
+    let n = std.f64.ceil(r).to_u64()
+    for y in 0..n {
+        for x in 0..n {
+            let far = std.f64.hypot(r - x.to_f64() - 0.5, r - y.to_f64() - 0.5)
+            let cover = std.num.clamp(r - far + 0.5, 0.0, 1.0)
+            if cover >= 1.0 { continue }
+            for right in [false, true] {
+                for below in [false, true] {
+                    // The middle row or column of an odd size is its own mirror image.
+                    if right && c.width - 1 - x == x || below && c.height - 1 - y == y { continue }
+                    let px = if right { c.width - 1 - x } else { x }
+                    let py = if below { c.height - 1 - y } else { y }
+                    let at = (py * c.width + px) * 4
+                    let v = std.bytes.load_u32_le(c.pixels.view_of(), at)
+                    std.bytes.store_u32_le(mut c.pixels.items, at, scale_px(v, (cover * 255.0 + 0.5).to_u32()))
+                }
+            }
+        }
+    }
+}
+
+/// The colour that surrounds a box: the most common one on the ring just outside it.
+pub fn surrounding_color(c: svg.Canvas, r: Rect) -> Color {
+    let x0 = std.f64.floor(r.x).to_i64() - 1
+    let y0 = std.f64.floor(r.y).to_i64() - 1
+    let x1 = std.f64.ceil(r.right()).to_i64()
+    let y1 = std.f64.ceil(r.bottom()).to_i64()
+    let counts: Map<u32, u64> = Map.new()
+    let best: u32 = 0
+    let most: u64 = 0
+    let ring: Vec<u32> = []
+    for x in x0..=x1 { ring.push(pixel(c, x, y0)); ring.push(pixel(c, x, y1)) }
+    for y in y0..=y1 { ring.push(pixel(c, x0, y)); ring.push(pixel(c, x1, y)) }
+    for px in ring {
+        if px >> 24 == 0 { continue }
+        let n = (counts.get_cloned(px) ?? 0) + 1
+        counts.insert(px, n)
+        if n > most { most = n; best = px }
+    }
+    Color { r: (best & 255).to_u8(), g: (best >> 8 & 255).to_u8(), b: (best >> 16 & 255).to_u8(), a: (best >> 24).to_u8() }
+}
+
+priv fn erase(mut p: Painter, o: Object, base: svg.Canvas, fr: Rect) {
+    let r = o.rect()
+    p.rect(Rect { x: r.x - fr.x, y: r.y - fr.y, ..r }, 0.0, surrounding_color(base, r))
+}
+
+priv fn blur(mut c: svg.Canvas, o: Object, fr: Rect) {
+    let r = o.rect()
+    let area = Rect { x: std.f64.floor(r.x - fr.x), y: std.f64.floor(r.y - fr.y), w: std.f64.ceil(r.w), h: std.f64.ceil(r.h) }
+    let part = try { crop(c, area)? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return }
+    let strength = std.f64.round(std.f64.max(o.style.size, 0.0)).to_u64()
+    match o.style.blur {
+        .Pixelate => pixelate(mut part, 3 + strength * 2, o.id)
+        .Smooth => for _ in 0..3u64 { box_blur(mut part, 1 + strength * 2) }
+        .TextOnly => smudge_text(mut part, 3 + strength * 2, o.id)
+    }
+    blit(mut c, part, std.f64.max(area.x, 0.0).to_i64(), std.f64.max(area.y, 0.0).to_i64(), 1.0)
+}
+
+/// Replaces cells with their average, then shuffles neighbouring cells so the original can't be
+/// recovered by matching averages against rendered text.
+priv fn pixelate(mut c: svg.Canvas, cell: u64, seed: u64) {
+    let cols = (c.width + cell - 1) / cell
+    let rows = (c.height + cell - 1) / cell
+    let means: Vec<u32> = Vec.with_capacity(cols * rows)
+    for y in 0..rows {
+        for x in 0..cols {
+            means.push(average(c.pixels.view_of(), c.width.to_i64(), (x * cell).to_i64(), (y * cell).to_i64(), std.num.min((x + 1) * cell, c.width).to_i64(), std.num.min((y + 1) * cell, c.height).to_i64()))
+        }
+    }
+    let noise = seed * 2654435761 + 12345
+    for i in 0..means.len() {
+        noise = next_noise(noise)
+        if i % cols + 1 < cols && noise % 3 == 0 { means.swap(i, i + 1) }
+    }
+    for y in 0..c.height {
+        for x in 0..c.width {
+            std.bytes.store_u32_le(mut c.pixels.items, (y * c.width + x) * 4, means[y / cell * cols + x / cell])
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn next_noise(v: u64) -> u64 {
+    let x = v ^ v << 13
+    x = x ^ x >> 7
+    x ^ x << 17
+}
+
+/// Pixelates only the cells with something on them, leaving empty areas untouched. Whole cells are
+/// covered, because following the letters' own outlines would leave the text readable.
+priv fn smudge_text(mut c: svg.Canvas, cell: u64, seed: u64) {
+    let bg = surrounding_color(c, Rect { x: 1.0, y: 1.0, w: std.f64.max(c.width.to_f64() - 2.0, 0.0), h: std.f64.max(c.height.to_f64() - 2.0, 0.0) })
+    let cols = (c.width + cell - 1) / cell
+    let rows = (c.height + cell - 1) / cell
+    let inked = Vec.filled<bool>(cols * rows, false)
+    for y in 0..c.height {
+        for x in 0..c.width {
+            if color_distance(color_at(c, x.to_i64(), y.to_i64()), bg) > 12 { inked[y / cell * cols + x / cell] = true }
+        }
+    }
+    let soft = svg.Canvas { width: c.width, height: c.height, pixels: c.pixels.clone() }
+    pixelate(mut soft, cell, seed)
+    for y in 0..c.height {
+        for x in 0..c.width {
+            if !inked[y / cell * cols + x / cell] { continue }
+            let at = (y * c.width + x) * 4
+            std.bytes.store_u32_le(mut c.pixels.items, at, std.bytes.load_u32_le(soft.pixels.view_of(), at))
+        }
+    }
+}
+
+/// The largest channel difference.
+pub fn color_distance(a: Color, b: Color) -> u32 {
+    std.num.max(gap(a.r, b.r), std.num.max(gap(a.g, b.g), std.num.max(gap(a.b, b.b), gap(a.a, b.a))))
+}
+
+priv fn gap(x: u8, y: u8) -> u32 { if x > y { (x - y).to_u32() } else { (y - x).to_u32() } }
+
+priv fn spotlight(mut p: Painter, os: [Object], area: Rect, shade: f64) {
+    if !has_kind(os, .Spotlight) { return }
+    let path = svg.path_buf_new(32)
+    svg.build_rect_path(mut path, area.x, area.y, area.w, area.h, 0.0, 0.0)
+    for o in os {
+        if !(o.kind is .Spotlight) { continue }
+        let r = o.rect().intersect(area)
+        // Wound the other way round, so overlapping spotlights still both cut through.
+        path.move_to(r.x, r.y)
+        path.line_to(r.x, r.bottom())
+        path.line_to(r.right(), r.bottom())
+        path.line_to(r.right(), r.y)
+        path.close()
+    }
+    p.fill(path, svg.tf_translate(-area.x, -area.y), Color {}.with_alpha(shade * 0.1))
+}
+
+priv fn overlay(mut c: svg.Canvas, o: Object, im: svg.Canvas, fr: Rect) {
+    let r = o.rect()
+    if im.width.to_f64() == r.w && im.height.to_f64() == r.h {
+        blit(mut c, im, std.f64.round(r.x - fr.x).to_i64(), std.f64.round(r.y - fr.y).to_i64(), o.style.opacity)
+        return
+    }
+    let fitted = try { resize(im, std.f64.max(r.w, 1.0).to_u64(), std.f64.max(r.h, 1.0).to_u64())? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return }
+    blit(mut c, fitted, std.f64.round(r.x - fr.x).to_i64(), std.f64.round(r.y - fr.y).to_i64(), o.style.opacity)
+}
+
+/// Black or white, whichever reads better on `c`.
+pub fn ink_on(c: Color) -> Color {
+    if wcag_contrast(c, Color.rgb(0xFFFFFF)) >= 3.0 { Color.rgb(0xFFFFFF) } else { Color.rgb(0x141418) }
+}
+
+priv fn draw_text(mut p: Painter, o: Object, f: Font, tf: svg.Transform) {
+    let size = o.text_size()
+    let b = o.text_box(f)
+    let ink = if o.style.back { ink_on(o.style.color) } else { o.style.color }
+    let pad = if o.style.back { size * 0.45 } else { 0.0 }
+    let shape = svg.path_buf_new(32)
+    if o.style.back {
+        let r = std.f64.min(size * 0.35, b.h / 2.0)
+        svg.build_rect_path(mut shape, b.x, b.y, b.w, b.h, r, r)
+    }
+    if o.tail(f) is .Some(t) { wedge(mut shape, t) }
+    p.fill(shape, tf, o.style.color)
+    let y = b.y + pad / 2.0 + size * 0.98
+    for line in o.text.split("\n") {
+        let path = svg.path_buf_new(256)
+        let _ = f.outline(line, size, b.x + pad, y, mut path)
+        p.fill(path, tf, ink)
+        y += size * 1.25
+    }
+}
+
+/// A pointer from its broad end to the tip, wound to match a box's own direction.
+priv fn wedge(mut path: svg.PathBuf, t: Tail) {
+    let dx = t.x1 - t.ax
+    let dy = t.y1 - t.ay
+    let len = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+    let nx = -dy / len * t.half
+    let ny = dx / len * t.half
+    path.move_to(t.ax + nx, t.ay + ny)
+    path.line_to(t.ax - nx, t.ay - ny)
+    path.line_to(t.x1, t.y1)
+    path.close()
+}
+
+/// A pointer that flows out of a disc: its sides leave along the disc's own edge, so there's no
+/// corner between them, and meet in a slightly rounded tip. Near, it's a map pin; further off the
+/// sides bend inwards instead of growing into a broad cone.
+priv fn teardrop(mut path: svg.PathBuf, t: Tail, r: f64) {
+    let far = std.f64.max(std.f64.hypot(t.x1 - t.ax, t.y1 - t.ay), r + 0.01)
+    let ux = (t.x1 - t.ax) / far
+    let uy = (t.y1 - t.ay) / far
+    // How far along the pointer the edge's direction meets its middle line.
+    let meet = std.f64.min(far, r * 2.6)
+    let along = r * r / meet
+    let side = std.f64.sqrt(std.f64.max(r * r - along * along, 0.0))
+    let nose = std.f64.min(r * 0.1, (far - r) * 0.3)
+    let bend = (r * r - nose * side) / along
+    let end = std.f64.max(bend, far - nose * 1.2)
+    // Along the pointer and across it, turned to where it points.
+    let turn = svg.Transform { a: ux, b: uy, c: -uy, d: ux, e: t.ax, f: t.ay }
+    let from = turn.apply(along, side)
+    let c1 = turn.apply(bend, nose)
+    let e1 = turn.apply(end, nose)
+    let tip = turn.apply(far * 2.0 - end, 0.0)
+    let e2 = turn.apply(end, -nose)
+    let c2 = turn.apply(bend, -nose)
+    let back = turn.apply(along, -side)
+    path.move_to(t.ax, t.ay)
+    path.line_to(from.x, from.y)
+    path.quad_to(c1.x, c1.y, e1.x, e1.y)
+    path.quad_to(tip.x, tip.y, e2.x, e2.y)
+    path.quad_to(c2.x, c2.y, back.x, back.y)
+    path.close()
+}
+
+priv fn draw_arrow(mut p: Painter, o: Object, tf: svg.Transform) {
+    let len = std.f64.hypot(o.x1 - o.x0, o.y1 - o.y0)
+    if len < 1.0 { return }
+    let w = o.stroke_width()
+    let (cx, cy) = o.control()
+    let head = std.f64.min(w * (if o.style.head is .Slim { 3.2 } else { 4.2 }), len * 0.6)
+    let path = svg.path_buf_new(16)
+    let (ex, ey) = back_off(o.x1, o.y1, cx, cy, if o.style.head is .Open { 0.0 } else { head * 0.7 })
+    let (sx, sy) = back_off(o.x0, o.y0, cx, cy, if o.style.head is .Double { head * 0.7 } else { 0.0 })
+    path.move_to(sx, sy)
+    path.quad_to(cx, cy, ex, ey)
+    let body = if o.style.sketch { sketch(path, o.style.seed, w * 0.5) } else { move path }
+    if o.style.head is .Classic && !o.style.sketch { taper(mut p, o, ex, ey, cx, cy, w, tf) }
+    else { p.stroke(body, tf, w, .Round, o.style.color) }
+    arrow_head(mut p, o, o.x1, o.y1, cx, cy, head, w, tf)
+    if o.style.head is .Double { arrow_head(mut p, o, o.x0, o.y0, cx, cy, head, w, tf) }
+}
+
+/// A shaft that swells from a thin tail to full width at the head.
+priv fn taper(mut p: Painter, o: Object, ex: f64, ey: f64, cx: f64, cy: f64, w: f64, tf: svg.Transform) {
+    let left: Vec<(f64, f64)> = []
+    let right: Vec<(f64, f64)> = []
+    for i in 0..=24u64 {
+        let t = i.to_f64() / 24.0
+        let u = 1.0 - t
+        let x = u * u * o.x0 + 2.0 * u * t * cx + t * t * ex
+        let y = u * u * o.y0 + 2.0 * u * t * cy + t * t * ey
+        let dx = 2.0 * u * (cx - o.x0) + 2.0 * t * (ex - cx)
+        let dy = 2.0 * u * (cy - o.y0) + 2.0 * t * (ey - cy)
+        let n = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+        let half = w * (0.22 + 0.48 * t)
+        left.push((x - dy / n * half, y + dx / n * half))
+        right.push((x + dy / n * half, y - dx / n * half))
+    }
+    let path = svg.path_buf_new(64)
+    path.move_to(left[0].0, left[0].1)
+    for q in left { path.line_to(q.0, q.1) }
+    let i = right.len()
+    while i > 0 {
+        i -= 1
+        path.line_to(right[i].0, right[i].1)
+    }
+    path.close()
+    p.fill(path, tf, o.style.color)
+}
+
+priv fn back_off(x: f64, y: f64, cx: f64, cy: f64, by: f64) -> (f64, f64) {
+    let dx = cx - x
+    let dy = cy - y
+    let n = std.f64.hypot(dx, dy)
+    if n < 0.001 { return (x, y) }
+    (x + dx / n * by, y + dy / n * by)
+}
+
+priv fn arrow_head(mut p: Painter, o: Object, x: f64, y: f64, cx: f64, cy: f64, head: f64, w: f64, tf: svg.Transform) {
+    let a = std.f64.atan2(y - cy, x - cx)
+    let spread = if o.style.head is .Slim { 0.36 } else { 0.5 }
+    let path = svg.path_buf_new(8)
+    path.move_to(x - std.f64.cos(a - spread) * head, y - std.f64.sin(a - spread) * head)
+    path.line_to(x, y)
+    path.line_to(x - std.f64.cos(a + spread) * head, y - std.f64.sin(a + spread) * head)
+    if o.style.head is .Open {
+        p.stroke(path, tf, w, .Round, o.style.color)
+        return
+    }
+    path.line_to(x - std.f64.cos(a) * head * 0.72, y - std.f64.sin(a) * head * 0.72)
+    path.close()
+    p.fill(path, tf, o.style.color)
+}
+
+priv fn draw_shape(mut p: Painter, o: Object, tf: svg.Transform) {
+    let r = o.rect()
+    let path = svg.path_buf_new(16)
+    if o.kind is .Oval { svg.build_ellipse_path(mut path, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w / 2.0, r.h / 2.0) }
+    else {
+        let q = if o.style.square_cap { 0.0 } else { std.f64.min(o.stroke_width() * 1.2, std.f64.min(r.w, r.h) / 2.0) }
+        svg.build_rect_path(mut path, r.x, r.y, r.w, r.h, q, q)
+    }
+    match o.style.fill {
+        .Outline => {}
+        .Tint => p.fill(path, tf, o.style.color.with_alpha(0.22))
+        .Solid => p.fill(path, tf, o.style.color)
+    }
+    if o.style.sketch {
+        p.stroke(sketch(path, o.style.seed, 2.2), tf, o.stroke_width() * 0.7, .Round, o.style.color)
+        p.stroke(sketch(path, o.style.seed + 77, 2.2), tf, o.stroke_width() * 0.7, .Round, o.style.color)
+    } else { p.stroke(path, tf, o.stroke_width(), .Round, o.style.color) }
+}
+
+/// The same path drawn by a slightly unsteady hand. One seed always gives the same wobble.
+priv fn sketch(src: svg.PathBuf, seed: u64, amp: f64) -> svg.PathBuf {
+    let out = svg.path_buf_new(src.cmds.len())
+    let n = seed * 7919 + 31
+    let x = 0.0
+    let y = 0.0
+    for c in src.cmds {
+        match c {
+            .Move { x: mx, y: my } => {
+                x = mx + jitter(mut n, amp)
+                y = my + jitter(mut n, amp)
+                out.move_to(x, y)
+            }
+            .Line { x: lx, y: ly } => {
+                let tx = lx + jitter(mut n, amp)
+                let ty = ly + jitter(mut n, amp)
+                out.cubic_to(x + (tx - x) * 0.35 + jitter(mut n, amp), y + (ty - y) * 0.35 + jitter(mut n, amp), x + (tx - x) * 0.7 + jitter(mut n, amp), y + (ty - y) * 0.7 + jitter(mut n, amp), tx, ty)
+                x = tx
+                y = ty
+            }
+            .Quad { cx, cy, x: qx, y: qy } => {
+                x = qx + jitter(mut n, amp * 0.5)
+                y = qy + jitter(mut n, amp * 0.5)
+                out.quad_to(cx + jitter(mut n, amp * 2.0), cy + jitter(mut n, amp * 2.0), x, y)
+            }
+            .Cubic { c1x, c1y, c2x, c2y, x: qx, y: qy } => {
+                x = qx + jitter(mut n, amp)
+                y = qy + jitter(mut n, amp)
+                out.cubic_to(c1x + jitter(mut n, amp), c1y + jitter(mut n, amp), c2x + jitter(mut n, amp), c2y + jitter(mut n, amp), x, y)
+            }
+            .Close => {}
+        }
+    }
+    move out
+}
+
+priv fn jitter(mut n: u64, amp: f64) -> f64 {
+    n = next_noise(n)
+    ((n >> 11) % 2001).to_f64() / 1000.0 * amp - amp
+}
+
+priv fn draw_strokes(mut p: Painter, o: Object, tf: svg.Transform) {
+    let w = o.stroke_width()
+    let c = if o.kind is .Marker { o.style.color.with_alpha(0.42) } else { o.style.color }
+    let cap: svg.LineCap = if o.style.square_cap { .Square } else { .Round }
+    if o.points.len() == 0 { return }
+    let path = svg.path_buf_new(o.points.len() + 2)
+    let a = o.points[0]
+    path.move_to(a.0, a.1)
+    if o.points.len() == 1 { path.line_to(a.0 + 0.01, a.1) }
+    // Curves through the midpoints of consecutive samples turn mouse steps into a smooth line.
+    for i in 1..o.points.len() {
+        let u = o.points[i - 1]
+        let v = o.points[i]
+        path.quad_to(u.0, u.1, (u.0 + v.0) / 2.0, (u.1 + v.1) / 2.0)
+        if i + 1 == o.points.len() { path.line_to(v.0, v.1) }
+    }
+    p.stroke(path, tf, w, cap, c)
+}
+
+priv fn draw_step(mut p: Painter, o: Object, f: Font, tf: svg.Transform) {
+    let r = o.step_radius()
+    let q = tf.apply(o.x1, o.y1)
+    let ink = ink_on(o.style.color)
+    let point = svg.path_buf_new(8)
+    if o.tail(f) is .Some(t) { teardrop(mut point, t, r - 1.5) }
+    // The rim goes around both, as one shape.
+    p.stroke(point, tf, 3.0, .Round, ink)
+    p.circle(q.x, q.y, r, ink)
+    p.fill(point, tf, o.style.color)
+    p.circle(q.x, q.y, r - 1.5, o.style.color)
+    let s = "${o.value}"
+    let size = r * (if s.len() > 1 { 1.05 } else { 1.25 })
+    let _ = p.text(f, s, size, q.x - f.width(s, size) / 2.0, q.y + size * 0.36, ink)
+}
+
+priv fn draw_loupe(mut p: Painter, o: Object, clean: [u8], fr: Rect) {
+    let l = o.lens()
+    let from = o.source()
+    let at = Rect { x: std.f64.round(l.x - fr.x), y: std.f64.round(l.y - fr.y), w: std.f64.max(std.f64.round(l.w), 1.0), h: std.f64.max(std.f64.round(l.h), 1.0) }
+    let lens = try { Painter.new(at.w.to_u64(), at.h.to_u64())? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return }
+    let src = svg.Canvas { width: p.canvas.width, height: p.canvas.height, pixels: clean.to_vec() }
+    blit_view(mut lens.canvas, src, Rect { w: at.w, h: at.h }, from.x - fr.x, from.y - fr.y, o.zoom())
+    let area = Rect { x: from.x - fr.x, y: from.y - fr.y, ..from }
+    let square = o.style.square_cap
+    let radius = if square { 6.0 } else { std.f64.min(at.w, at.h) / 2.0 }
+    if square { round_corners(mut lens.canvas, radius) } else { round_off(mut lens.canvas) }
+    rim(mut p, area, square, 2.0, 1.5, o.style.color)
+    p.shadow(Rect { y: at.y + 3.0, ..at }, radius, 10.0, Color {}.with_alpha(0.4))
+    blit(mut p.canvas, lens.canvas, at.x.to_i64(), at.y.to_i64(), 1.0)
+    rim(mut p, at, square, radius, 3.0, o.style.color)
+}
+
+/// The rim of a magnifier or of the area it shows, just inside `r`.
+priv fn rim(mut p: Painter, r: Rect, square: bool, radius: f64, width: f64, c: Color) {
+    if square { p.border(r, radius, width, c); return }
+    let path = svg.path_buf_new(16)
+    svg.build_ellipse_path(mut path, r.x + r.w / 2.0, r.y + r.h / 2.0, std.f64.max((r.w - width) / 2.0, 0.5), std.f64.max((r.h - width) / 2.0, 0.5))
+    p.stroke(path, svg.tf_identity(), width, .Round, c)
+}
+
+/// Cuts a picture down to the largest ellipse in it.
+priv fn round_off(mut c: svg.Canvas) {
+    let a = c.width.to_f64() / 2.0
+    let b = c.height.to_f64() / 2.0
+    for y in 0..c.height {
+        for x in 0..c.width {
+            let u = (x.to_f64() + 0.5 - a) / a
+            let v = (y.to_f64() + 0.5 - b) / b
+            let k = std.f64.hypot(u, v)
+            if k < 0.9 { continue }
+            let cover = std.num.clamp((1.0 - k) * k / std.f64.hypot(u / a, v / b) + 0.5, 0.0, 1.0)
+            if cover >= 1.0 { continue }
+            let at = (y * c.width + x) * 4
+            std.bytes.store_u32_le(mut c.pixels.items, at, scale_px(std.bytes.load_u32_le(c.pixels.view_of(), at), (cover * 255.0 + 0.5).to_u32()))
+        }
+    }
+}
+
+priv fn draw_ruler(mut p: Painter, o: Object, f: Font, tf: svg.Transform) {
+    let a = tf.apply(o.x0, o.y0)
+    let b = tf.apply(o.x1, o.y1)
+    let len = std.f64.hypot(b.x - a.x, b.y - a.y)
+    if len < 0.5 { return }
+    let nx = -(b.y - a.y) / len * 5.0
+    let ny = (b.x - a.x) / len * 5.0
+    p.line(a.x, a.y, b.x, b.y, 1.5, o.style.color)
+    p.line(a.x - nx, a.y - ny, a.x + nx, a.y + ny, 1.5, o.style.color)
+    p.line(b.x - nx, b.y - ny, b.x + nx, b.y + ny, 1.5, o.style.color)
+    let s = "${std.f64.round(len).to_u64()}"
+    let size = 12.0
+    let w = f.width(s, size) + 10.0
+    let cx = (a.x + b.x) / 2.0
+    let cy = (a.y + b.y) / 2.0
+    p.rect(Rect { x: cx - w / 2.0, y: cy - 9.0, w, h: 18.0 }, 4.0, o.style.color)
+    let _ = p.text(f, s, size, cx - w / 2.0 + 5.0, cy + 4.4, ink_on(o.style.color))
+}

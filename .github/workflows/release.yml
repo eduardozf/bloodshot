@@ -1,0 +1,29 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - run: .github/setup.sh
+      - run: .github/package.sh
+      - name: The tag, the program and the changelog have to agree
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          build/bloodshot --version | grep -Fw "$v"
+          awk -v v="$v" '/^## /{on=($2==v);next} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+      - run: >-
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Bloodshot ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          build/bloodshot-linux-x86_64.tar.gz build/bloodshot-linux-x86_64.tar.gz.sha256
+        env:
+          GH_TOKEN: ${{ github.token }}

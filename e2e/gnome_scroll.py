@@ -1,0 +1,30 @@
+# However far the wheel is turned or the picture is dragged, it stays in the editor's window.
+exec(open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "gnome_copy.py")).read().split("conf = ")[0])
+RED = (208, 32, 32)
+window("bs.red", "#d02020"); time.sleep(1.5)
+app = start([BIN], "bloodshot.log"); time.sleep(1.2)
+click(250, 150); key(45); time.sleep(0.4)
+run("grab/area?then=edit"); time.sleep(0.8); drag(300, 150, 300, 220)
+until(lambda: up("Bloodshot"), 5); time.sleep(0.8); X, Y, W, H = place("Bloodshot")
+move(X + W // 2, Y + H // 2)
+def seen(name):
+    """Where the red picture lies in the editor's window: left, top, right, bottom."""
+    time.sleep(0.4); p = look(name); b, r, n = p.get_pixels(), p.get_rowstride(), p.get_n_channels()
+    at = [(x, y) for y in range(Y + 48, Y + H, 4) for x in range(X, X + W, 4) if all(abs(i - j) < 3 for i, j in zip(b[y * r + x * n:y * r + x * n + 3], RED))]
+    return at and (min(a for a, _ in at) - X, min(b for _, b in at) - Y, max(a for a, _ in at) - X, max(b for _, b in at) - Y)
+def near(a, b, by=5): return a and b and all(abs(i - j) <= by for i, j in zip(a, b))
+def pan(dx, dy):
+    move(X + W // 2, Y + H // 2); rd("NotifyPointerButton", "(ib)", 0x112, True)
+    for _ in range(12): nudge(dx / 12, dy / 12)
+    rd("NotifyPointerButton", "(ib)", 0x112, False); move(X + W // 2, Y + H // 2)
+first = seen("scroll-0"); ok(first and abs(first[0] + first[2] - W) < 8, "the picture starts in the middle", first)
+wheel(150); wheel(80, True); a = seen("scroll-1"); ok(near(a, first), "the wheel can't move a picture that shows whole", a)
+pan(400, 250); a = seen("scroll-2"); ok(near(a, first), "nor can dragging it", a)
+def ctrl(steps): rd("NotifyKeyboardKeycode", "(ub)", CTRL, True); time.sleep(0.05); wheel(steps); time.sleep(0.05); rd("NotifyKeyboardKeycode", "(ub)", CTRL, False)
+ctrl(-10); big = seen("scroll-3"); ok(big and big[0] < 9 and big[2] > W - 12, "zoomed in, it fills the window", big)
+wheel(200); wheel(200, True); a = seen("scroll-4"); ok(a and a[0] < 9 and abs(a[2] - (W - 24)) < 9 and abs(a[3] - (H - 96)) < 9, "scrolled to the end, its far corner stops at the edge", (a, W, H))
+wheel(-3); b = seen("scroll-5"); ok(b and b[3] > a[3] + 60, "and it comes back at the first turn", b)
+wheel(-250); wheel(-250, True); a = seen("scroll-6"); ok(a and abs(a[0] - 24) < 9 and abs(a[1] - 70) < 9 and a[2] > W - 12, "the near corner stops there too", a)
+pan(300, 300); a = seen("scroll-7"); ok(a and abs(a[0] - 24) < 9 and abs(a[1] - 70) < 9, "also when it's dragged", a)
+ctrl(16); a = seen("scroll-8"); ok(a and abs(a[0] + a[2] - W) < 8, "zoomed out, it's back in the middle", a)
+ok(app.poll() is None, "it's still running"); print(heard("bloodshot"))

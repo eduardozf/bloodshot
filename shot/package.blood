@@ -1,0 +1,10 @@
+/// `shot`: the pure half of Bloodshot. Document model, drawing, measuring, stitching.
+/// It has no host access at all, so every behaviour in here is testable without a display.
+Package {
+    name: "shot"
+    caps: []
+    deps: [
+        Dep { name: "svg", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+}

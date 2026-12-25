@@ -1,0 +1,21 @@
+namespace shot
+
+test "colour formats" {
+    let c = Color.rgb(0xCC2233)
+    assert c.format(.Hex) == "#CC2233"
+    assert c.format(.HexBare) == "CC2233"
+    assert c.format(.Rgb) == "rgb(204, 34, 51)"
+    assert c.format(.Hsl) == "hsl(354, 71%, 47%)"
+    assert Color.rgb(0xFFFFFF).format(.Oklch) == "oklch(100.0% 0.000 0.0)"
+    assert Color.rgb(0xFF0000).format(.Oklch) == "oklch(62.8% 0.258 29.2)"
+}
+
+test "contrast matches published values" {
+    let black = Color.rgb(0)
+    let white = Color.rgb(0xFFFFFF)
+    assert fixed(wcag_contrast(black, white), 2) == "21.00"
+    assert fixed(wcag_contrast(Color.rgb(0x777777), white), 2) == "4.48"
+    assert fixed(apca_contrast(black, white), 1) == "106.0"
+    assert fixed(apca_contrast(white, black), 1) == "-107.9"
+    assert fixed(apca_contrast(Color.rgb(0x888888), white), 1) == "63.1"
+}

@@ -1,0 +1,1600 @@
+namespace bloodshot
+
+/// What the program as a whole touches: the X server, files, helpers, time.
+pub bundle Desktop = { Xlib, Polling, Memory, Bus, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+
+/// A capture waiting for its moment: the countdown, or our own windows leaving the screen.
+priv struct Pending { due: u64, grab: shot.Grab, then: Vec<shot.After> }
+
+/// A scrolling capture in progress.
+priv struct Scroll {
+    st: shot.Stitcher
+    area: Area
+    up: bool
+    clicks: u64
+    due: u64
+    until: u64
+    last: svg.Canvas
+    still: u64
+    then: Vec<shot.After>
+}
+
+/// A capture being dragged into another program (the source side of XDND).
+@derive(Copy)
+priv struct DragOut { target: u64, accepted: bool, waiting: bool }
+
+/// An area being drawn. Once the mouse rests, the camera looks at it in advance.
+priv struct Resting { r: shot.Rect = shot.Rect {}, since: u64 = 0, step: u8 = 0 }
+
+/// How long the mouse must rest for that, and how long the camera then has to get ready.
+priv const REST: u64 = 25_000_000
+priv const READY: u64 = 8_000_000
+
+/// The whole running program.
+pub struct App {
+    pub c: Conn
+    pub quit: bool
+    priv f: shot.Font
+    priv cfg: Config
+    /// The settings as last written, to notice changes.
+    priv saved: str
+    /// An invisible window that owns selections and receives commands.
+    priv home: Win
+    priv offer: Offer
+    /// Recent captures, oldest first. While the editor is open it holds number `at` itself.
+    priv docs: Vec<shot.Doc>
+    priv at: u64
+    /// When to squeeze the captures nobody is looking at, or none if that's done.
+    priv tidy: Option<u64>
+    // Windows that may be open. Each list holds one at most: list items can be changed in place.
+    priv editor: Vec<Editor>
+    priv overlay: Vec<Overlay>
+    /// How things were drawn last.
+    priv styles: Vec<shot.Style>
+    /// The live picker's window, off the screen until it's wanted.
+    priv spare: Vec<Win>
+    /// It still shows what it did last.
+    priv used: bool
+    /// Ready to take the picture the picker is choosing, where that can be done quickly.
+    priv camera: Vec<Camera>
+    /// The area being drawn, since when it's been the same, and what became of looking at it.
+    priv resting: Resting
+    /// The quick way failed once, so the desktop is asked for pictures from now on.
+    priv no_camera: bool
+    /// The captured screen at its own resolution, when that differs from the X screen's.
+    priv full: Option<svg.Canvas>
+    /// The last capture as the desktop encoded it, until it's cut or delivered.
+    priv raw: Vec<u8>
+    /// A picture of the screen the desktop is making already.
+    priv asking: Option<Asking>
+    /// Save the next picture of the screen as it comes in.
+    priv straight: bool
+    /// Where the capture on its way was saved already, or empty.
+    priv saved_early: str
+    /// The desktop said no to the last capture.
+    priv refused: bool
+    /// The desktop is known to hand over pictures without asking first.
+    priv allowed: bool
+    /// The sound of a capture has been written out for players to read.
+    priv heard: bool
+    /// GNOME shows a still picture of the screen, for us to capture.
+    priv still: bool
+    /// It can do that at all, as far as Settings knows.
+    priv holds: bool
+    /// The picture being picked from shows GNOME's recording sign in its bars.
+    priv signed: bool
+    priv pins: Vec<Pin>
+    priv pin_count: u64
+    priv thumb: Vec<Thumb>
+    priv toast: Vec<Toast>
+    priv menu: Vec<Menu>
+    priv settings: Vec<Settings>
+    priv tray: Vec<Win>
+    priv pending: Option<Pending>
+    priv scroll: Vec<Scroll>
+    priv last_area: Option<shot.Rect>
+    priv jobs: Vec<Job>
+    priv links: Vec<str>
+    priv bound: Vec<Option<Hotkey>>
+    priv drop_from: u64
+    priv drag_out: Option<DragOut>
+}
+
+priv const KEEP: u64 = 12
+priv const SECOND: u64 = 1_000_000_000
+priv const SETTLE: i64 = 80
+/// How long X may take to hear where the pointer is, once it has a window under it.
+priv const FEEL: u64 = 120_000_000
+
+pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
+    let home = c.window("Bloodshot", .Popup, -10, -10, 1, 1, false)
+    let _ = Xlib.set_owner(c.d, c.atoms.owner, home.id, 0)
+    let cfg = Config.load()
+    let links: Vec<str> = []
+    for l in (std.sys.Fs.read_text("${config_dir()}/uploads") ?? "").split("\n") { if !l.is_empty() { links.push(l.clone()) } }
+    let app = App {
+        c, quit: false, f: move f, saved: cfg.dump(), cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
+        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
+        tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
+    }
+    app.bind_keys(true)
+    if !app.cfg.on(.HideTray) { app.join_tray() }
+    move app
+}
+
+priv fn App.join_tray(mut a: App) needs { Xlib } {
+    if dock_tray(a.c, 24) is .Some(w) { a.tray = [w] }
+}
+
+priv fn App.bind_keys(mut a: App, on: bool) needs { Xlib } {
+    for b in a.bound { if b is .Some(k) { a.c.bind(k, false) } }
+    a.bound = []
+    if !on { return }
+    for i in 0..11u64 {
+        let k = Hotkey.parse(a.cfg.keys[i])
+        if k is .Some(h) { a.c.bind(h, true) }
+        a.bound.push(k)
+    }
+}
+
+/// Our own top-level windows, which captures and the window picker skip.
+priv fn App.own_windows(a: App) -> Vec<u64> {
+    let out: Vec<u64> = [a.home.id]
+    for w in a.spare { out.push(w.id) }
+    if !a.toast.is_empty() { out.push(a.toast[0].win.id) }
+    if !a.thumb.is_empty() { out.push(a.thumb[0].win.id) }
+    move out
+}
+
+pub fn App.say(mut a: App, text: str, hint: str, act: Act) needs { Desktop } {
+    if !a.toast.is_empty() { a.c.close(a.toast[0].win) }
+    a.toast = [Toast.open(a.c, a.f, text, hint, act, std.sys.Clock.now() + SECOND * (if hint.is_empty() { 2 } else { 5 }))]
+}
+
+/// A confirmation, which settings can silence. Problems use `say`.
+priv fn App.note(mut a: App, text: str) needs { Desktop } {
+    if a.cfg.on(.Notify) { a.say(text, "", .None) }
+}
+
+priv fn App.drop_toast(mut a: App) needs { Xlib } {
+    if !a.toast.is_empty() { a.c.close(a.toast[0].win) }
+    a.toast = []
+}
+
+priv fn App.drop_thumb(mut a: App) needs { Xlib } {
+    if !a.thumb.is_empty() { a.c.close(a.thumb[0].win) }
+    a.thumb = []
+}
+
+// Commands.
+
+pub fn App.command(mut a: App, text: str) needs { Desktop } {
+    match text {
+        "menu" => { a.open_menu(); return }
+        "run/previous" => { a.run(.Previous); return }
+        "run/next" => { a.run(.Next); return }
+        "run/open" => { a.run(.Open); return }
+        _ => {}
+    }
+    let k = try { shot.Command.parse(text)? } catch { shot.CommandError.Unknown => { a.say("Bloodshot doesn't know “$text”", "", .None); return } }
+    match k {
+        .Capture { grab, then } => a.start(grab, then.clone())
+        .Ocr => a.pick_area(.Read, [], false)
+        .Show => a.show_editor()
+        .LoadClipboard => a.run(.Clipboard)
+        .LoadFile(p) => a.load_file(p)
+        .Settings => a.open_settings(0)
+        .Uploads => a.open_settings(4)
+        .Quit => a.quit = true
+    }
+}
+
+priv fn App.run(mut a: App, q: Quick) needs { Desktop } {
+    match q {
+        .Area => a.start(.Area, [])
+        .Fullscreen => a.start(.Fullscreen, [])
+        .Window => a.start(.Window, [])
+        .AnyWindow => a.start(.AnyWindow, [])
+        .Scrolling => a.start(.Scrolling { up: a.cfg.on(.ScrollUp) }, [])
+        .Repeat => a.start(.Repeat, [])
+        .Delayed => a.start(.Delayed { seconds: 3 }, [])
+        .Append => a.start(.Append, [])
+        .Ocr => a.pick_area(.Read, [], false)
+        .Clipboard => match a.paste_picture() {
+            .Some(im) => a.open_picture(im.clone())
+            .None => a.say("There's no picture on the clipboard", "", .None)
+        }
+        .Open => a.ask_open()
+        .Show => a.show_editor()
+        .Previous => if a.docs.is_empty() { a.nothing_yet() } else if a.at > 0 { a.show_at(a.at - 1) } else { a.show_editor() }
+        .Next => if a.docs.is_empty() { a.nothing_yet() } else if a.at + 1 < a.docs.len() { a.show_at(a.at + 1) } else { a.show_editor() }
+        .Settings => a.open_settings(0)
+        .Quit => a.quit = true
+    }
+}
+
+priv fn App.nothing_yet(mut a: App) needs { Desktop } { a.say("Nothing captured yet", "Capture area", .Run(.Area)) }
+
+priv fn App.open_menu(mut a: App) needs { Desktop } {
+    if !a.menu.is_empty() { a.menu[0].close(a.c) }
+    a.menu = [Menu.open(a.c, a.cfg, !a.docs.is_empty(), a.last_area.is_some(), extension_waits())]
+}
+
+/// Whether GNOME has our extension but hasn't loaded it yet, which it does only at login.
+priv fn extension_waits() -> bool needs { Desktop } {
+    if !on_gnome() || can_hold() { return false }
+    let home = std.sys.Env.var("HOME") ?? ""
+    std.sys.Fs.exists("${std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"}/gnome-shell/extensions/bloodshot@bloodshot/extension.js") ?? false
+}
+
+priv fn App.open_settings(mut a: App, page: u8) needs { Desktop } {
+    if !a.settings.is_empty() { a.c.show(a.settings[0].win); return }
+    a.holds = on_gnome() && can_hold()
+    a.settings = [Settings.open(a.c, page)]
+}
+
+// Capturing.
+
+/// Gets our windows out of the way, then captures once the desktop has redrawn underneath.
+priv fn App.start(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs { Desktop } {
+    if !a.overlay.is_empty() || !a.scroll.is_empty() { return }
+    if grab is .Append && a.docs.is_empty() { a.nothing_yet(); return }
+    // Some desktops fade closing windows out. GNOME does that only to real windows.
+    let slow = !a.editor.is_empty() || !a.settings.is_empty() || !on_wayland()
+    let busy = !a.editor.is_empty() || !a.toast.is_empty() || !a.thumb.is_empty() || !a.menu.is_empty()
+    a.drop_toast()
+    a.drop_thumb()
+    if !a.menu.is_empty() { a.menu[0].close(a.c) }
+    a.menu = []
+    a.close_editor()
+    let now = std.sys.Clock.now()
+    // A live picker takes its picture later, once everything has long gone.
+    let soon = grab is .Area | .AnyWindow | .Append && a.picks_live()
+    // Unless the picture comes first, and would show what's still fading.
+    if soon && slow && a.cfg.on(.Freeze) && on_gnome() && !can_hold() { soon = false }
+    // The camera needs longer to start than popups to go, so it may start at once.
+    if !slow && grab is .Fullscreen | .Repeat | .Window && a.c.bar_on(a.c.monitor()) is .Some(_) {
+        let _ = Xlib.sync(a.c.d, 0)
+        if a.unpack() { soon = true }
+    }
+    let due = now + (if !busy || soon { 0 } else if slow { SECOND / 5 } else { SETTLE.to_u64() * 1_000_000 })
+    if grab is .Delayed { seconds } {
+        due = now + SECOND * seconds
+        a.say("Capturing the screen in $seconds ${if seconds == 1 { "second" } else { "seconds" }}", "", .None)
+        // The countdown must be gone before the picture is taken.
+        if !a.toast.is_empty() { a.toast[0].until = due - SECOND / 3 }
+    }
+    a.pending = .Some(Pending { due, grab, then: move then })
+}
+
+priv fn App.take(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs { Desktop } {
+    match grab {
+        .Area => a.pick_area(.Take, move then, false)
+        .AnyWindow => a.pick_area(.Take, move then, true)
+        .Append => a.pick_area(.Append, move then, false)
+        .Scrolling { up } => a.pick_area(.Scroll { up }, move then, false)
+        .Fullscreen | .Delayed => {
+            a.hold()
+            let feeler = a.c.feel_pointer()
+            if a.sweep(feeler, then) {
+                if feeler is .Some(w) { a.c.close(w) }
+                return
+            }
+            // With one monitor the desktop's own file is the capture: it needn't wait to be read.
+            a.straight = a.keeps(then, .Save) && a.c.monitors().len() == 1
+            let s = a.screen()
+            a.straight = false
+            let m = a.c.monitor()
+            if feeler is .Some(w) { a.c.close(w) }
+            let .Some(im) = s else { a.no_screen(); return }
+            a.deliver_region(im, shot.Rect { x: m.x.to_f64(), y: m.y.to_f64(), w: m.w.to_f64(), h: m.h.to_f64() }, false, move then)
+        }
+        .Window => {
+            let r: Option<Area> = if a.c.active_window() is .Some(w) { a.c.outer_area(w) } else { .None }
+            match r {
+                .Some(q) => a.take_region(shot.Rect { x: q.x.to_f64(), y: q.y.to_f64(), w: q.w.to_f64(), h: q.h.to_f64() }, true, move then)
+                .None => a.pick_area(.Take, move then, true)
+            }
+        }
+        .Repeat => match a.last_area {
+            .Some(r) => a.take_region(r, false, move then)
+            .None => a.pick_area(.Take, move then, false)
+        }
+    }
+}
+
+/// The screen as it is now, with how many of its pixels make one X pixel.
+priv fn App.screen(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
+    let (w, h) = a.c.size()
+    a.full = .None
+    a.raw = []
+    a.refused = false
+    if !on_wayland() { return a.c.grab(0, 0, w, h) }
+    let early = a.asking.clone()
+    a.asking = .None
+    let im = match a.c.wayland_screen(early) {
+        .Got(png) => {
+            a.allowed = true
+            a.raw = move png
+            if a.straight { a.save_straight() }
+            let .Some(im) = decode(a.raw.view_of()) else { return .None }
+            im
+        }
+        .Refused => { a.refused = true; return .None }
+        .Missing => return .None
+    }
+    if im.width == w.to_u64() && im.height == h.to_u64() { return .Some(move im) }
+    // A scaled desktop: pick on a picture the size of the X screen, cut from the sharp one.
+    let small = try { shot.resize(im, w.to_u64(), h.to_u64())? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return .None }
+    a.full = .Some(move im)
+    .Some(move small)
+}
+
+priv fn App.no_screen(mut a: App) needs { Desktop } {
+    if a.refused { a.say("Bloodshot isn't allowed to capture the screen", "Ask again", .Run(.Area)); return }
+    a.say(if on_wayland() { "Couldn't capture the screen. Install grim or a desktop portal." } else { "Couldn't capture the screen" }, "", .None)
+}
+
+/// Cuts a region out of a screen picture, from the sharp original when there is one.
+priv fn App.cut(a: App, screen: svg.Canvas, r: shot.Rect) -> Option<svg.Canvas> {
+    try {
+        match a.full {
+            .Some(im) => {
+                let k = im.width.to_f64() / screen.width.to_f64()
+                let l = im.height.to_f64() / screen.height.to_f64()
+                .Some(shot.crop(im, shot.Rect.from_corners(std.f64.round(r.x * k), std.f64.round(r.y * l), std.f64.round(r.right() * k), std.f64.round(r.bottom() * l)))?)
+            }
+            .None => .Some(shot.crop(screen, r)?)
+        }
+    } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
+}
+
+priv fn App.take_region(mut a: App, r: shot.Rect, window: bool, move then: Vec<shot.After>) needs { Desktop } {
+    a.hold()
+    let whole = shot.Rect { w: r.w, h: r.h }
+    if a.glimpse(r, .None, !window, then) is .Some(im) {
+        a.deliver_region(im, whole, window, move then)
+        a.forget_asking()
+        return
+    }
+    let .Some(s) = a.screen() else { a.no_screen(); return }
+    a.deliver_region(s, r, window, move then)
+}
+
+priv fn App.deliver_region(mut a: App, s: svg.Canvas, r: shot.Rect, window: bool, move then: Vec<shot.After>) needs { Desktop } {
+    let q = r.intersect(shot.Rect { w: s.width.to_f64(), h: s.height.to_f64() })
+    // Anything less than everything needs a file of its own.
+    if q.w < s.width.to_f64() || q.h < s.height.to_f64() || window { a.raw = [] }
+    let .Some(im) = a.cut(s, q) else { a.no_screen(); return }
+    a.full = .None
+    if window && a.cfg.window_shadow != 0 { im = with_shadow(im, a.cfg.window_shadow == 2) }
+    a.deliver(move im, move then)
+}
+
+priv fn App.pick_area(mut a: App, purpose: Purpose, move then: Vec<shot.After>, pick_window: bool) needs { Desktop } {
+    if !a.overlay.is_empty() { return }
+    if a.park() {
+        a.wipe()
+        a.hold()
+        // GNOME's own still picture needs our extension. Without it, the picker shows one of ours.
+        let own: Option<svg.Canvas> = if a.cfg.on(.Freeze) && !a.still { a.stage() } else { .None }
+        let win = a.spare[0]
+        a.spare = []
+        a.overlay = [Overlay.open(a.c, if own is .Some(im) { .Frozen { im: im.clone(), win: .Some(win) } } else { .Live { win } }, purpose, move then, pick_window, a.cfg.on(.Guides), a.own_windows())]
+        return
+    }
+    let .Some(s) = a.screen() else { a.no_screen(); return }
+    a.raw = []
+    a.signed = false
+    a.overlay = [Overlay.open(a.c, .Frozen { im: move s, win: .None }, purpose, move then, pick_window, a.cfg.on(.Guides), a.own_windows())]
+}
+
+/// The whole desktop as it is right now, from the camera, so without a flash or a sound.
+priv fn App.stage(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
+    let (w, h) = a.c.size()
+    let all = Area { x: 0, y: 0, w, h }
+    if !a.aim(all) { a.drop_camera(); return .None }
+    let word = if a.camera[0].shoot(all, Mark {}, 0) { a.camera[0].word() ?? 0 } else { 0 }
+    let im: Option<svg.Canvas> = if word == 1 { a.camera[0].pixels(all) } else { .None }
+    a.drop_camera()
+    if im is .None { a.no_camera = true }
+    a.full = .None
+    a.raw = []
+    a.signed = !a.still
+    move im
+}
+
+/// Puts the real top bars into an area cut from a picture with GNOME's recording sign in them.
+priv fn App.mend(mut a: App, move im: svg.Canvas, r: shot.Rect) -> svg.Canvas needs { Desktop } {
+    if !a.signed { return move im }
+    a.signed = false
+    let q = area_of(r)
+    let waited = false
+    for m in a.c.monitors() {
+        let x0 = std.num.max(q.x, m.x)
+        let y0 = std.num.max(q.y, m.y)
+        let part = Area { x: x0, y: y0, w: std.num.min(q.x + q.w, m.x + m.w) - x0, h: std.num.min(q.y + q.h, m.y + (a.c.bar_on(m) ?? 0)) - y0 }
+        if part.w <= 0 || part.h <= 0 { continue }
+        if !waited { a.settle() }
+        waited = true
+        let strip = try { shot.crop(im, shot.Rect { x: (x0 - q.x).to_f64(), y: (y0 - q.y).to_f64(), w: part.w.to_f64(), h: part.h.to_f64() })? } catch { _ => continue }
+        if a.lay_bar(mut strip, m, part) { shot.blit(mut im, strip, (x0 - q.x).to_i64(), (y0 - q.y).to_i64(), 1.0) }
+        a.forget_asking()
+    }
+    move im
+}
+
+/// A portal takes a while, and GNOME's flashes the screen, so there the picker comes first and
+/// the picture after. Not before the desktop has agreed, or its question would come last.
+priv fn App.picks_live(mut a: App) -> bool needs { Desktop } {
+    if !on_wayland() || a.c.argb == 0 || find_tool("grim") { return false }
+    if !a.allowed { a.allowed = has_leave() }
+    a.allowed
+}
+
+/// Keeps the screen as it is now until the picture is taken, if that's wanted and GNOME can.
+priv fn App.hold(mut a: App) needs { Desktop } {
+    if !on_gnome() { return }
+    // Even if it isn't to stay, this gets open menus out of the way: they'd take the first click.
+    a.still = hold_still()
+    if !a.cfg.on(.Freeze) { a.release() }
+}
+
+priv fn App.release(mut a: App) needs { Desktop } {
+    if a.still { let_go() }
+    a.still = false
+}
+
+/// Where to aim the camera for an area, and how much of it the camera can't take. A still picture
+/// lies over the top bar and its recording sign, so then that's nothing.
+priv fn App.aim_for(a: App, q: Area) -> Option<(Area, i32)> needs { Desktop } {
+    if !a.still { return a.c.aim_for(q) }
+    if q.w <= 0 || q.h <= 0 { return .None }
+    for m in a.c.monitors() { if m.holds(q) { return .Some((m, 0)) } }
+    let (w, h) = a.c.size()
+    let all = Area { x: 0, y: 0, w, h }
+    if all.holds(q) { .Some((all, 0)) } else { .None }
+}
+
+/// Has the live picker's window ready, if this desktop wants one.
+pub fn App.park(mut a: App) -> bool needs { Desktop } {
+    if a.spare.is_empty() && a.overlay.is_empty() && a.picks_live() { a.spare = [a.c.shade()] }
+    !a.spare.is_empty()
+}
+
+/// Takes the picker off the screen.
+priv fn App.close_picker(mut a: App, o: Overlay) needs { Desktop } {
+    o.close(a.c)
+    if o.kept {
+        a.spare = [o.win]
+        a.used = true
+    }
+}
+
+priv fn App.wipe(mut a: App) needs { Desktop } {
+    if a.used && !a.spare.is_empty() { a.c.wipe(a.spare[0]) }
+    a.used = false
+}
+
+/// Starts the camera, if it can be used at all.
+priv fn App.unpack(mut a: App) -> bool needs { Desktop } {
+    if !a.camera.is_empty() { return true }
+    if a.no_camera || !a.picks_live() { return false }
+    // GNOME itself doesn't check this way in, so the user's answer is looked up afresh every time.
+    a.allowed = has_leave()
+    if !a.allowed { return false }
+    if Camera.open() is .Some(k) { a.camera.push(move k) } else { a.no_camera = true }
+    !a.no_camera
+}
+
+/// Gets the camera ready for this monitor.
+priv fn App.aim(mut a: App, m: Area) -> bool needs { Desktop } {
+    if !a.camera.is_empty() && a.camera[0].on is .Some(on) {
+        if on == m { return true }
+        a.drop_camera()
+    }
+    a.unpack() && a.camera[0].aim(m)
+}
+
+priv fn App.drop_camera(mut a: App) needs { Desktop } {
+    a.resting = Resting {}
+    let k = try { a.camera.pop()? } catch { std.NotFound { .. } => return }
+    (move k).close()
+}
+
+/// Has the camera look at the area being drawn as soon as the mouse rests, so that the picture is
+/// there by the time the button is let go. Answers when to come back.
+priv fn App.look_ahead(mut a: App, now: u64) -> Option<u64> needs { Desktop } {
+    if a.overlay.is_empty() || a.camera.is_empty() { return .None }
+    let .Some(r) = a.overlay[0].drawn() else { return .None }
+    if r != a.resting.r { a.resting = Resting { r, since: now } }
+    match a.resting.step {
+        0 => {
+            if now < a.resting.since + REST { return .Some(a.resting.since + REST) }
+            a.resting.step = 2
+            let q = area_of(r)
+            let .Some((on, bar)) = a.aim_for(q) else { return .None }
+            let by = a.overlay[0].mark(on, r)
+            if q.w < 3 || q.h < 3 || by.colour & 15 == 0 || by.colour == 1 || bar > 0 || !a.aim(on) { return .None }
+            a.resting = Resting { r, since: now }
+            let _ = a.camera[0].look(q, by, a.file_kind(a.overlay[0].purpose is .Take, a.overlay[0].then))
+            a.resting.step = 1
+            a.resting.since = now
+            .Some(now + READY)
+        }
+        1 => {
+            // GNOME hands over a picture only when something on the screen has changed.
+            if now < a.resting.since + READY { return .Some(a.resting.since + READY) }
+            a.resting.step = 2
+            a.overlay[0].nudge()
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// Which file a capture on its way needs, as the camera counts them.
+priv fn App.file_kind(a: App, plain: bool, then: Vec<shot.After>) -> u8 {
+    // Copies are always PNG.
+    if !plain { 0 } else if a.keeps(then, .Save) { a.cfg.format + 1 } else if a.keeps(then, .Copy) { 2 } else { 0 }
+}
+
+/// Saves a capture as soon as its file is there, if it's to be saved at all. A PNG is kept for
+/// copying, too.
+priv fn App.save_early(mut a: App, file: Vec<u8>, ext: str, then: Vec<shot.After>, w: u64, h: u64) needs { Desktop } {
+    if a.keeps(then, .Save) { a.saved_early = a.save_file(file.view_of(), ext, w, h) }
+    if ext == "png" { a.raw = file.clone() }
+}
+
+/// The quick way to a picture of one area. None if that can't be had, and then the slow way can.
+/// It's saved, if `then` says so, while the area comes to rest. In the rare case that it changes
+/// meanwhile, because the window underneath noticed late that it has the keyboard again, the file
+/// is replaced. `from` is the picker to put away.
+priv fn App.glimpse(mut a: App, r: shot.Rect, from: Option<Overlay>, plain: bool, then: Vec<shot.After>) -> Option<svg.Canvas> needs { Desktop } {
+    let q = area_of(r)
+    let (m, bar) = a.aim_for(q) ?? (Area { x: 0, y: 0, w: 0, h: 0 }, 0)
+    let wanted = a.file_kind(plain, then)
+    // With the top bar in it, this isn't the picture yet.
+    let kind = if bar > 0 { 0 } else { wanted }
+    let on = m.w > 0 && a.aim(m) && a.camera[0].shoot(q, if from is .Some(o) { o.mark(m, r) } else { Mark {} }, kind)
+    if from is .Some(o) { a.close_picker(o) }
+    if !on { a.drop_camera(); return .None }
+    a.raw = []
+    a.saved_early = ""
+    let word = a.camera[0].word() ?? 0
+    let ext = if word == 3 { "jpg" } else if word == 4 { "webp" } else { "png" }
+    if word > 1 { a.save_early(a.camera[0].file(), ext, then, q.w.to_u64(), q.h.to_u64()) }
+    let im: Option<svg.Canvas> = if word == 0 { .None } else { a.camera[0].pixels(q) }
+    if im is .Some(first) {
+        if word == 1 && kind > 0 && shot.encode(first, kind - 1) is .Some(p) {
+            ext = p.1.clone()
+            a.save_early(p.0, p.1, then, first.width, first.height)
+        }
+        if (a.camera[0].word() ?? 0) == 1 && a.camera[0].pixels(q) is .Some(later) {
+            im = .Some(later.clone())
+            a.raw = []
+            if kind > 0 && shot.encode(later, format_of(".$ext")) is .Some(p) {
+                if ext == "png" { a.raw = p.0.clone() }
+                // Unless someone has moved or deleted it already.
+                if !a.saved_early.is_empty() && (std.sys.Fs.exists(a.saved_early) ?? false) { try { std.sys.Fs.write_atomic(a.saved_early, p.0.view_of())? } catch { std.sys.IoError { .. } => {} } }
+            }
+        }
+    } else { a.no_camera = true }
+    a.drop_camera()
+    if bar <= 0 { return move im }
+    let .Some(got) = im else { return .None }
+    let out = got.clone()
+    if !a.lay_bar(mut out, m, q) { return .None }
+    if wanted > 0 && shot.encode(out, wanted - 1) is .Some(p) { a.save_early(p.0, p.1, then, out.width, out.height) }
+    .Some(move out)
+}
+
+/// Lays the top bar over a picture of `q`, a part of monitor `m`. The camera can't take the bar,
+/// which shows GNOME's recording sign. It comes from the desktop's own picture instead, asked for
+/// once the camera is off: that file is written from the top down, so the bar is there long before
+/// the rest. Not the other way round, as the desktop's own picture makes the screen flash.
+priv fn App.lay_bar(mut a: App, mut on: svg.Canvas, m: Area, q: Area) -> bool needs { Desktop } {
+    let .Some(bar) = a.c.bar_on(m) else { return false }
+    let tall = std.num.min(m.y + bar - q.y, q.h)
+    if tall <= 0 { return true }
+    let path = next_portal_file()
+    a.asking = ask_portal()
+    if a.asking is .None { return false }
+    let .Some(s) = a.bar_from(path, Area { x: q.x, y: q.y, w: q.w, h: tall }) else { return false }
+    if s.width != on.width || s.height > on.height { return false }
+    for i in 0..s.width * s.height * 4 { on.pixels[i] = s.pixels[i] }
+    true
+}
+
+/// Clears away the desktop's own picture file, once it's no longer needed. Only the desktop's
+/// answer says for sure which one it is.
+priv fn App.forget_asking(mut a: App) needs { Desktop } {
+    if a.asking is .Some(q) { if q.answer() is .Got(p) { drop_file(p) } }
+    a.asking = .None
+}
+
+/// The quick way to a picture of a whole monitor, delivered before this answers yes.
+priv fn App.sweep(mut a: App, feeler: Option<Win>, then: Vec<shot.After>) -> bool needs { Desktop } {
+    let since = std.sys.Clock.now()
+    let m = a.c.monitor()
+    let first = a.whole(m)
+    // By now the feeler has brought the pointer up to date. Seldom was it on another monitor.
+    if feeler is .Some(_) {
+        while a.c.monitor() == m && std.sys.Clock.now() < since + FEEL { std.sys.Clock.sleep(std.time.millis(2)) }
+        if a.c.monitor() != m {
+            a.forget_asking()
+            first = a.whole(a.c.monitor())
+        }
+    }
+    let .Some(out) = first else { return false }
+    a.raw = []
+    a.saved_early = ""
+    let kind = a.file_kind(true, then)
+    if kind > 0 && shot.encode(out, kind - 1) is .Some(p) { a.save_early(p.0, p.1, then, out.width, out.height) }
+    a.full = .None
+    a.deliver(out.clone(), then.clone())
+    a.forget_asking()
+    true
+}
+
+/// A whole monitor from the camera, with the bar at its top from the desktop.
+priv fn App.whole(mut a: App, m: Area) -> Option<svg.Canvas> needs { Desktop } {
+    if !a.still && a.c.bar_on(m) is .None || !a.aim(m) { return .None }
+    let word = if a.camera[0].shoot(m, Mark {}, 0) { a.camera[0].word() ?? 0 } else { 0 }
+    let im: Option<svg.Canvas> = if word == 1 { a.camera[0].pixels(m) } else { .None }
+    a.drop_camera()
+    let .Some(got) = im else { a.no_camera = true; return .None }
+    let out = got.clone()
+    if a.still || a.lay_bar(mut out, m, m) { .Some(move out) } else { .None }
+}
+
+/// Waits for a strip at the top of a monitor to be written to the desktop's own picture file.
+priv fn App.bar_from(a: App, path: str, r: Area) -> Option<svg.Canvas> needs { Desktop } {
+    let (w, h) = a.c.size()
+    let until = std.sys.Clock.now() + SECOND
+    let had: u64 = 0
+    while std.sys.Clock.now() < until {
+        let png = std.sys.Fs.read(path) ?? []
+        if png.len() > had {
+            had = png.len()
+            if png_size(png.view_of()) is .Some(size) && size != (w.to_u64(), h.to_u64()) { return .None }
+            if shot.top_rows(png.view_of(), (r.y + r.h).to_u64()) is .Some(top) {
+                return try { .Some(shot.crop(top, shot.Rect { x: r.x.to_f64(), y: r.y.to_f64(), w: r.w.to_f64(), h: r.h.to_f64() })?) } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    .None
+}
+
+/// Lets the picker leave the screen and the program underneath take the keyboard back.
+priv fn App.settle(a: App) needs { Desktop } {
+    let _ = Xlib.sync(a.c.d, 0)
+    std.sys.Clock.sleep(std.time.millis(SETTLE))
+}
+
+/// Swaps the live screen for a picture of it, to zoom into.
+priv fn App.freeze(mut a: App) needs { Desktop } {
+    let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => return }
+    a.drop_camera()
+    a.close_picker(o)
+    a.settle()
+    a.wipe()
+    let s = a.stage()
+    if s is .None {
+        s = a.screen()
+        a.signed = false
+    }
+    a.release()
+    let .Some(im) = s else { a.no_screen(); return }
+    a.raw = []
+    let win: Option<Win> = if a.spare.is_empty() { .None } else { .Some(a.spare[0]) }
+    a.spare = []
+    a.overlay = [Overlay.open(a.c, .Frozen { im: im.clone(), win }, o.purpose, o.then.clone(), o.by_window(), a.cfg.on(.Guides), a.own_windows())]
+}
+
+priv fn App.picked(mut a: App, r: shot.Rect) needs { Desktop } {
+    let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => return }
+    let by_window = o.by_window()
+    let live = o.live
+    let purpose = o.purpose
+    let then = o.then.clone()
+    let im: Option<svg.Canvas> = .None
+    if live { im = a.glimpse(r, .Some(move o), purpose is .Take && !by_window, then) } else {
+        im = a.cut(o.shot, r)
+        a.close_picker(o)
+        if im is .Some(p) { im = .Some(a.mend(p.clone(), r)) }
+    }
+    if live && im is .None {
+        a.settle()
+        let .Some(s) = a.screen() else { a.no_screen(); return }
+        if r.w < s.width.to_f64() || r.h < s.height.to_f64() || by_window || !(purpose is .Take) { a.raw = [] }
+        im = a.cut(s, r)
+    }
+    a.full = .None
+    a.release()
+    match purpose {
+        .Take => {
+            a.last_area = .Some(r)
+            if im is .Some(p) {
+                let q = p.clone()
+                if by_window && a.cfg.window_shadow != 0 { q = with_shadow(q, a.cfg.window_shadow == 2) }
+                a.deliver(move q, then.clone())
+            }
+        }
+        .Append => if im is .Some(p) {
+            a.click()
+            let _ = a.docs[a.at].append(p.clone(), a.f)
+            a.show_editor()
+        }
+        .Read => if im is .Some(p) { a.read(p) }
+        .Scroll { up } => a.start_scroll(r, up, then.clone())
+    }
+    a.forget_asking()
+}
+
+/// Whether a capture is to be copied, or saved, right away.
+priv fn App.keeps(a: App, then: Vec<shot.After>, what: shot.After) -> bool {
+    if then.is_empty() { a.cfg.on(if what is .Copy { .AutoCopy } else { .AutoSave }) } else { then.contains(what) }
+}
+
+/// Saves the desktop's own picture file as it is, unless its size gives away a photo and the
+/// format is ours to choose: those go through `save_picture`, which may pick JPEG.
+priv fn App.save_straight(mut a: App) needs { Desktop } {
+    let .Some((w, h)) = png_size(a.raw.view_of()) else { return }
+    let (sw, sh) = a.c.size()
+    if (w, h) != (sw.to_u64(), sh.to_u64()) || !(a.cfg.format == 1 || a.cfg.format == 0 && a.raw.len() < w * h) { return }
+    a.saved_early = a.save_file(a.raw.view_of(), "png", w, h)
+}
+
+/// The sound of a capture, if that's wanted. `paplay` leaves every volume as it is: this counts as
+/// one of the system's own sounds, and is as loud as those. Without it, captures are silent.
+priv fn App.click(mut a: App) needs { Desktop } {
+    if !a.cfg.on(.Sound) || !find_tool("paplay") { return }
+    let path = "${cache_dir()}/shutter.wav"
+    if !a.heard || !(std.sys.Fs.exists(path) ?? false) {
+        try { std.sys.Fs.write_atomic(path, shot.shutter().view_of())? } catch { std.sys.IoError { .. } => return }
+        a.heard = true
+    }
+    // With no sound card about, it would wait for one.
+    let _ = a.job(.Sound, "", "timeout", ["3", "paplay", "--client-name=Bloodshot", "--property=media.role=event", "--latency-msec=30", path.clone()], "")
+}
+
+/// Puts a finished capture where the settings, or the command, want it.
+priv fn App.deliver(mut a: App, move im: svg.Canvas, move then: Vec<shot.After>) needs { Desktop } {
+    a.release()
+    a.click()
+    let thumb_im = im.clone()
+    a.keep(shot.Doc.new(move im))
+    let todo = move then
+    if todo.is_empty() {
+        if a.cfg.on(.AutoCopy) { todo.push(.Copy) }
+        if a.cfg.on(.AutoSave) { todo.push(.Save) }
+        todo.push(if a.cfg.to_thumb { .Thumbnail } else { .Edit })
+    }
+    // Whatever shows on screen comes first: encoding a large picture takes a moment.
+    for t in todo {
+        match t {
+            .Edit => a.show_editor()
+            .Pin => a.pin(thumb_im.clone())
+            .Thumbnail => {
+                a.drop_thumb()
+                if Thumb.open(a.c, thumb_im.clone(), std.sys.Clock.now()) is .Some(w) { a.thumb = [w] }
+            }
+            .Copy | .Save => {}
+        }
+    }
+    let _ = a.draw()
+    let _ = Xlib.flush(a.c.d)
+    for t in todo {
+        match t {
+            .Copy => { let _ = a.copy_picture(thumb_im) }
+            .Save => if a.saved_early.is_empty() { let _ = a.save_picture(thumb_im, false) } else { a.note("Saved to ${a.saved_early}") }
+            _ => {}
+        }
+    }
+    a.raw = []
+    a.saved_early = ""
+}
+
+/// The picture as a file. The desktop's own is used while it still fits.
+priv fn App.encoded(mut a: App, im: svg.Canvas, format: u8) -> Option<(Vec<u8>, str)> {
+    let png = format == 1 || format == 0 && shot.prefers_png(im)
+    if png && !a.raw.is_empty() { return .Some((a.raw.clone(), "png")) }
+    shot.encode(im, if png { 1 } else if format == 0 { 2 } else { format })
+}
+
+/// Adds a capture to the history, forgetting the oldest past the limit.
+priv fn App.keep(mut a: App, move d: shot.Doc) needs { Desktop } {
+    a.close_editor()
+    a.docs.push(move d)
+    if a.docs.len() > KEEP { let _ = try a.docs.remove(0) }
+    a.at = a.docs.len() - 1
+    a.tidy = .Some(std.sys.Clock.now() + SECOND * 3)
+}
+
+/// Squeezes one capture at a time, so a shortcut pressed meanwhile hardly waits. Once all are
+/// done, the memory that took goes back to the system.
+priv fn App.pack_one(mut a: App) needs { Desktop } {
+    a.tidy = .None
+    for i in 0..a.docs.len() {
+        if i != a.at && a.docs[i].pack() {
+            a.tidy = .Some(std.sys.Clock.now() + SECOND / 5)
+            return
+        }
+    }
+    let _ = Memory.trim(0)
+}
+
+priv fn App.open_picture(mut a: App, move im: svg.Canvas) needs { Desktop } {
+    a.keep(shot.Doc.new(move im))
+    a.show_editor()
+}
+
+// The editor.
+
+priv fn empty_doc() -> shot.Doc { shot.Doc.new(svg.Canvas { width: 1, height: 1, pixels: Vec.filled<u8>(4, 255) }) }
+
+pub fn App.show_editor(mut a: App) needs { Desktop } {
+    a.drop_thumb()
+    if a.docs.is_empty() { a.nothing_yet(); return }
+    if !a.editor.is_empty() { a.c.show(a.editor[0].win); return }
+    let d = std.mem.replace(mut a.docs[a.at], empty_doc())
+    a.editor = [Editor.open(a.c, move d, a.cfg, a.styles)]
+}
+
+priv fn App.show_at(mut a: App, i: u64) needs { Desktop } {
+    a.docs[i].unpack()
+    a.tidy = .Some(std.sys.Clock.now() + SECOND * 3)
+    if !a.editor.is_empty() {
+        let d = std.mem.replace(mut a.docs[i], empty_doc())
+        let old = a.editor[0].replace(move d)
+        a.docs[a.at] = move old
+        a.at = i
+        a.c.show(a.editor[0].win)
+        return
+    }
+    a.at = i
+    a.show_editor()
+}
+
+/// Closes the editor's window and returns its capture to the history.
+priv fn App.close_editor(mut a: App) needs { Xlib, std.sys.Clock } {
+    let e = try { a.editor.pop()? } catch { std.NotFound { .. } => return }
+    a.tidy = .Some(std.sys.Clock.now() + SECOND * 3)
+    e.finish_typing()
+    a.styles = e.styles.clone()
+    a.c.close(e.win)
+    let _ = Xlib.sync(a.c.d, 0)
+    let d = e.replace(empty_doc())
+    a.docs[a.at] = move d
+}
+
+/// The current capture with its annotations.
+priv fn App.output(a: App) -> Option<svg.Canvas> {
+    try {
+        if !a.editor.is_empty() { return .Some(a.editor[0].output(a.f)?) }
+        if a.docs.is_empty() { return .None }
+        .Some(a.docs[a.at].render(a.f)?)
+    } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
+}
+
+/// What an editor or preview button asked for.
+priv fn App.act(mut a: App, act: Act) needs { Desktop } {
+    match act {
+        .None | .Nothing => {}
+        .Run(q) => a.run(q)
+        .Edit => a.show_editor()
+        .Hide => {
+            if a.cfg.esc & 1 != 0 && a.output() is .Some(im) { let _ = a.copy_picture(im) }
+            if a.cfg.esc & 2 != 0 && a.output() is .Some(im) { let _ = a.save_picture(im, false) }
+            a.close_editor()
+        }
+        .Copy => if a.output() is .Some(im) && a.copy_picture(im) && a.cfg.on(.CloseOnCopy) {
+            a.close_editor()
+            a.drop_thumb()
+        }
+        .Save => if a.output() is .Some(im) { let _ = a.save_picture(im, a.cfg.on(.Downscale)) }
+        .SaveAs => a.ask_save()
+        .OpenFile => a.ask_open()
+        .Pin => if a.output() is .Some(im) { a.pin(im.clone()) }
+        .Print => a.print()
+        .Upload => a.upload()
+        .Scan => {
+            let part: Option<svg.Canvas> = .None
+            if !a.editor.is_empty() {
+                part = match a.editor[0].sel { .Some(r) => try { .Some(shot.crop(a.editor[0].doc.base(), r)?) } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }, .None => .Some(a.editor[0].doc.base().to_owned()) }
+            } else if a.output() is .Some(im) { part = .Some(im.clone()) }
+            if part is .Some(im) { a.read(im) }
+        }
+        .PasteImage => a.paste()
+        .Dismiss => a.drop_thumb()
+        // GNOME asks before it does.
+        .LogOut => if !a.job(.Sound, "", "gnome-session-quit", ["--logout"], "") { a.say("Log out and in again from GNOME's menu", "", .None) }
+        _ => {}
+    }
+}
+
+priv fn App.paste(mut a: App) needs { Desktop } {
+    let typing = if !a.editor.is_empty() { a.editor[0].is_typing() } else { false }
+    if typing {
+        let s = a.paste_words()
+        if !a.editor.is_empty() { let _ = a.editor[0].paste_text(s) }
+        return
+    }
+    if !a.editor.is_empty() { if a.editor[0].paste_object() { return } }
+    match a.paste_picture() {
+        .Some(im) => if !a.editor.is_empty() { a.editor[0].add_overlay(im.clone()) }
+        .None => a.say("There's no picture on the clipboard", "", .None)
+    }
+}
+
+/// The clipboard's picture, wherever it came from.
+priv fn App.paste_picture(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
+    if Xlib.get_owner(a.c.d, a.c.atoms.clipboard) == a.home.id { return if a.offer.png.is_empty() { .None } else { decode(a.offer.png.view_of()) } }
+    if a.c.fetch(a.c.atoms.clipboard, a.c.atoms.png, a.home.id) is .Some(b) && !b.is_empty() { return decode(b.view_of()) }
+    if a.c.fetch(a.c.atoms.clipboard, intern(a.c.d, "image/jpeg"), a.home.id) is .Some(b) && !b.is_empty() { return decode(b.view_of()) }
+    .None
+}
+
+priv fn App.paste_words(mut a: App) -> str needs { Desktop } {
+    if Xlib.get_owner(a.c.d, a.c.atoms.clipboard) == a.home.id { return a.offer.text.clone() }
+    let .Some(b) = a.c.fetch(a.c.atoms.clipboard, a.c.atoms.utf8, a.home.id) else { return "" }
+    std.text.from_utf8(b) ?? ""
+}
+
+// Copying, saving and sharing.
+
+priv fn App.copy_words(mut a: App, s: str) needs { Xlib } { a.offer.set(a.c, a.home.id, s, []) }
+
+priv fn App.copy_picture(mut a: App, im: svg.Canvas) -> bool needs { Desktop } {
+    let .Some(p) = a.encoded(im, 1) else { a.say("Couldn't copy the picture", "", .None); return false }
+    a.offer.set(a.c, a.home.id, "", p.0.clone())
+    // The picture is now the last thing copied, so pasting must not bring back an annotation.
+    if !a.editor.is_empty() { a.editor[0].forget_object() }
+    a.note("Copied")
+    true
+}
+
+/// Saves into the chosen folder and answers the path, or an empty text.
+priv fn App.save_picture(mut a: App, im: svg.Canvas, half: bool) -> str needs { Desktop } {
+    if half { a.raw = [] }
+    let small: Option<svg.Canvas> = if half { .Some(halved(im)) } else { .None }
+    let (w, h) = if small is .Some(q) { (q.width, q.height) } else { (im.width, im.height) }
+    let .Some(p) = (if small is .Some(q) { shot.encode(q, a.cfg.format) } else { a.encoded(im, a.cfg.format) }) else { a.say("Couldn't prepare the picture", "", .None); return "" }
+    let path = a.save_file(p.0.view_of(), p.1, w, h)
+    if !path.is_empty() { a.note("Saved to $path") }
+    path
+}
+
+/// Writes a picture file into the chosen folder and answers its path, or an empty text.
+priv fn App.save_file(mut a: App, data: [u8], ext: str, w: u64, h: u64) -> str needs { Desktop } {
+    let dir: str = a.cfg.text(.Folder).to_owned()
+    if dir.starts_with("~/") { dir = "${std.sys.Env.var("HOME") ?? ""}/${dir[2..]}" }
+    let name = shot.file_name(a.cfg.text(.Template), local_stamp(), w, h, a.cfg.count)
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let path = free_path(dir, name, ext)
+        // Whole or not at all, but without waiting for the disk itself.
+        std.sys.Fs.write_atomic(path, data)?
+        a.cfg.count += 1
+        path
+    } catch { std.sys.IoError { .. } => { a.say("Couldn't save to $dir", "Change folder", .Run(.Settings)); "" } }
+}
+
+priv fn App.pin(mut a: App, move im: svg.Canvas) needs { Desktop } {
+    a.pins.push(Pin.open(a.c, move im, a.pin_count))
+    a.pin_count += 1
+}
+
+priv fn App.job(mut a: App, kind: JobKind, about: str, program: str, args: Vec<str>, input: str) -> bool needs { Desktop } {
+    let .Some(child) = start_tool(program, args, input) else { return false }
+    a.jobs.push(Job { child: move child, kind, about: about.clone() })
+    true
+}
+
+/// Copies what a QR code or bar code says, or else the words in the picture.
+priv fn App.read(mut a: App, im: svg.Canvas) needs { Desktop } {
+    let path = "${cache_dir()}/read.png"
+    // Screen text is small for a reader trained on print; twice the size reads far better.
+    let big = try { if im.width * im.height < 4_000_000 { shot.resize(im, im.width * 2, im.height * 2)? } else { im.clone() } } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => im.clone() }
+    let .Some(p) = shot.encode(big, 1) else { return }
+    if !put_file(path, p.0) { a.say("Couldn't read this picture", "", .None); return }
+    if find_tool("zbarimg") && a.job(.Codes, path, "zbarimg", ["--quiet", "--raw", path.clone()], "") { return }
+    a.read_words(path)
+}
+
+priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
+    if !find_tool("tesseract") { a.say("Install tesseract-ocr to copy text from pictures", "", .None); return }
+    let base: str = path[0..path.len() - 4].clone()
+    if !a.job(.Words, base, "tesseract", [path.clone(), base.clone(), "-l", if a.cfg.text(.OcrLanguage).is_empty() { "eng" } else { a.cfg.text(.OcrLanguage).to_owned() }, "--dpi", "192"], "") { a.say("Couldn't start tesseract", "", .None) }
+}
+
+priv fn App.upload(mut a: App) needs { Desktop } {
+    if !a.cfg.can_upload() { a.open_settings(4); return }
+    if !find_tool("curl") { a.say("Install curl to upload", "", .None); return }
+    let .Some(im) = a.output() else { return }
+    let .Some(p) = shot.encode(im, a.cfg.format) else { return }
+    // A name nobody can guess, since anyone with the link can open it.
+    let id = ""
+    let raw = std.sys.Random.bytes(12) ?? []
+    if raw.len() != 12 { a.say("Couldn't make a link name", "", .None); return }
+    let letters = "abcdefghijkmnpqrstuvwxyz23456789"
+    for b in raw { id.push(letters[(b % 32).to_u64()..(b % 32).to_u64() + 1]) }
+    let key = "$id.${p.1}"
+    let path = "${cache_dir()}/upload.${p.1}"
+    let mime = match p.1 { "jpg" => "image/jpeg", "webp" => "image/webp", _ => "image/png" }
+    if !put_file(path, p.0) || !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .Some(path), mime)) { a.say("Couldn't start the upload", "", .None); return }
+    a.note("Uploading…")
+}
+
+priv fn App.save_links(mut a: App) needs { Desktop } {
+    let out = ""
+    for l in a.links { out.push("$l\n") }
+    try {
+        std.sys.Fs.make_dir_all(config_dir())?
+        write_private("${config_dir()}/uploads", out)?
+    } catch { std.sys.IoError { .. } => a.say("Couldn't save the list of uploads", "", .None) }
+}
+
+priv fn App.print(mut a: App) needs { Desktop } {
+    if !find_tool("lp") { a.say("Install CUPS to print", "", .None); return }
+    let path = "${cache_dir()}/print.png"
+    if a.output() is .Some(im) && shot.encode(im, 1) is .Some(p) && put_file(path, p.0) && a.job(.Print, "", "lp", ["-o", "fit-to-page", path], "") { return }
+    a.say("Couldn't print", "", .None)
+}
+
+priv fn App.ask_save(mut a: App) needs { Desktop } {
+    let .Some(im) = a.output() else { return }
+    let ext = match a.cfg.format { 2 => "jpg", 3 => "webp", 1 => "png", _ => if shot.prefers_png(im) { "png" } else { "jpg" } }
+    let name = "${a.cfg.text(.Folder)}/${shot.file_name(a.cfg.text(.Template), local_stamp(), im.width, im.height, a.cfg.count)}.$ext"
+    let ok = if find_tool("zenity") { a.job(.SaveAs, "", "zenity", ["--file-selection", "--save", "--title=Save capture", "--filename=$name"], "") }
+        else if find_tool("kdialog") { a.job(.SaveAs, "", "kdialog", ["--title", "Save capture", "--getsavefilename", name], "") }
+        else { false }
+    if !ok { a.say("Install zenity or kdialog to choose where to save", "", .None) }
+}
+
+priv fn App.ask_open(mut a: App) needs { Desktop } {
+    let ok = if find_tool("zenity") { a.job(.Open, "", "zenity", ["--file-selection", "--title=Open image", "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif"], "") }
+        else if find_tool("kdialog") { a.job(.Open, "", "kdialog", ["--title", "Open image", "--getopenfilename", ".", "Images (*.png *.jpg *.jpeg *.webp *.gif)"], "") }
+        else { false }
+    if !ok { a.say("Install zenity or kdialog to choose a file", "", .None) }
+}
+
+priv fn App.load_file(mut a: App, path: str) needs { Desktop } {
+    let b = std.sys.Fs.read(path) ?? []
+    match decode(b.view_of()) {
+        .Some(im) => a.open_picture(im.clone())
+        .None => a.say("Couldn't open $path", "", .None)
+    }
+}
+
+/// Acts on a helper that finished.
+priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
+    let Job { child, kind, about } = move j
+    let out = try { child.close()? } catch { std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
+    let ok = out.status == std.sys.Exit.Code { code: 0 }
+    let said: str = out.stdout.trim().clone()
+    match kind {
+        .Codes => {
+            if ok && !said.is_empty() {
+                a.copy_words(said)
+                a.say("Copied from code: $said", "", .None)
+                drop_file(about)
+            } else { a.read_words(about) }
+        }
+        .Words => {
+            let text: str = (std.sys.Fs.read_text("$about.txt") ?? "").trim().clone()
+            drop_file("$about.txt")
+            drop_file("$about.png")
+            if !ok { a.say(if out.stderr.contains("Failed loading language") { "Tesseract has no “${a.cfg.text(.OcrLanguage)}” language installed" } else { "Couldn't read this picture" }, "", .None) }
+            else if text.is_empty() { a.say("No text found", "", .None) }
+            else {
+                if a.cfg.on(.JoinLines) { text = join_lines(text) }
+                a.copy_words(text)
+                a.say("Copied: $text", "", .None)
+            }
+        }
+        .Upload => {
+            drop_file("${cache_dir()}/upload.png")
+            drop_file("${cache_dir()}/upload.jpg")
+            drop_file("${cache_dir()}/upload.webp")
+            if ok {
+                let link = public_link(a.cfg, about)
+                a.copy_words(link)
+                a.links.push("$link\t$about")
+                if !a.settings.is_empty() { a.settings[0].win.dirty = true }
+                a.say("Uploaded. Link copied.", "", .None)
+                a.save_links()
+            } else { a.say("Upload failed: ${first_line(out.stderr)}", "Check settings", .Run(.Settings)) }
+        }
+        .Remove => {
+            if ok {
+                a.links = [l.clone() for l in a.links if !l.ends_with("\t$about")]
+                if !a.settings.is_empty() { a.settings[0].win.dirty = true }
+                a.note("Deleted")
+                a.save_links()
+            } else { a.say("Couldn't delete it: ${first_line(out.stderr)}", "", .None) }
+        }
+        .SaveAs => if ok && !said.is_empty() && a.output() is .Some(im) {
+            let path = if (std.path.file_name(said) ?? "").contains(".") { said.clone() } else { "$said.png" }
+            let done = false
+            if shot.encode(im, format_of(path)) is .Some(p) { done = try { std.sys.Fs.write(path, p.0)?; true } catch { std.sys.IoError { .. } => false } }
+            if done { a.note("Saved to $path") } else { a.say("Couldn't save to $path", "", .None) }
+        }
+        .Open => if ok && !said.is_empty() { a.load_file(said) }
+        .Sound => {}
+        .Print => if ok { a.note("Sent to the printer") } else { a.say("Couldn't print: ${first_line(out.stderr)}", "", .None) }
+    }
+}
+
+priv fn first_line(s: str) -> str {
+    let t: str = s.trim().clone()
+    let at = t.find("\n") ?? t.len()
+    t[0..at].clone()
+}
+
+priv fn put_file(path: str, data: Vec<u8>) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, data)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn drop_file(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn halved(im: svg.Canvas) -> svg.Canvas {
+    try { shot.resize(im, std.num.max(im.width / 2, 1), std.num.max(im.height / 2, 1))? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => im.clone() }
+}
+
+/// A window capture on its own soft shadow.
+priv fn with_shadow(im: svg.Canvas, white: bool) -> svg.Canvas {
+    let m: u64 = 40
+    let p = try { shot.Painter.new(im.width + m * 2, im.height + m * 2)? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return im.clone() }
+    if white { p.clear(shot.Color.rgb(0xFFFFFF)) }
+    p.shadow(shot.Rect { x: 40.0, y: 50.0, w: im.width.to_f64(), h: im.height.to_f64() }, 8.0, 26.0, shot.Color {}.with_alpha(0.45))
+    shot.blit(mut p.canvas, im, 40, 40, 1.0)
+    p.into_canvas()
+}
+
+// Scrolling captures.
+
+priv fn App.start_scroll(mut a: App, r: shot.Rect, up: bool, move then: Vec<shot.After>) needs { Desktop } {
+    if on_wayland() { a.say("Scrolling captures need an X11 session", "", .None); return }
+    let area = Area { x: r.x.to_i32(), y: r.y.to_i32(), w: r.w.to_i32(), h: r.h.to_i32() }
+    let _ = Xlib.warp(a.c.d, 0, a.c.root, 0, 0, 0, 0, area.x + area.w / 2, area.y + area.h / 2)
+    a.c.bind(Hotkey { sym: K_ESC, mods: 0 }, true)
+    let now = std.sys.Clock.now()
+    a.say("Scrolling. Press Esc to stop.", "", .None)
+    if !a.toast.is_empty() { a.toast[0].until = now + SECOND }
+    let blank = svg.Canvas { width: 0, height: 0, pixels: [] }
+    a.scroll = [Scroll { st: shot.Stitcher.new(blank.clone(), a.cfg.scroll_limit), area, up, clicks: 1, due: now + SECOND * 5 / 4, until: 0, last: move blank, still: 0, then: move then }]
+}
+
+@derive(Copy, Eq)
+priv enum Tick { Again, Done, TooLong, Broke }
+
+/// Takes one look at a scrolling area: waits for it to settle, adds it, and scrolls on.
+priv fn Scroll.tick(mut s: Scroll, c: Conn, now: u64) -> Tick needs { Xlib, std.Unsafe } {
+    let .Some(im) = c.grab(s.area.x, s.area.y, s.area.w, s.area.h) else { return .Broke }
+    // Scrolling upwards is scrolling down in a mirror.
+    let frame = if s.up { flipped(im) } else { move im }
+    s.due = now + SECOND / 16
+    if s.until == 0 {
+        s.st = shot.Stitcher.new(frame.clone(), s.st.max_height)
+        s.last = move frame
+        s.until = now + SECOND
+        c.scroll(s.up, s.clicks)
+        s.due = now + SECOND / 5
+        return .Again
+    }
+    // Smooth scrolling is still under way while two looks differ.
+    if !frame.pixels.view_of().eq(s.last.pixels.view_of()) && now < s.until {
+        s.last = move frame
+        return .Again
+    }
+    let step = s.st.push(frame)
+    s.last = move frame
+    match step {
+        .Still => {
+            s.still += 1
+            if s.still >= 3 { return .Done }
+        }
+        .Lost => return .Broke
+        .Full => return .TooLong
+        .Added { rows } => {
+            s.still = 0
+            // Aim for a third of the area at a time, whatever one click of the wheel is worth here.
+            s.clicks = std.num.clamp(s.area.h.to_u64() * s.clicks / 3 / std.num.max(rows, 1), 1, 12)
+        }
+    }
+    c.scroll(s.up, s.clicks)
+    s.due = now + SECOND / 5
+    s.until = now + SECOND
+    .Again
+}
+
+priv fn flipped(c: svg.Canvas) -> svg.Canvas {
+    let px: Vec<u8> = Vec.with_capacity(c.pixels.len())
+    let row = c.width * 4
+    for y in 0..c.height { px.append_copy(c.pixels.view_of()[(c.height - 1 - y) * row..(c.height - y) * row].to_vec()) }
+    svg.Canvas { width: c.width, height: c.height, pixels: move px }
+}
+
+priv fn App.end_scroll(mut a: App, how: Tick) needs { Desktop } {
+    let s = try { a.scroll.pop()? } catch { std.NotFound { .. } => return }
+    a.c.bind(Hotkey { sym: K_ESC, mods: 0 }, false)
+    let Scroll { st, up, then, until, .. } = move s
+    if until == 0 { return }
+    let im = st.finish()
+    a.deliver(if up { flipped(im) } else { move im }, move then)
+    match how {
+        .TooLong => a.say("Stopped at the longest height allowed", "", .None)
+        .Broke => a.say("Stopped where the page changed too much to follow", "", .None)
+        _ => {}
+    }
+}
+
+// Events.
+
+pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
+    let w = ev.window()
+    let kind = ev.kind()
+    let own = a.own_windows()
+    if kind == SELECTION_REQUEST { a.offer.serve(a.c, ev); return }
+    if kind == PROPERTY && w != a.home.id { a.offer.advance(a.c, ev) }
+    if kind == SELECTION_CLEAR { if !a.editor.is_empty() { a.editor[0].forget_object() }; return }
+    if w == a.c.root {
+        if kind == KEY_PRESS { a.hotkey(ev) }
+        return
+    }
+    if w == a.home.id {
+        if kind == CLIENT_MESSAGE && ev.word(40) == a.c.atoms.dnd_status && a.drag_out is .Some(d) && d.target == ev.word(56) {
+            a.drag_out = .Some(DragOut { accepted: ev.word(64) & 1 != 0, waiting: false, ..d })
+        }
+        if kind == CLIENT_MESSAGE && ev.word(40) == a.c.atoms.dnd_finished {
+            a.drag_out = .None
+            if !a.cfg.on(.KeepThumb) { a.drop_thumb() }
+        }
+        if kind == PROPERTY && ev.word(40) == a.c.atoms.command && ev.int(56) == 0 {
+            let (_, b) = a.c.property(w, a.c.atoms.command, true)
+            for line in (std.text.from_utf8(b) ?? "").split("\n") { if !line.is_empty() { a.command(line) } }
+        }
+        return
+    }
+    if !a.overlay.is_empty() && (w == a.overlay[0].win.id || w == a.overlay[0].keys && (kind == KEY_PRESS || kind == KEY_RELEASE || kind == FOCUS_IN || kind == FOCUS_OUT)) {
+        match a.overlay[0].on_event(a.c, ev, own) {
+            // The camera takes about as long to get ready as a quick drag.
+            .Waiting => if kind == BUTTON_PRESS && a.overlay[0].live { let _ = a.aim(area_at(a.c.monitors(), ev.x(), ev.y())) }
+                else if kind == BUTTON_RELEASE { a.drop_camera() }
+            .Cancelled => {
+                a.drop_camera()
+                let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => return }
+                a.close_picker(o)
+                a.full = .None
+            }
+            .Chosen { r } => a.picked(r)
+            .Freeze => a.freeze()
+        }
+        return
+    }
+    if !a.menu.is_empty() && a.menu[0].beside(w) {
+        if kind == MOTION { a.menu[0].leave() }
+        if kind == BUTTON_PRESS { a.menu[0].close(a.c); a.menu = [] }
+        return
+    }
+    if !a.menu.is_empty() && (w == a.menu[0].win.id || w == a.menu[0].keys) {
+        // On Wayland a click elsewhere only shows as the keyboard moving on, not as part of a grab.
+        let left = w == a.menu[0].keys && (kind == KEY_PRESS || kind == FOCUS_OUT && (ev.int(40) == 0 || ev.int(40) == 3))
+        let act = if left { Act.Dismiss } else if w == a.menu[0].keys { Act.None } else { a.menu[0].on_event(a.c, ev) }
+        if !(act is .None) {
+            a.menu[0].close(a.c)
+            a.menu = []
+            a.act(act)
+        }
+        return
+    }
+    if !a.tray.is_empty() && w == a.tray[0].id {
+        match kind {
+            EXPOSE => a.tray[0].dirty = true
+            CONFIGURE => { a.tray[0].w = ev.int(56).to_u64(); a.tray[0].h = ev.int(60).to_u64(); a.tray[0].dirty = true }
+            BUTTON_PRESS => a.open_menu()
+            DESTROYED => a.tray = []
+            _ => {}
+        }
+        return
+    }
+    if !a.toast.is_empty() && w == a.toast[0].win.id {
+        if kind == EXPOSE { if !a.toast.is_empty() { a.toast[0].win.dirty = true } }
+        if kind == BUTTON_PRESS {
+            let act = a.toast[0].act
+            a.drop_toast()
+            a.act(act)
+        }
+        return
+    }
+    if !a.thumb.is_empty() && w == a.thumb[0].win.id {
+        if a.drag_out.is_some() { a.drag_on(ev); return }
+        let act = a.thumb[0].on_event(ev)
+        if act is .DragOut { a.drag_start(); return }
+        a.act(act)
+        if act is .Pin | .Save | .Upload && !a.cfg.on(.KeepThumb) { a.drop_thumb() }
+        return
+    }
+    if !a.settings.is_empty() && w == a.settings[0].win.id {
+        let act = a.settings[0].on_event(a.c, ev, mut a.cfg)
+        a.settings_act(act)
+        return
+    }
+    for i in 0..a.pins.len() {
+        if a.pins[i].win.id != w { continue }
+        match a.pins[i].on_event(a.c, ev) {
+            .Dismiss => {
+                a.c.close(a.pins[i].win)
+                let _ = try a.pins.remove(i)
+            }
+            .Edit => a.open_picture(a.pins[i].image.clone())
+            _ => {}
+        }
+        return
+    }
+    if !a.editor.is_empty() && w == a.editor[0].win.id {
+        if kind == CLIENT_MESSAGE && a.dropped(ev) { return }
+        let act = a.editor[0].on_event(a.c, ev, a.f, mut a.cfg)
+        let clip = std.mem.take(mut a.editor[0].clip)
+        let say = std.mem.take(mut a.editor[0].say)
+        if !clip.is_empty() { a.copy_words(clip) }
+        if !say.is_empty() { a.note(say) }
+        a.act(act)
+    }
+}
+
+priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
+    match act {
+        .Dismiss => {
+            if !a.settings.is_empty() {
+                if a.settings[0].recording.is_some() { a.bind_keys(true) }
+                a.c.close(a.settings[0].win)
+            }
+            a.settings = []
+        }
+        .Record(255) => {
+            if !a.settings.is_empty() { a.settings[0].recording = .None }
+            a.bind_keys(true)
+        }
+        .Record(i) => {
+            if !a.settings.is_empty() { a.settings[0].recording = .Some(i) }
+            // Let go of the current shortcuts, or pressing one would run it instead.
+            a.bind_keys(false)
+        }
+        .Flip(.HideTray) => {
+            if a.cfg.on(.HideTray) {
+                if !a.tray.is_empty() { a.c.close(a.tray[0]) }
+                a.tray = []
+            } else { a.join_tray() }
+        }
+        // So you know what you've turned on.
+        .Flip(.Sound) => a.click()
+        .PasteImage => {
+            let s = first_line(a.paste_words())
+            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.texts[setting_index(f)].push(s) }
+        }
+        .CopyLink(i) => {
+            a.copy_words(link_of(a.links[i]))
+            a.note("Link copied")
+        }
+        .ForgetLink(i) => {
+            let at = a.links[i].find("\t") ?? return
+            let key: str = a.links[i][at + 1..].clone()
+            if !a.job(.Remove, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .None, "")) { a.say("Install curl to delete uploads", "", .None) }
+        }
+        _ => {}
+    }
+}
+
+priv fn App.hotkey(mut a: App, ev: Event) needs { Desktop } {
+    if !a.scroll.is_empty() {
+        if ev.plain_key() == K_ESC { a.end_scroll(.Done) }
+        return
+    }
+    let mods = ev.mods() & (CTRL | SHIFT | ALT | SUPER)
+    for i in 0..a.bound.len() {
+        if a.bound[i] is .Some(k) && k.mods == mods && Xlib.keysym_to_code(a.c.d, k.sym).to_u32() == ev.detail() {
+            a.run(BINDABLE[i])
+            return
+        }
+    }
+}
+
+priv fn App.drag_start(mut a: App) needs { Desktop } {
+    if a.thumb.is_empty() { return }
+    let im = a.thumb[0].image.clone()
+    let .Some(p) = shot.encode(im, a.cfg.format) else { return }
+    // The receiver may read the file later, so it stays until the next drag replaces it.
+    let dir = "${cache_dir()}/drag"
+    try {
+        if std.sys.Fs.exists(dir)? { for f in std.sys.Fs.list(dir)? { std.sys.Fs.remove("$dir/${f.name}")? } } else { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+    } catch { std.sys.IoError { .. } => { a.say("Couldn't prepare the picture", "", .None); return } }
+    let path = "$dir/${shot.file_name(a.cfg.text(.Template), local_stamp(), im.width, im.height, a.cfg.count)}.${p.1}"
+    if !put_file(path, p.0) { a.say("Couldn't prepare the picture", "", .None); return }
+    a.offer.dragged = "file://${url_escape(path, true)}"
+    let _ = Xlib.set_owner(a.c.d, a.c.atoms.dnd_selection, a.home.id, 0)
+    a.drag_out = .Some(DragOut { target: 0, accepted: false, waiting: false })
+}
+
+/// Follows the pointer while a capture is dragged. The button being held keeps events coming.
+priv fn App.drag_on(mut a: App, ev: Event) needs { Desktop } {
+    let .Some(d) = a.drag_out else { return }
+    let c = a.c
+    let at = c.atoms
+    let me = a.home.id
+    match ev.kind() {
+        MOTION => {
+            let skip = a.own_windows()
+            if !a.editor.is_empty() { skip.push(a.editor[0].win.id) }
+            let over = c.drop_target(ev.root_x(), ev.root_y(), skip)
+            if over != d.target {
+                if d.target != 0 { c.message(d.target, d.target, at.dnd_leave, [me], 0) }
+                if over != 0 { c.message(over, over, at.dnd_enter, [me, 5 << 24, at.uri_list, 0, 0], 0) }
+                d = DragOut { target: over, accepted: false, waiting: false }
+            }
+            if over != 0 && !d.waiting {
+                c.message(over, over, at.dnd_position, [me, 0, ev.root_x().to_u64() << 16 | ev.root_y().to_u64(), ev.time(), at.dnd_copy], 0)
+                d.waiting = true
+            }
+            a.drag_out = .Some(d)
+        }
+        BUTTON_RELEASE => {
+            if d.target != 0 && d.accepted { c.message(d.target, d.target, at.dnd_drop, [me, 0, ev.time()], 0) }
+            else if d.target != 0 { c.message(d.target, d.target, at.dnd_leave, [me], 0) }
+            a.drag_out = .None
+        }
+        _ => {}
+    }
+}
+
+/// Files dragged in from a file manager (the XDND protocol). False for other messages.
+priv fn App.dropped(mut a: App, ev: Event) -> bool needs { Desktop } {
+    let c = a.c
+    let at = c.atoms
+    let kind = ev.word(40)
+    let win = ev.window()
+    if kind == at.dnd_enter { a.drop_from = ev.word(56); return true }
+    if kind == at.dnd_leave { a.drop_from = 0; return true }
+    if kind == at.dnd_position {
+        c.message(ev.word(56), ev.word(56), at.dnd_status, [win, 1, 0, 0, at.dnd_copy], 0)
+        return true
+    }
+    if kind != at.dnd_drop { return false }
+    let from = ev.word(56)
+    let got: Option<svg.Canvas> = .None
+    if c.fetch(at.dnd_selection, at.uri_list, a.home.id) is .Some(b) {
+        for line in (std.text.from_utf8(b) ?? "").split("\n") {
+            if path_of_uri(line.trim().clone()) is .Some(p) && got.is_none() { got = decode((std.sys.Fs.read(p) ?? []).view_of()) }
+        }
+    }
+    c.message(from, from, at.dnd_finished, [win, if got.is_some() { 1 } else { 0 }, at.dnd_copy], 0)
+    match got {
+        .Some(im) => if !a.editor.is_empty() { a.editor[0].add_overlay(im.clone()) }
+        .None => a.say("That isn't a picture Bloodshot can open", "", .None)
+    }
+    true
+}
+
+/// Timers, helpers and settings: whatever isn't an event. Answers how long the loop may sleep.
+pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
+    let now = std.sys.Clock.now()
+    let next = now + SECOND * 60
+    if !a.toast.is_empty() { if now >= a.toast[0].until { a.drop_toast() } else { next = std.num.min(next, a.toast[0].until) } }
+    if !a.thumb.is_empty() && !a.cfg.on(.KeepThumb) {
+        if a.thumb[0].hot { a.thumb[0].born = now }
+        let end = a.thumb[0].born + SECOND * 6
+        if now >= end { a.drop_thumb() } else { next = std.num.min(next, end) }
+    }
+    a.wipe()
+    if a.look_ahead(now) is .Some(at) { next = std.num.min(next, at) }
+    if a.pending is .Some(p) {
+        if now >= p.due {
+            let grab = p.grab
+            let then = p.then.clone()
+            a.pending = .None
+            a.take(grab, move then)
+        } else { next = std.num.min(next, p.due) }
+    }
+    if a.overlay.is_empty() { a.release() }
+    if a.tidy is .Some(at) && a.overlay.is_empty() && a.scroll.is_empty() {
+        if now >= at { a.pack_one() }
+        if a.tidy is .Some(t) { next = std.num.min(next, t) }
+    }
+    if !a.scroll.is_empty() {
+        if now >= a.scroll[0].due {
+            match a.scroll[0].tick(a.c, now) {
+                .Again => next = std.num.min(next, now + SECOND / 16)
+                end => a.end_scroll(end)
+            }
+        } else { next = std.num.min(next, a.scroll[0].due) }
+    }
+    for i in 0..a.jobs.len() {
+        let over = try { a.jobs[i].child.try_wait()?.is_some() } catch { std.sys.IoError { .. } => true }
+        next = std.num.min(next, now + SECOND / 20)
+        if over {
+            let j = try { a.jobs.remove(i)? } catch { std.NotFound { .. } => break }
+            a.finish_job(move j)
+            break
+        }
+    }
+    let dump = a.cfg.dump()
+    if dump != a.saved {
+        if !a.cfg.save() { a.say("Couldn't save the settings", "", .None) }
+        a.saved = move dump
+    }
+    ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1
+}
+
+/// Redraws whatever changed, and answers whether anything had.
+pub fn App.draw(mut a: App) -> bool needs { Desktop } {
+    let c = a.c
+    let any = false
+    if !a.overlay.is_empty() && a.overlay[0].win.dirty { a.overlay[0].draw(c, a.f, a.cfg); any = true }
+    if !a.editor.is_empty() {
+        if a.editor[0].win.dirty { a.editor[0].draw(c, a.f, a.cfg); any = true }
+        else if a.editor[0].bar_dirty { a.editor[0].redraw_bar(c, a.f, a.cfg); any = true }
+    }
+    for i in 0..a.pins.len() { if a.pins[i].win.dirty { a.pins[i].draw(c); any = true } }
+    if !a.settings.is_empty() && a.settings[0].win.dirty { a.settings[0].draw(c, a.f, a.cfg, a.links, a.holds); any = true }
+    if !a.thumb.is_empty() && a.thumb[0].win.dirty { a.thumb[0].draw(c, a.f, a.cfg); any = true }
+    if !a.toast.is_empty() && a.toast[0].win.dirty { a.toast[0].draw(c, a.f); any = true }
+    if !a.menu.is_empty() && a.menu[0].win.dirty { a.menu[0].draw(c, a.f); any = true }
+    if !a.tray.is_empty() && a.tray[0].dirty { draw_tray(mut a.tray[0], c); any = true }
+    a.point()
+    any
+}
+
+/// Shapes the pointer after what it's over, in every window.
+priv fn App.point(mut a: App) needs { Xlib } {
+    let c = a.c
+    if !a.editor.is_empty() {
+        let k = a.editor[0].pointer(a.f)
+        c.point(mut a.editor[0].win, k)
+    }
+    for i in 0..a.pins.len() {
+        let k = a.pins[i].pointer()
+        c.point(mut a.pins[i].win, k)
+    }
+    if !a.settings.is_empty() {
+        let k = a.settings[0].pointer()
+        c.point(mut a.settings[0].win, k)
+    }
+    if !a.thumb.is_empty() {
+        let k = a.thumb[0].pointer()
+        c.point(mut a.thumb[0].win, k)
+    }
+    if !a.menu.is_empty() {
+        let k = a.menu[0].pointer()
+        c.point(mut a.menu[0].win, k)
+    }
+    // A message goes away when it's clicked, and some do more.
+    if !a.toast.is_empty() { c.point(mut a.toast[0].win, HAND) }
+    if !a.tray.is_empty() { c.point(mut a.tray[0], HAND) }
+}
+
+pub fn App.has_tray(a: App) -> bool { !a.tray.is_empty() }
+pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
+
+/// Stops helpers and gives every window back.
+pub fn App.close(move a: App) needs { Desktop } {
+    a.close_editor()
+    while !a.overlay.is_empty() {
+        let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => break }
+        a.close_picker(o)
+    }
+    for w in a.spare { a.c.close(w) }
+    a.c.close(a.home)
+    a.drop_camera()
+    let App { jobs, camera, c, .. } = move a
+    for k in move camera { (move k).close() }
+    for j in move jobs {
+        let Job { child, .. } = move j
+        child.abort()
+    }
+    let _ = Xlib.sync(c.d, 0)
+}

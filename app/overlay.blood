@@ -1,0 +1,485 @@
+namespace bloodshot
+
+/// What the picked area is for.
+@derive(Copy, Eq)
+pub enum Purpose { Take, Read, Scroll { up: bool }, Append }
+
+@derive(Copy, Eq)
+pub enum Picked { Waiting, Cancelled, Chosen { r: shot.Rect }, Freeze }
+
+/// Something drawn over the screen, and what it shows, so that only changes are drawn again.
+@derive(Eq)
+priv struct Piece { r: shot.Rect, says: str }
+
+/// What the picker lies over: a picture of the screen, or the screen itself under a parked window.
+/// A picture goes on the parked window as well, where there is one.
+pub enum Ground { Frozen { im: svg.Canvas, win: Option<Win> }, Live { win: Win } }
+
+/// The full-screen area picker. It shows a frozen copy of the screen, so menus and hover states
+/// stay put while the area is being drawn. Where a picture of the screen is slow to get, it lies
+/// over the live screen instead, and the picture is taken once the area is known.
+pub struct Overlay {
+    pub win: Win
+    /// Takes the keyboard on Wayland; 0 elsewhere.
+    pub keys: u64
+    /// Pointer moves seen while the keyboard is elsewhere, or none while it's here.
+    priv away: Option<u64>
+    pub purpose: Purpose
+    pub then: Vec<shot.After>
+    /// Empty while the screen is live.
+    pub shot: svg.Canvas
+    pub live: bool
+    /// Its window is the parked one, and goes back there.
+    pub kept: bool
+    /// Whether the pointer's place is known yet. On Wayland X has to be told first.
+    priv found: bool
+    // What is on screen now.
+    priv marks: Vec<Piece>
+    priv hole: shot.Rect
+    priv lit: Option<bool>
+    priv start: Option<(f64, f64)>
+    priv x: f64
+    priv y: f64
+    /// Where the pointer really is, while Ctrl slows the drawn cursor down.
+    priv raw_x: f64
+    priv raw_y: f64
+    priv windows: Option<Vec<Area>>
+    /// Wayland hides other programs' windows, so there may be none to pick.
+    priv can_pick: bool
+    priv monitors: Vec<Area>
+    priv lens: bool
+    priv zoomed: bool
+    priv square: bool
+    /// Long lines through the pointer, before the drag.
+    priv guides: bool
+    /// Counts the areas drawn, from 1 to 15 and round again.
+    priv count: u32
+    /// Whether every move of the mouse is reported now. A picker with nothing to draw lets it sleep.
+    priv hears: bool
+}
+
+pub fn Overlay.open(c: Conn, move on: Ground, purpose: Purpose, move then: Vec<shot.After>, pick_window: bool, guides: bool, own: Vec<u64>) -> Overlay needs { Xlib, std.Unsafe, std.sys.Env } {
+    let live = on is .Live { .. }
+    let kept = !(on is .Frozen { win: .None, .. })
+    let (win, shot) = match move on {
+        .Live { win } => {
+            c.unpark(mut win)
+            (win, svg.Canvas { width: win.w, height: win.h, pixels: [] })
+        }
+        .Frozen { im, win: .Some(win) } => {
+            c.unpark(mut win)
+            (win, move im)
+        }
+        .Frozen { im, .. } => {
+            let win = c.window("Bloodshot capture", .Popup, 0, 0, im.width, im.height, false)
+            c.point(mut win, CROSS_HAIR)
+            c.show(win)
+            (win, move im)
+        }
+    }
+    let skip = own.clone()
+    skip.push(win.id)
+    let found = c.window_areas(skip)
+    let can_pick = !found.is_empty()
+    let windows: Option<Vec<Area>> = if pick_window && can_pick { .Some(move found) } else { .None }
+    let keys = c.hold_keys(0, 0)
+    let _ = Xlib.sync(c.d, 0)
+    let _ = Xlib.grab_keyboard(c.d, win.id, 0, 1, 1, 0)
+    let _ = Xlib.grab_pointer(c.d, win.id, 0, 0x4 | 0x8 | 0x10 | 0x40, 1, 1, 0, 0, 0)
+    let (px, py) = c.pointer()
+    Overlay {
+        win, keys, away: if keys == 0 { .None } else { .Some(0) }, purpose, then: move then, shot: move shot, live, kept, found: !kept
+        marks: [], hole: shot.Rect {}, lit: if live { .Some(false) } else { .None }, start: .None
+        x: px.to_f64(), y: py.to_f64(), raw_x: px.to_f64(), raw_y: py.to_f64(), windows: move windows, can_pick, monitors: c.monitors(), lens: true, zoomed: false, square: false, guides, count: 1, hears: true
+    }
+}
+
+/// Takes the picker off the screen. A live one's window is only parked.
+pub fn Overlay.close(o: Overlay, c: Conn) needs { Xlib } {
+    let _ = Xlib.ungrab_keyboard(c.d, 0)
+    let _ = Xlib.ungrab_pointer(c.d, 0)
+    if o.kept { c.park(o.win) } else { c.close(o.win) }
+    c.drop_keys(o.keys)
+    let _ = Xlib.sync(c.d, 0)
+}
+
+/// The area as drawn so far with the button down, or none.
+pub fn Overlay.drawn(o: Overlay) -> Option<shot.Rect> { if o.live && o.start.is_some() && !o.zoomed { o.area() } else { .None } }
+
+/// Draws the size again, so that the screen has something new to show.
+pub fn Overlay.nudge(mut o: Overlay) {
+    let left: Vec<Piece> = []
+    for m in o.marks { if !m.says.starts_with("size") { left.push(m.clone()) } }
+    o.marks = move left
+    o.win.dirty = true
+}
+
+/// Whether windows are being picked rather than an area drawn.
+pub fn Overlay.by_window(o: Overlay) -> bool { o.windows.is_some() }
+
+priv fn Overlay.area(o: Overlay) -> Option<shot.Rect> {
+    let bounds = shot.Rect { w: o.shot.width.to_f64(), h: o.shot.height.to_f64() }
+    if o.windows is .Some(ws) {
+        for a in ws {
+            if a.has(o.x.to_i32(), o.y.to_i32()) { return .Some(shot.Rect { x: a.x.to_f64(), y: a.y.to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }.intersect(bounds)) }
+        }
+        return .None
+    }
+    let .Some(s) = o.start else { return .None }
+    let (x, y) = if o.square { shot.squared(s.0, s.1, o.x, o.y, false) } else { (o.x, o.y) }
+    .Some(shot.Rect.from_corners(s.0, s.1, x, y).intersect(bounds))
+}
+
+pub fn Overlay.on_event(mut o: Overlay, c: Conn, ev: Event, own: Vec<u64>) -> Picked needs { Xlib, std.Unsafe } {
+    if ev.window() == o.keys && ev.int(40) != 1 && ev.int(40) != 2 {
+        if ev.kind() == FOCUS_IN { o.away = .None }
+        if ev.kind() == FOCUS_OUT { o.away = .Some(0) }
+    }
+    // Without the moves in between, a click or a key is what tells where the pointer is.
+    if !o.hears && (ev.kind() == BUTTON_PRESS || ev.kind() == KEY_PRESS) {
+        o.x = ev.root_x().to_f64()
+        o.y = ev.root_y().to_f64()
+        o.raw_x = o.x
+        o.raw_y = o.y
+    }
+    let picked = o.answer(c, ev, own)
+    let moves = o.guides || !o.live || !o.found || o.away.is_some() || o.start.is_some() || o.windows.is_some()
+    if moves != o.hears {
+        o.hears = moves
+        let _ = Xlib.regrab_pointer(c.d, 0x4 | 0x8 | 0x10 | (if moves { 0x40 } else { 0 }), 0, 0)
+    }
+    picked
+}
+
+priv fn Overlay.answer(mut o: Overlay, c: Conn, ev: Event, own: Vec<u64>) -> Picked needs { Xlib, std.Unsafe } {
+    match ev.kind() {
+        EXPOSE => o.win.dirty = true
+        ENTER => {
+            if !o.found {
+                o.found = true
+                o.x = ev.x().to_f64()
+                o.y = ev.y().to_f64()
+                o.raw_x = o.x
+                o.raw_y = o.y
+                o.win.dirty = true
+            }
+        }
+        MOTION => {
+            o.found = true
+            // GNOME's overview takes the keyboard and hands it to some other window.
+            if o.away is .Some(n) {
+                if n % 10 == 0 { c.ask_keys(o.keys) }
+                o.away = .Some(n + 1)
+            }
+            let x = ev.x().to_f64()
+            let y = ev.y().to_f64()
+            o.square = ev.mods() & SHIFT != 0
+            if ev.mods() & CTRL != 0 {
+                o.x = std.num.clamp(o.x + (x - o.raw_x) * 0.2, 0.0, o.shot.width.to_f64())
+                o.y = std.num.clamp(o.y + (y - o.raw_y) * 0.2, 0.0, o.shot.height.to_f64())
+            } else { o.x = x; o.y = y }
+            o.raw_x = x
+            o.raw_y = y
+            o.win.dirty = true
+        }
+        BUTTON_PRESS => {
+            if ev.detail() == 3 { return .Cancelled }
+            if ev.detail() != 1 { return .Waiting }
+            if o.windows.is_none() { o.start = .Some((std.f64.floor(o.x), std.f64.floor(o.y))) }
+            o.win.dirty = true
+        }
+        BUTTON_RELEASE => {
+            if ev.detail() != 1 { return .Waiting }
+            if o.area() is .Some(r) && r.w >= 3.0 && r.h >= 3.0 { return .Chosen { r } }
+            o.start = .None
+            o.win.dirty = true
+        }
+        KEY_PRESS => {
+            let (raw, _) = ev.key()
+            let sym = lower(raw)
+            let k = if ev.mods() & SHIFT != 0 { 10.0 } else { 1.0 }
+            let dx: f64 = 0.0
+            let dy: f64 = 0.0
+            match sym {
+                'a' => dx = -k
+                'd' => dx = k
+                'w' => dy = -k
+                's' => dy = k
+                _ => if arrow_of(raw) is .Some(d) {
+                    dx = d.0 * k
+                    dy = d.1 * k
+                }
+            }
+            if dx != 0.0 || dy != 0.0 {
+                let nx = std.num.clamp(o.x + dx, 0.0, o.shot.width.to_f64())
+                let ny = std.num.clamp(o.y + dy, 0.0, o.shot.height.to_f64())
+                o.x = nx
+                o.y = ny
+                o.raw_x = nx
+                o.raw_y = ny
+                let _ = Xlib.warp(c.d, 0, c.root, 0, 0, 0, 0, nx.to_i32(), ny.to_i32())
+            }
+            match sym {
+                K_ESC => return .Cancelled
+                K_RETURN | K_ENTER => return .Chosen { r: shot.Rect { w: o.shot.width.to_f64(), h: o.shot.height.to_f64() } }
+                'l' => if o.live { return .Freeze } else { o.lens = !o.lens }
+                'z' => if o.live { return .Freeze } else { o.zoomed = true }
+                0x20 => {
+                    o.start = .None
+                    let own_too = own.clone()
+                    own_too.push(o.win.id)
+                    own_too.push(o.keys)
+                    if o.can_pick { o.windows = if o.windows.is_some() { .None } else { .Some(c.window_areas(own_too)) } }
+                }
+                0xFFE1 | 0xFFE2 => o.square = true
+                _ => {}
+            }
+            o.win.dirty = true
+        }
+        KEY_RELEASE => {
+            let (raw, _) = ev.key()
+            if lower(raw) == 'z' { o.zoomed = false }
+            if raw == 0xFFE1 || raw == 0xFFE2 { o.square = false }
+            o.win.dirty = true
+        }
+        _ => {}
+    }
+    .Waiting
+}
+
+/// Draws what changed since last time. Both screens together are millions of pixels, far too many
+/// to send for every move of the mouse.
+pub fn Overlay.draw(mut o: Overlay, c: Conn, f: shot.Font, cfg: Config) needs { Xlib, std.Unsafe } {
+    let all = shot.Rect { w: o.shot.width.to_f64(), h: o.shot.height.to_f64() }
+    o.win.dirty = false
+    if o.zoomed {
+        o.draw_zoomed(c)
+        o.lit = .None
+        return
+    }
+    let lit = cfg.on(.LegacyArea) && o.start.is_none() && o.windows.is_none()
+    let hole = o.area() ?? shot.Rect {}
+    let marks = o.find_marks(f, cfg, hole, lit)
+    let stale: Vec<shot.Rect> = []
+    if o.lit != .Some(lit) {
+        if o.live {
+            // The X server can fill a whole screen by itself.
+            let _ = Xlib.set_background(c.d, o.win.id, if lit { 0 } else { SHADE.to_u64() })
+            let _ = Xlib.clear(c.d, o.win.id)
+            stale.push(hole)
+            for m in marks { stale.push(m.r) }
+        } else { stale.push(all) }
+    } else {
+        // Over a live screen the X server draws the long lines itself: nothing to send, whatever their length.
+        let quick = o.live && !lit && hole.is_empty() && o.hole.is_empty()
+        if quick { o.move_lines(c, marks, mut stale) }
+        for m in o.marks { if !marks.contains(m) && !(quick && m.says == "line") { stale.push(m.r) } }
+        for m in marks { if !o.marks.contains(m) && !(quick && m.says == "line") { stale.push(m.r) } }
+        shot.without(o.hole, hole, mut stale)
+        shot.without(hole, o.hole, mut stale)
+    }
+    for r in shot.gathered(stale) {
+        let x = std.f64.floor(r.x)
+        let y = std.f64.floor(r.y)
+        let t = shot.Rect { x, y, w: std.f64.ceil(r.right()) - x, h: std.f64.ceil(r.bottom()) - y }.intersect(all)
+        if !t.is_empty() { c.present_at(o.win, o.tile(t, f, cfg, hole, lit, marks), t.x.to_i32(), t.y.to_i32()) }
+    }
+    if hole != o.hole { o.count = o.count % 15 + 1 }
+    o.marks = move marks
+    o.hole = hole
+    o.sign(c)
+    o.lit = .Some(lit)
+}
+
+/// Marks the corners of every monitor with the count, as the very last thing: whoever sees it on
+/// the screen knows that the rest is there too. See `Mark`.
+priv fn Overlay.sign(o: Overlay, c: Conn) needs { Xlib } {
+    if !o.live { return }
+    let _ = Xlib.set_foreground(c.d, o.win.gc, (0xFF000000 | SIGN | o.count).to_u64())
+    for m in o.monitors {
+        for p in corners(m) { if !area_of(o.hole).has(p.0, p.1) { let _ = Xlib.fill(c.d, o.win.id, o.win.gc, p.0, p.1, 1, 1) } }
+    }
+}
+
+/// How to tell on this part of the desktop whether the picker is there, and shows just this area.
+pub fn Overlay.mark(o: Overlay, on: Area, r: shot.Rect) -> Mark {
+    if !o.live { return Mark {} }
+    // The size stands inside an area near the top, and would be in the picture.
+    let count = if r == o.hole && r.y > ABOVE && o.windows.is_none() { o.count } else { 0 }
+    for m in o.monitors {
+        for p in corners(m) {
+            if on.has(p.0, p.1) && !area_of(r).has(p.0, p.1) && !area_of(o.hole).has(p.0, p.1) { return Mark { colour: SIGN | count, x: p.0, y: p.1 } }
+        }
+    }
+    Mark { colour: 1 }
+}
+
+priv fn corners(m: Area) -> Vec<(i32, i32)> { [(m.x, m.y + m.h - 1), (m.x + m.w - 1, m.y + m.h - 1), (m.x, m.y), (m.x + m.w - 1, m.y)] }
+
+/// Wipes the old lines and draws the new. Whatever else they cross is left to be drawn again.
+priv fn Overlay.move_lines(o: Overlay, c: Conn, marks: Vec<Piece>, mut stale: Vec<shot.Rect>) needs { Xlib } {
+    if o.marks == marks { return }
+    for m in o.marks { if m.says == "line" { let _ = Xlib.clear_area(c.d, o.win.id, m.r.x.to_i32(), m.r.y.to_i32(), m.r.w.to_u32(), m.r.h.to_u32(), 0) } }
+    let _ = Xlib.set_foreground(c.d, o.win.gc, CROSS.to_u64())
+    for m in marks { if m.says == "line" { let _ = Xlib.fill(c.d, o.win.id, o.win.gc, m.r.x.to_i32(), m.r.y.to_i32(), m.r.w.to_u32(), m.r.h.to_u32()) } }
+    for m in marks {
+        if m.says == "line" { continue }
+        for l in o.marks { if l.says == "line" { stale.push(m.r.intersect(l.r)) } }
+        for l in marks { if l.says == "line" { stale.push(m.r.intersect(l.r)) } }
+    }
+}
+
+/// Ten times life size around the pointer, for placing a corner on an exact pixel.
+priv fn Overlay.draw_zoomed(o: Overlay, c: Conn) needs { Xlib, std.Unsafe } {
+    let w = o.shot.width
+    let h = o.shot.height
+    let p = shot.Painter.on(svg.Canvas { width: w, height: h, pixels: Vec.filled<u8>(w * h * 4, 0) })
+    let z = 10.0
+    let ox = std.f64.floor(o.x) - std.f64.floor(o.x / z)
+    let oy = std.f64.floor(o.y) - std.f64.floor(o.y / z)
+    shot.blit_view(mut p.canvas, o.shot, shot.Rect { w: w.to_f64(), h: h.to_f64() }, ox, oy, z)
+    p.border(shot.Rect { x: (std.f64.floor(o.x) - ox) * z, y: (std.f64.floor(o.y) - oy) * z, w: z, h: z }, 0.0, 1.5, ACCENT)
+    c.present(o.win, p.canvas)
+}
+
+/// Everything over the screen, in drawing order. `Overlay.tile` draws each by its first letter.
+priv fn Overlay.find_marks(o: Overlay, f: shot.Font, cfg: Config, hole: shot.Rect, lit: bool) -> Vec<Piece> {
+    let w = o.shot.width.to_f64()
+    let out: Vec<Piece> = []
+    if !hole.is_empty() {
+        // Corners reach 4 pixels out. Nothing of this may lie in the area: it's captured while this shows.
+        let e = shot.grow(hole, CORNER)
+        let t = CORNER + 2.0
+        for r in [shot.Rect { h: t, ..e }, shot.Rect { y: e.bottom() - t, h: t, ..e }, shot.Rect { w: t, ..e }, shot.Rect { x: e.right() - t, w: t, ..e }] { out.push(Piece { r, says: "edge ${e.x} ${e.y} ${e.w} ${e.h}" }) }
+        let s = "${hole.w.to_u64()} × ${hole.h.to_u64()}"
+        let lw = f.width(s, 13.0) + 18.0
+        out.push(Piece { r: shot.Rect { x: std.num.clamp(hole.x, 4.0, std.f64.max(w - lw - 4.0, 4.0)), y: if hole.y > ABOVE { hole.y - 30.0 } else { hole.y + 8.0 }, w: lw, h: 24.0 }, says: "size $s" })
+    }
+    if !o.found { return move out }
+    let m = area_at(o.monitors, o.x.to_i32(), o.y.to_i32())
+    if o.guides && o.start.is_none() && o.windows.is_none() {
+        out.push(Piece { r: shot.Rect { x: std.f64.floor(o.x), y: m.y.to_f64(), w: 1.0, h: m.h.to_f64() }, says: "line" })
+        out.push(Piece { r: shot.Rect { x: m.x.to_f64(), y: std.f64.floor(o.y), w: m.w.to_f64(), h: 1.0 }, says: "line" })
+    }
+    if o.lens && !o.live && o.windows.is_none() && !lit {
+        let at = o.lens_at()
+        out.push(Piece { r: shot.Rect { x: at.x - 1.0, y: at.y - 1.0, w: at.w + 2.0, h: at.h + 26.0 }, says: "zoom ${std.f64.floor(o.x)} ${std.f64.floor(o.y)}" })
+    }
+    if o.start.is_none() {
+        let s = o.hint()
+        let lw = f.width(s, 13.0) + 28.0
+        // On whichever half the pointer isn't, so it's never in the way.
+        let top = m.y.to_f64()
+        let tall = m.h.to_f64()
+        let y = if o.y < top + tall / 2.0 { top + tall - 76.0 } else { top + 40.0 }
+        out.push(Piece { r: shot.Rect { x: m.x.to_f64() + std.f64.round((m.w.to_f64() - lw) / 2.0), y, w: lw, h: 34.0 }, says: "hint $s" })
+    }
+    move out
+}
+
+/// One part of the picker as it should look now.
+priv fn Overlay.tile(o: Overlay, t: shot.Rect, f: shot.Font, cfg: Config, hole: shot.Rect, lit: bool, marks: Vec<Piece>) -> svg.Canvas {
+    let p = shot.Painter.on(o.ground(t, hole, lit))
+    let edged = false
+    for m in marks {
+        if m.r.intersect(t).is_empty() { continue }
+        let r = shot.Rect { x: m.r.x - t.x, y: m.r.y - t.y, ..m.r }
+        if m.says.starts_with("edge") {
+            if edged { continue }
+            edged = true
+            let e = shot.grow(hole, CORNER)
+            let a = shot.Rect { x: e.x - t.x, y: e.y - t.y, ..e }
+            p.border(shot.grow(a, 1.0 - CORNER), 0.0, 1.0, ACCENT)
+            let long = std.f64.min(18.0, std.f64.floor(std.f64.min(hole.w, hole.h) / 3.0) + CORNER)
+            for (x, y) in [(a.x, a.y), (a.right() - long, a.y), (a.x, a.bottom() - CORNER), (a.right() - long, a.bottom() - CORNER)] { p.rect(shot.Rect { x, y, w: long, h: CORNER }, 0.0, ACCENT) }
+            for (x, y) in [(a.x, a.y), (a.right() - CORNER, a.y), (a.x, a.bottom() - long), (a.right() - CORNER, a.bottom() - long)] { p.rect(shot.Rect { x, y, w: CORNER, h: long }, 0.0, ACCENT) }
+        } else if m.says.starts_with("size") {
+            p.rect(r, 9.0, ACCENT)
+            p.rect(shot.Rect { x: r.x, y: r.bottom() - 9.0, w: 9.0, h: 9.0 }, 1.5, ACCENT)
+            let _ = p.text(f, m.says[5..], 13.0, r.x + 9.0, r.y + 16.5, TEXT)
+        } else if m.says.starts_with("line") {
+            p.rect(r, 0.0, shot.Color.rgb(0xFFFFFF).with_alpha(0.35))
+        } else if m.says.starts_with("zoom") {
+            o.draw_lens(mut p, f, cfg, t)
+        } else {
+            p.rect(r, 10.0, INK.with_alpha(0.92))
+            let _ = p.text(f, m.says[5..], 13.0, r.x + 14.0, r.y + 21.5, TEXT)
+        }
+    }
+    p.into_canvas()
+}
+
+/// The screen under one tile: darkened outside the chosen area, or see-through when it's live.
+@overflow(wrap)
+priv fn Overlay.ground(o: Overlay, t: shot.Rect, hole: shot.Rect, lit: bool) -> svg.Canvas {
+    let w = t.w.to_u64()
+    let h = t.h.to_u64()
+    let tx = t.x.to_u64()
+    let ty = t.y.to_u64()
+    let out = Vec.filled<u8>(w * h * 4, 0)
+    let x0 = std.f64.floor(hole.x).to_u64()
+    let x1 = std.f64.ceil(hole.right()).to_u64()
+    let y0 = std.f64.floor(hole.y).to_u64()
+    let y1 = std.f64.ceil(hole.bottom()).to_u64()
+    let from = o.shot.pixels.view_of()
+    for y in 0..h {
+        let across = !hole.is_empty() && ty + y >= y0 && ty + y < y1
+        let row = ((ty + y) * o.shot.width + tx) * 4
+        for x in 0..w {
+            let bright = lit || across && tx + x >= x0 && tx + x < x1
+            let v: u32 = if o.live { if bright { 0 } else { SHADE } } else { std.bytes.load_u32_le(from, row + x * 4) }
+            // Six tenths of each channel, alpha untouched.
+            if !bright && !o.live { v = v & 0xFF000000 | ((v & 0xFF00FF) * 154 >> 8 & 0xFF00FF) | ((v & 0xFF00) * 154 >> 8 & 0xFF00) }
+            std.bytes.store_u32_le(mut out.items, (y * w + x) * 4, v)
+        }
+    }
+    svg.Canvas { width: w, height: h, pixels: move out }
+}
+
+/// The colour of the picker's mark, too dark to notice, with room for the count.
+priv const SIGN: u32 = 0x1B1E10
+
+/// How far down an area must begin for its size to stand above it, and not inside.
+priv const ABOVE: f64 = 34.0
+
+/// A line of the crosshair over the shade: a third white.
+priv const CROSS: u32 = 0x9C595959
+
+priv const LENS: f64 = 120.0
+
+/// How thick the corners around the area are.
+priv const CORNER: f64 = 4.0
+
+priv fn Overlay.lens_at(o: Overlay) -> shot.Rect {
+    let x = if o.x + 24.0 + LENS > o.shot.width.to_f64() { o.x - 24.0 - LENS } else { o.x + 24.0 }
+    let y = if o.y + 50.0 + LENS > o.shot.height.to_f64() { o.y - 50.0 - LENS } else { o.y + 24.0 }
+    shot.Rect { x: std.f64.floor(x), y: std.f64.floor(y), w: LENS, h: LENS }
+}
+
+priv fn Overlay.draw_lens(o: Overlay, mut p: shot.Painter, f: shot.Font, cfg: Config, t: shot.Rect) {
+    let z = 8.0
+    let on = o.lens_at()
+    let at = shot.Rect { x: on.x - t.x, y: on.y - t.y, ..on }
+    let fx = std.f64.floor(o.x)
+    let fy = std.f64.floor(o.y)
+    p.rect(shot.grow(at, 1.0), 0.0, INK)
+    shot.blit_view(mut p.canvas, o.shot, at, fx - 7.0, fy - 7.0, z)
+    p.border(shot.Rect { x: at.x + 56.0, y: at.y + 56.0, w: z, h: z }, 0.0, 1.0, ACCENT)
+    p.border(shot.grow(at, 1.0), 0.0, 1.0, TEXT.with_alpha(0.6))
+    let q = shot.color_at(o.shot, fx.to_i64(), fy.to_i64())
+    let bar = shot.Rect { x: at.x - 1.0, y: at.bottom() + 1.0, w: LENS + 2.0, h: 24.0 }
+    p.rect(bar, 0.0, INK)
+    p.rect(shot.Rect { x: bar.x + 6.0, y: bar.y + 6.0, w: 12.0, h: 12.0 }, 3.0, q)
+    let _ = p.text(f, fit_text(f, q.format(cfg.color_format), 11.0, LENS - 26.0), 11.0, bar.x + 24.0, bar.y + 16.0, TEXT)
+}
+
+priv fn Overlay.hint(o: Overlay) -> str {
+    if o.windows.is_some() { return "Click a window    Space  draw an area    Esc  cancel" }
+    let what = match o.purpose {
+        .Take => "Drag to capture"
+        .Read => "Drag over text or a QR code"
+        .Scroll => "Drag over the part that scrolls"
+        .Append => "Drag to add to your capture"
+    }
+    "$what${if o.can_pick { "    Space  pick a window" } else { "" }}    Z  ${if o.live { "freeze and zoom" } else { "zoom" }}    Esc  cancel"
+}

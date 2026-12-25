@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 354" font-family="Inter, -apple-system, 'Segoe UI', Ubuntu, 'Noto Sans', Helvetica, Arial, sans-serif" role="img">
+<title>Open the area picker: Bloodshot 62 ms, GNOME 200 ms, Flameshot 772 ms, ksnip 189 ms; Save an area: Bloodshot 8 ms, GNOME 69 ms, Flameshot 37 ms, gnome-screenshot 534 ms; Save the whole screen: Bloodshot 177 ms, GNOME 324 ms, Flameshot 590 ms, gnome-screenshot 714 ms</title>
+<rect x=".5" y=".5" width="899" height="353" rx="16" fill="#17090d" stroke="#3a1a22"/>
+<text x="28.0" y="38.0" font-size="18" fill="#f7eef0" font-weight="700" text-anchor="start">Open the area picker</text>
+<text x="28.0" y="58.0" font-size="13.5" fill="#b99ea5" font-weight="400" text-anchor="start">from command to usable picker</text>
+<text x="28.0" y="92.0" font-size="14" fill="#f7eef0" font-weight="700" text-anchor="start">Bloodshot</text>
+<text x="288.0" y="92.0" font-size="14" fill="#f7eef0" font-weight="700" text-anchor="end">62 ms</text>
+<path d="M28.0 100h16.9a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-16.9z" fill="#e52b3f"/>
+<text x="28.0" y="146.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">GNOME</text>
+<text x="288.0" y="146.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">200 ms</text>
+<path d="M28.0 154h63.4a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-63.4z" fill="#75606a"/>
+<text x="28.0" y="200.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">Flameshot</text>
+<text x="288.0" y="200.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">772 ms</text>
+<path d="M28.0 208h256.0a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-256.0z" fill="#75606a"/>
+<text x="28.0" y="254.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">ksnip</text>
+<text x="288.0" y="254.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">189 ms</text>
+<path d="M28.0 262h59.8a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-59.8z" fill="#75606a"/>
+<text x="28.0" y="308.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">gnome-screenshot</text>
+<text x="288.0" y="308.0" font-size="13.5" fill="#b99ea5" font-weight="400" text-anchor="end">shows no picker</text>
+<text x="320.0" y="38.0" font-size="18" fill="#f7eef0" font-weight="700" text-anchor="start">Save an area</text>
+<text x="320.0" y="58.0" font-size="13.5" fill="#b99ea5" font-weight="400" text-anchor="start">from letting go to file on disk</text>
+<text x="320.0" y="92.0" font-size="14" fill="#f7eef0" font-weight="700" text-anchor="start">Bloodshot</text>
+<text x="580.0" y="92.0" font-size="14" fill="#f7eef0" font-weight="700" text-anchor="end">8 ms</text>
+<path d="M320.0 100h1.9a1.9 1.9 0 0 1 1.9 1.9v8.2a1.9 1.9 0 0 1 -1.9 1.9h-1.9z" fill="#e52b3f"/>
+<text x="320.0" y="146.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">GNOME</text>
+<text x="580.0" y="146.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">69 ms</text>
+<path d="M320.0 154h29.7a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-29.7z" fill="#75606a"/>
+<text x="320.0" y="200.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">Flameshot</text>
+<text x="580.0" y="200.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">37 ms</text>
+<path d="M320.0 208h14.2a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-14.2z" fill="#75606a"/>
+<text x="320.0" y="254.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">ksnip</text>
+<text x="580.0" y="254.0" font-size="13.5" fill="#b99ea5" font-weight="400" text-anchor="end">refused by GNOME</text>
+<text x="320.0" y="308.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">gnome-screenshot</text>
+<text x="580.0" y="308.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">534 ms</text>
+<path d="M320.0 316h256.0a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-256.0z" fill="#75606a"/>
+<text x="612.0" y="38.0" font-size="18" fill="#f7eef0" font-weight="700" text-anchor="start">Save the whole screen</text>
+<text x="612.0" y="58.0" font-size="13.5" fill="#b99ea5" font-weight="400" text-anchor="start">from command to file on disk</text>
+<text x="612.0" y="92.0" font-size="14" fill="#f7eef0" font-weight="700" text-anchor="start">Bloodshot</text>
+<text x="872.0" y="92.0" font-size="14" fill="#f7eef0" font-weight="700" text-anchor="end">177 ms</text>
+<path d="M612.0 100h60.5a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-60.5z" fill="#e52b3f"/>
+<text x="612.0" y="146.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">GNOME</text>
+<text x="872.0" y="146.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">324 ms</text>
+<path d="M612.0 154h114.0a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-114.0z" fill="#75606a"/>
+<text x="612.0" y="200.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">Flameshot</text>
+<text x="872.0" y="200.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">590 ms</text>
+<path d="M612.0 208h210.8a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-210.8z" fill="#75606a"/>
+<text x="612.0" y="254.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">ksnip</text>
+<text x="872.0" y="254.0" font-size="13.5" fill="#b99ea5" font-weight="400" text-anchor="end">refused by GNOME</text>
+<text x="612.0" y="308.0" font-size="14" fill="#b99ea5" font-weight="400" text-anchor="start">gnome-screenshot</text>
+<text x="872.0" y="308.0" font-size="14" fill="#f7eef0" font-weight="400" text-anchor="end">714 ms</text>
+<path d="M612.0 316h256.0a4.0 4.0 0 0 1 4.0 4.0v4.0a4.0 4.0 0 0 1 -4.0 4.0h-256.0z" fill="#75606a"/>
+</svg>

@@ -1,0 +1,32 @@
+[Desktop Entry]
+Type=Application
+Name=Bloodshot
+Comment=Capture, mark up and share screenshots
+Exec=bloodshot %u
+Icon=bloodshot
+Categories=Graphics;Utility;
+Keywords=screenshot;capture;annotate;ocr;pixel;ruler;color;
+MimeType=x-scheme-handler/bloodshot;
+StartupWMClass=Bloodshot
+StartupNotify=false
+Actions=area;fullscreen;window;ocr;settings;
+
+[Desktop Action area]
+Name=Capture area
+Exec=bloodshot area
+
+[Desktop Action fullscreen]
+Name=Capture screen
+Exec=bloodshot fullscreen
+
+[Desktop Action window]
+Name=Capture active window
+Exec=bloodshot window
+
+[Desktop Action ocr]
+Name=Copy text or QR code
+Exec=bloodshot ocr
+
+[Desktop Action settings]
+Name=Settings
+Exec=bloodshot settings

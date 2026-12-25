@@ -1,0 +1,176 @@
+namespace shot
+
+/// A straight (not premultiplied) 8-bit sRGB colour.
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub r: u8 = 0
+    pub g: u8 = 0
+    pub b: u8 = 0
+    pub a: u8 = 255
+}
+
+pub fn Color.rgb(hex: u32) -> Color {
+    Color { r: (hex >> 16 & 255).to_u8(), g: (hex >> 8 & 255).to_u8(), b: (hex & 255).to_u8() }
+}
+
+pub fn Color.with_alpha(c: Color, a: f64) -> Color {
+    Color { a: std.f64.round(std.num.clamp(a, 0.0, 1.0) * 255.0).to_u8(), ..c }
+}
+
+pub fn Color.to_hex(c: Color) -> u32 { c.r.to_u32() << 16 | c.g.to_u32() << 8 | c.b.to_u32() }
+
+/// The packed premultiplied `0xAABBGGRR` word the rasteriser takes.
+pub fn Color.packed(c: Color) -> u32 {
+    let a = c.a.to_u32()
+    let r = (c.r.to_u32() * a + 127) / 255
+    let g = (c.g.to_u32() * a + 127) / 255
+    let b = (c.b.to_u32() * a + 127) / 255
+    a << 24 | b << 16 | g << 8 | r
+}
+
+pub fn Color.mix(a: Color, b: Color, t: f64) -> Color {
+    Color { r: mix8(a.r, b.r, t), g: mix8(a.g, b.g, t), b: mix8(a.b, b.b, t), a: mix8(a.a, b.a, t) }
+}
+
+priv fn mix8(a: u8, b: u8, t: f64) -> u8 {
+    std.f64.round(a.to_f64() + (b.to_f64() - a.to_f64()) * t).to_u8()
+}
+
+@derive(Copy, Eq, Show)
+pub enum ColorFormat { Hex, HexBare, Rgb, Hsl, Oklch }
+
+pub const COLOR_FORMATS: [ColorFormat; 5] = [.Hex, .HexBare, .Rgb, .Hsl, .Oklch]
+
+pub fn ColorFormat.label(f: ColorFormat) -> str {
+    match f {
+        .Hex => "HEX"
+        .HexBare => "HEX, no #"
+        .Rgb => "RGB"
+        .Hsl => "HSL"
+        .Oklch => "OKLCH"
+    }
+}
+
+pub fn ColorFormat.key(f: ColorFormat) -> str {
+    match f { .Hex => "hex", .HexBare => "hex-bare", .Rgb => "rgb", .Hsl => "hsl", .Oklch => "oklch" }
+}
+
+pub fn ColorFormat.from_key(s: str) -> Option<ColorFormat> {
+    for f in COLOR_FORMATS { if f.key() == s { return .Some(f) } }
+    .None
+}
+
+pub fn Color.format(c: Color, f: ColorFormat) -> str {
+    match f {
+        .Hex => "#${hex6(c)}"
+        .HexBare => hex6(c)
+        .Rgb => "rgb(${c.r}, ${c.g}, ${c.b})"
+        .Hsl => {
+            let (h, s, l) = c.to_hsl()
+            "hsl(${round_u(h)}, ${round_u(s * 100.0)}%, ${round_u(l * 100.0)}%)"
+        }
+        .Oklch => {
+            let (l, k, h) = c.to_oklch()
+            "oklch(${fixed(l * 100.0, 1)}% ${fixed(k, 3)} ${fixed(h, 1)})"
+        }
+    }
+}
+
+priv fn round_u(v: f64) -> u64 { std.f64.round(std.f64.max(v, 0.0)).to_u64() }
+
+/// `v` with `places` digits after the point.
+pub fn fixed(v: f64, places: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..places { scale *= 10 }
+    let neg = v < 0.0
+    let n = std.f64.round((if neg { -v } else { v }) * scale.to_f64()).to_u64()
+    let out = if neg && n > 0 { "-${n / scale}" } else { "${n / scale}" }
+    if places > 0 {
+        out.push(".")
+        let rest = "${n % scale}"
+        for _ in rest.len()..places { out.push("0") }
+        out.push(rest)
+    }
+    out
+}
+
+priv const HEX_DIGITS: str = "0123456789ABCDEF"
+
+priv fn hex6(c: Color) -> str {
+    let out = ""
+    let v = c.to_hex()
+    for i in 0..6u64 {
+        let d = (v >> ((5 - i) * 4).to_u32() & 15).to_u64()
+        out.push(HEX_DIGITS[d..d + 1])
+    }
+    out
+}
+
+pub fn Color.to_hsl(c: Color) -> (f64, f64, f64) {
+    let r = c.r.to_f64() / 255.0
+    let g = c.g.to_f64() / 255.0
+    let b = c.b.to_f64() / 255.0
+    let hi = std.f64.max(r, std.f64.max(g, b))
+    let lo = std.f64.min(r, std.f64.min(g, b))
+    let l = (hi + lo) / 2.0
+    let d = hi - lo
+    if d < 1e-9 { return (0.0, 0.0, l) }
+    let s = if l > 0.5 { d / (2.0 - hi - lo) } else { d / (hi + lo) }
+    let h = if hi == r { (g - b) / d + (if g < b { 6.0 } else { 0.0 }) }
+        else if hi == g { (b - r) / d + 2.0 }
+        else { (r - g) / d + 4.0 }
+    (h * 60.0, s, l)
+}
+
+priv fn srgb_linear(v: u8) -> f64 {
+    let c = v.to_f64() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+pub fn Color.to_oklch(c: Color) -> (f64, f64, f64) {
+    let r = srgb_linear(c.r)
+    let g = srgb_linear(c.g)
+    let b = srgb_linear(c.b)
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    let ll = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    let aa = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    let bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    let chroma = std.f64.hypot(aa, bb)
+    let hue = if chroma < 0.0005 { 0.0 } else { std.f64.atan2(bb, aa) * 180.0 / std.f64.PI }
+    (ll, chroma, if hue < 0.0 { hue + 360.0 } else { hue })
+}
+
+/// WCAG 2 relative luminance.
+pub fn Color.luminance(c: Color) -> f64 {
+    0.2126 * srgb_linear(c.r) + 0.7152 * srgb_linear(c.g) + 0.0722 * srgb_linear(c.b)
+}
+
+/// WCAG 2 contrast ratio, from 1 to 21.
+pub fn wcag_contrast(a: Color, b: Color) -> f64 {
+    let x = a.luminance()
+    let y = b.luminance()
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+/// APCA lightness contrast (Lc) of text on a background, from about -108 to 106.
+pub fn apca_contrast(text: Color, bg: Color) -> f64 {
+    let t = apca_y(text)
+    let b = apca_y(bg)
+    if std.f64.max(t, b) - std.f64.min(t, b) < 0.0005 { return 0.0 }
+    if b > t {
+        let s = (std.f64.pow(b, 0.56) - std.f64.pow(t, 0.57)) * 1.14
+        if s < 0.1 { 0.0 } else { (s - 0.027) * 100.0 }
+    } else {
+        let s = (std.f64.pow(b, 0.65) - std.f64.pow(t, 0.62)) * 1.14
+        if s > -0.1 { 0.0 } else { (s + 0.027) * 100.0 }
+    }
+}
+
+priv fn apca_y(c: Color) -> f64 {
+    let y = 0.2126729 * std.f64.pow(c.r.to_f64() / 255.0, 2.4)
+        + 0.7151522 * std.f64.pow(c.g.to_f64() / 255.0, 2.4)
+        + 0.0721750 * std.f64.pow(c.b.to_f64() / 255.0, 2.4)
+    if y < 0.022 { y + std.f64.pow(0.022 - y, 1.414) } else { y }
+}

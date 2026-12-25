@@ -1,0 +1,140 @@
+namespace bloodshot
+
+/// How to tell what the picker shows: the colour of one pixel of it. Its lowest four bits count the
+/// times the picker was drawn, or are 0 if it hasn't shown the area asked about. The colour is 0
+/// without a picker, and 1 if there's no such pixel.
+@derive(Copy)
+pub struct Mark { pub colour: u32 = 0, pub x: i32 = 0, pub y: i32 = 0 }
+
+/// The quick way to a picture of the screen: `bloodshot-frame`, which has GNOME hand over the
+/// screen's own pixels instead of a picture file. GNOME shows its recording sign on the top bar
+/// meanwhile, so this never takes the bar itself.
+pub struct Camera {
+    priv child: std.sys.IoChild
+    /// What the helper has said so far, and how much of that was heeded.
+    priv said: std.bytes.Bytes
+    priv heard: u64
+    /// The part of the desktop it's aimed at, once it is.
+    pub on: Option<Area>
+}
+
+/// Starts the helper. That takes a moment, so it's best done early. It shows nowhere yet.
+pub fn Camera.open() -> Option<Camera> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if !(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") { return .None }
+    let me = std.sys.Process.self_path() ?? ""
+    let end = me.rfind("/") ?? 0
+    let program = "${me[0..end]}/bloodshot-frame"
+    if !(std.sys.Fs.exists(program) ?? false) { return .None }
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, "-")
+    try { .Some(Camera { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, said: std.bytes.Bytes.new(), heard: 0, on: .None }) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Aims at a part of the desktop, which is when GNOME starts to show its sign.
+pub fn Camera.aim(mut k: Camera, on: Area) -> bool {
+    k.on = .Some(on)
+    k.tell("${on.x} ${on.y} ${on.w} ${on.h}")
+}
+
+/// Has an area within that taken in advance, while the picker shows it.
+pub fn Camera.look(mut k: Camera, r: Area, by: Mark, kind: u8) -> bool { k.order(1, r, by, kind) }
+
+/// Says which area within that to take, once the picker shows just that or has gone. `kind` asks
+/// for a file too: 0 for none, 1 for what suits the picture, 2 for PNG, 3 for JPEG, 4 for WebP.
+pub fn Camera.shoot(mut k: Camera, r: Area, by: Mark, kind: u8) -> bool { k.order(0, r, by, kind) }
+
+priv fn Camera.order(mut k: Camera, look: u8, r: Area, by: Mark, kind: u8) -> bool {
+    let .Some(on) = k.on else { return false }
+    let (mx, my): (i32, i32) = if by.colour > 1 { (by.x - on.x, by.y - on.y) } else { (0, 0) }
+    k.tell("$look ${r.x - on.x} ${r.y - on.y} ${r.w} ${r.h} ${by.colour} $mx $my $kind")
+}
+
+priv fn Camera.tell(mut k: Camera, line: str) -> bool {
+    try { k.child.write_all(std.bytes.of_str("$line\n").view_of())?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// The helper's next word: 1 for new pixels, more if they come with a file of that kind, 0 for
+/// nothing new.
+/// None if it's gone.
+pub fn Camera.word(mut k: Camera) -> Option<u8> {
+    if k.said.len() == k.heard {
+        let n = try { k.child.read_stdout_within(mut k.said, 1_200_000_000)? } catch { std.sys.IoError { .. } => return .None }
+        if n == 0 { return .None }
+    }
+    k.heard += 1
+    .Some(k.said.view_of()[k.heard - 1])
+}
+
+/// The pixels, from the helper's own memory. The window underneath may still be waking up, which
+/// one more word then tells.
+pub fn Camera.pixels(k: Camera, r: Area) -> Option<svg.Canvas> needs { std.sys.Fs } {
+    let px = std.sys.Fs.read("/proc/${k.child.pid()}/fd/200") ?? []
+    if px.len() != r.w.to_u64() * r.h.to_u64() * 4 { return .None }
+    .Some(shot.from_screen(px.view_of(), r.w.to_u64(), r.h.to_u64()))
+}
+
+pub fn Camera.file(k: Camera) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read("/proc/${k.child.pid()}/fd/201") ?? [] }
+
+/// Puts the camera away, and GNOME's recording sign with it.
+pub fn Camera.close(move k: Camera) needs { std.sys.Process } {
+    let Camera { child, .. } = move k
+    (move child).abort()
+}
+
+/// How tall the bar at the top of this monitor is, 0 if it has none. None if there's no telling
+/// where the recording sign would be: no monitor has a bar at its top, so it may be anywhere.
+pub fn Conn.bar_on(c: Conn, m: Area) -> Option<i32> needs { Xlib, std.Unsafe } {
+    // Mutter says where windows may go on each monitor; X has no standard way to ask that.
+    let (kind, v) = c.property(c.root, intern(c.d, "_GTK_WORKAREAS_D0"), false)
+    if kind == 0 { return .None }
+    let any = false
+    let here: Option<i32> = .None
+    for a in c.monitors() {
+        for i in 0..v.len() / 32 {
+            let x = std.bytes.load_u64_le(v.view_of(), i * 32).to_i32()
+            let y = std.bytes.load_u64_le(v.view_of(), i * 32 + 8).to_i32()
+            if !a.has(x, y) { continue }
+            if y > a.y { any = true }
+            if a == m { here = .Some(y - a.y) }
+        }
+    }
+    if any { here } else { .None }
+}
+
+/// Where to aim the camera for an area, and how much of the area the top bar takes up. That is the
+/// monitor it's on, or the whole desktop if it lies across several, clear of their bars.
+pub fn Conn.aim_for(c: Conn, r: Area) -> Option<(Area, i32)> needs { Xlib, std.Unsafe } {
+    if r.w <= 0 || r.h <= 0 { return .None }
+    for m in c.monitors() {
+        if m.holds(r) { return if c.bar_on(m) is .Some(b) { .Some((m, std.num.max(m.y + b - r.y, 0))) } else { .None } }
+    }
+    let (w, h) = c.size()
+    let all = Area { x: 0, y: 0, w, h }
+    if !all.holds(r) { return .None }
+    for m in c.monitors() {
+        let apart = r.x >= m.x + m.w || r.x + r.w <= m.x || r.y >= m.y + m.h || r.y + r.h <= m.y
+        let .Some(b) = c.bar_on(m) else { return .None }
+        if !apart && r.y < m.y + b { return .None }
+    }
+    .Some((all, 0))
+}
+
+/// Where GNOME will put the next picture file a portal asks it for.
+pub fn next_portal_file() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let dir = home.clone()
+    let base = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
+    for l in (std.sys.Fs.read_text("$base/user-dirs.dirs") ?? "").split("\n") {
+        if !l.starts_with("XDG_PICTURES_DIR=\"") || !l.ends_with("\"") { continue }
+        let p: str = l[18..l.len() - 1].clone()
+        if p.starts_with("$$HOME") { p = "$home${p[5..]}" }
+        if std.sys.Fs.exists(p) ?? false { dir = p.clone() }
+    }
+    let path = "$dir/Screenshot.png"
+    let n: u64 = 1
+    while std.sys.Fs.exists(path) ?? false {
+        path = "$dir/Screenshot-$n.png"
+        n += 1
+    }
+    path
+}

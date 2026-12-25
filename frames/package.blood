@@ -1,0 +1,14 @@
+/// `bloodshot-frame`: takes one frame of the screen straight from GNOME, without the picture file
+/// a desktop portal makes. A program of its own, so that the main one doesn't need PipeWire: with
+/// this one missing or failing, captures go through the portal.
+Package {
+    name: "frames"
+    entry: "frames.main"
+    deps: [
+        Dep { name: "shot" }
+    ]
+    ffi: Ffi {
+        symbols: ["pw_*", "dbus_*", "poll", "read", "malloc", "memcpy", "memfd_create", "dup2", "pwrite"]
+        linux: Link { libs: ["dbus-1", "pipewire-0.3"], lib_dirs: ["lib"] }
+    }
+}

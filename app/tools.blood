@@ -1,0 +1,198 @@
+namespace bloodshot
+
+/// A helper program running beside the event loop, and what its answer is for.
+pub struct Job {
+    pub child: std.sys.IoChild
+    pub kind: JobKind
+    /// The file, link or upload name the job is about.
+    pub about: str
+}
+
+@derive(Copy, Eq)
+pub enum JobKind { Codes, Words, Upload, Remove, SaveAs, Open, Print, Sound }
+
+/// Where a program named on PATH lives.
+pub fn find_tool(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin"
+    for dir in path.split(":") {
+        if !dir.is_empty() && (std.sys.Fs.exists("$dir/$name") ?? false) { return true }
+    }
+    false
+}
+
+/// Starts a helper. `input` goes to its stdin, which keeps secrets out of the process list.
+pub fn start_tool(program: str, args: Vec<str>, input: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        // A helper that exits early closes the pipe; its exit status tells the story.
+        if !input.is_empty() { try { child.write_all(std.bytes.of_str(input).view_of())? } catch { std.sys.IoError { .. } => {} } }
+        child.close_stdin()
+        .Some(move child)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// A folder only this user can read, for files handed to helpers.
+pub fn cache_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let base = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if base.is_empty() { base = "${std.sys.Env.var("HOME") ?? "/tmp"}/.cache" }
+    let dir = "$base/bloodshot"
+    try {
+        std.sys.Fs.make_dir_all(base)?
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+    } catch { std.sys.IoError { .. } => {} }
+    dir
+}
+
+pub fn decode(bytes: [u8]) -> Option<svg.Canvas> {
+    try { .Some(shot.from_image(image.decode(bytes, image.Caps { max_pixels: 200_000_000 })?)) }
+    catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None }
+}
+
+/// Width and height as a PNG file's first bytes give them.
+pub fn png_size(b: [u8]) -> Option<(u64, u64)> {
+    if b.len() < 24 || b[12..16] != b"IHDR" { return .None }
+    let w: u64 = 0
+    let h: u64 = 0
+    for i in 0..4u64 {
+        w = w * 256 + b[16 + i].to_u64()
+        h = h * 256 + b[20 + i].to_u64()
+    }
+    .Some((w, h))
+}
+
+pub fn format_of(path: str) -> u8 {
+    let p = ""
+    for ch in path.chars() { p.push(char_text(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch })) }
+    if p.ends_with(".jpg") || p.ends_with(".jpeg") { 2 } else if p.ends_with(".webp") { 3 } else { 1 }
+}
+
+pub fn local_stamp() -> shot.Stamp needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let d = std.time.at_offset(t, std.sys.Clock.zone_offset(t) ?? 0)
+    shot.Stamp { year: d.date.year.to_u64(), month: d.date.month.to_u64(), day: d.date.day.to_u64(), hour: d.time.hour.to_u64(), minute: d.time.minute.to_u64(), second: d.time.second.to_u64() }
+}
+
+/// A path in `dir` that nothing uses yet.
+pub fn free_path(dir: str, name: str, ext: str) -> str needs { std.sys.Fs } {
+    let p = "$dir/$name.$ext"
+    let n: u64 = 2
+    while std.sys.Fs.exists(p) ?? false {
+        p = "$dir/$name ($n).$ext"
+        n += 1
+    }
+    p
+}
+
+/// Percent-encodes everything but the characters every URL part may hold.
+pub fn url_escape(s: str, keep_slash: bool) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for b in std.bytes.of_str(s) {
+        let plain = b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 45 || b == 46 || b == 95 || b == 126 || keep_slash && b == 47
+        if plain { out.push(char_text(b.to_u32())) }
+        else {
+            out.push("%")
+            out.push(hex[(b >> 4).to_u64()..(b >> 4).to_u64() + 1])
+            out.push(hex[(b & 15).to_u64()..(b & 15).to_u64() + 1])
+        }
+    }
+    out
+}
+
+/// Turns `file:///a%20b` into `/a b`.
+pub fn path_of_uri(uri: str) -> Option<str> {
+    if !uri.starts_with("file://") { return .None }
+    let rest: str = uri[7..].clone()
+    let from = rest.find("/") ?? return .None
+    let b = std.bytes.of_str(rest)
+    let out: Vec<u8> = []
+    let i = from
+    while i < b.len() {
+        if b[i] == 37 && i + 2 < b.len() && hex_digit(b[i + 1]) is .Some(h) && hex_digit(b[i + 2]) is .Some(l) {
+            out.push(h * 16 + l)
+            i += 3
+        } else {
+            out.push(b[i])
+            i += 1
+        }
+    }
+    match try { std.text.from_utf8(out)? } catch { std.Malformed { .. } => return .None } { s => .Some(s.clone()) }
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { .Some(b - 48) } else if b >= 65 && b <= 70 { .Some(b - 55) } else if b >= 97 && b <= 102 { .Some(b - 87) } else { .None }
+}
+
+/// The address of a stored picture. Path-style, which every S3-compatible service accepts.
+pub fn object_url(cfg: Config, key: str) -> str {
+    let e: str = cfg.text(.Endpoint).to_owned()
+    while e.ends_with("/") { e = e[0..e.len() - 1].clone() }
+    if !e.contains("://") { e = "https://$e" }
+    "$e/${url_escape(cfg.text(.Bucket), false)}/${url_escape(key, true)}"
+}
+
+pub fn public_link(cfg: Config, key: str) -> str {
+    let e: str = cfg.text(.PublicUrl).to_owned()
+    if e.is_empty() { return object_url(cfg, key) }
+    while e.ends_with("/") { e = e[0..e.len() - 1].clone() }
+    "$e/${url_escape(key, true)}"
+}
+
+priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "")}\"" }
+
+/// The curl options for one signed S3 request, given on stdin so the keys never show in `ps`.
+pub fn s3_request(cfg: Config, key: str, file: Option<str>, mime: str) -> str {
+    let out = "silent\nshow-error\nfail\nmax-time = 120\n"
+    out.push("url = ${quoted(object_url(cfg, key))}\n")
+    out.push("user = ${quoted("${cfg.text(.AccessKey)}:${cfg.text(.SecretKey)}")}\n")
+    out.push("aws-sigv4 = ${quoted("aws:amz:${cfg.text(.Region)}:s3")}\n")
+    match file {
+        .Some(p) => {
+            out.push("upload-file = ${quoted(p)}\n")
+            out.push("header = ${quoted("Content-Type: $mime")}\n")
+        }
+        .None => out.push("request = \"DELETE\"\n")
+    }
+    out
+}
+
+/// Joins the lines of a paragraph, keeping blank lines and mending words split by a hyphen.
+pub fn join_lines(s: str) -> str {
+    let out = ""
+    for line in s.split("\n") {
+        let t: str = line.trim().clone()
+        if t.is_empty() {
+            if !out.is_empty() && !out.ends_with("\n\n") { out.push("\n\n") }
+            continue
+        }
+        if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+        else if !out.is_empty() && !out.ends_with("\n") { out.push(" ") }
+        out.push(t)
+    }
+    out.trim().clone()
+}
+
+test "a dropped file link becomes a path" {
+    assert path_of_uri("file:///home/x/a%20b%C3%A9.png") == Option.Some("/home/x/a bé.png")
+    assert path_of_uri("file://host/etc/x") == Option.Some("/etc/x")
+    assert path_of_uri("https://example.com/a.png").is_none()
+}
+
+test "joining lines keeps paragraphs and mends hyphens" {
+    assert join_lines("one\ntwo exam-\nple\n\n\nthree\n") == "one two example\n\nthree"
+}
+
+test "upload requests quote what the user typed" {
+    let c = Config.defaults("/h")
+    c.texts[setting_index(.Endpoint)] = "s3.example.com/"
+    c.texts[setting_index(.Bucket)] = "pics"
+    c.texts[setting_index(.AccessKey)] = "AK"
+    c.texts[setting_index(.SecretKey)] = "a\"b\\c\nurl = evil"
+    let r = s3_request(c, "a b.png", .Some("/tmp/x.png"), "image/png")
+    assert r.contains("url = \"https://s3.example.com/pics/a%20b.png\"\n")
+    assert r.contains("user = \"AK:a\\\"b\\\\curl = evil\"\n")
+    c.texts[setting_index(.PublicUrl)] = "https://img.example.com/"
+    assert public_link(c, "a b.png") == "https://img.example.com/a%20b.png"
+}

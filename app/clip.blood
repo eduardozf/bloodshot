@@ -1,0 +1,105 @@
+namespace bloodshot
+
+/// What this program is offering on the clipboard.
+pub struct Offer {
+    pub text: str = ""
+    pub png: Vec<u8> = []
+    /// The file being dragged into another program, as a `file://` link.
+    pub dragged: str = ""
+    priv sends: Vec<Send> = []
+}
+
+/// A large transfer in progress: X moves big selections in pieces, each one requested by the
+/// receiver deleting the last.
+priv struct Send { to: u64, prop: u64, kind: u64, at: u64, data: Vec<u8> }
+
+priv const PIECE: u64 = 262_144
+
+pub fn Offer.set(mut o: Offer, c: Conn, owner: u64, text: str, move png: Vec<u8>) needs { Xlib } {
+    o.text = text.clone()
+    o.png = move png
+    let _ = Xlib.set_owner(c.d, c.atoms.clipboard, owner, 0)
+}
+
+/// Answers a paste in another program.
+pub fn Offer.serve(mut o: Offer, c: Conn, e: Event) needs { Xlib } {
+    let to = e.word(40)
+    let target = e.word(56)
+    let prop = if e.word(64) == 0 { target } else { e.word(64) }
+    let ok = true
+    if e.word(48) == c.atoms.dnd_selection {
+        ok = target == c.atoms.uri_list && !o.dragged.is_empty()
+        if ok { o.give(c, to, prop, target, std.bytes.of_str("${o.dragged}\r\n")) }
+    } else if target == c.atoms.targets {
+        let list: Vec<u64> = [c.atoms.targets]
+        if !o.png.is_empty() { list.push(c.atoms.png) }
+        if !o.text.is_empty() { list.push(c.atoms.utf8); list.push(31) }
+        let b = std.bytes.Bytes.new()
+        for v in list { b.push_u64_le(v) }
+        let _ = Xlib.change_property(c.d, to, prop, 4, 32, 0, b.view_of(), list.len().to_i32())
+    } else if target == c.atoms.png && !o.png.is_empty() {
+        o.give(c, to, prop, target, o.png.clone())
+    } else if (target == c.atoms.utf8 || target == 31) && !o.text.is_empty() {
+        o.give(c, to, prop, target, std.bytes.of_str(o.text))
+    } else { ok = false }
+    let r = Vec.filled<u8>(192, 0)
+    r[0] = SELECTION_NOTIFY
+    std.bytes.store_u64_le(mut r.items, 32, to)
+    std.bytes.store_u64_le(mut r.items, 40, e.word(48))
+    std.bytes.store_u64_le(mut r.items, 48, target)
+    std.bytes.store_u64_le(mut r.items, 56, if ok { prop } else { 0 })
+    std.bytes.store_u64_le(mut r.items, 64, e.word(72))
+    let _ = Xlib.send_event(c.d, to, 0, 0, r.view_of())
+}
+
+priv fn Offer.give(mut o: Offer, c: Conn, to: u64, prop: u64, kind: u64, move data: Vec<u8>) needs { Xlib } {
+    if data.len() <= PIECE {
+        let _ = Xlib.change_property(c.d, to, prop, kind, 8, 0, data.view_of(), data.len().to_i32())
+        return
+    }
+    let _ = Xlib.select_input(c.d, to, 0x400000)
+    let size = std.bytes.Bytes.new()
+    size.push_u64_le(data.len())
+    let _ = Xlib.change_property(c.d, to, prop, c.atoms.incr, 32, 0, size.view_of(), 1)
+    o.sends.push(Send { to, prop, kind, at: 0, data: move data })
+}
+
+/// The receiver took a piece; send the next one. An empty piece ends the transfer.
+pub fn Offer.advance(mut o: Offer, c: Conn, e: Event) needs { Xlib } {
+    if e.int(56) != 1 { return }
+    for i in 0..o.sends.len() {
+        if o.sends[i].to != e.window() || o.sends[i].prop != e.word(40) { continue }
+        let from = o.sends[i].at
+        let to = std.num.min(from + PIECE, o.sends[i].data.len())
+        let _ = Xlib.change_property(c.d, o.sends[i].to, o.sends[i].prop, o.sends[i].kind, 8, 0, o.sends[i].data.view_of()[from..to], (to - from).to_i32())
+        o.sends[i].at = to
+        if from == to { let _ = try o.sends.remove(i) }
+        return
+    }
+}
+
+/// Fetches a selection from its owner, waiting at most two seconds in all.
+pub fn Conn.fetch(c: Conn, sel: u64, target: u64, w: u64) -> Option<Vec<u8>> needs { Xlib, Polling, std.Unsafe, std.sys.Clock } {
+    if Xlib.get_owner(c.d, sel) == 0 { return .None }
+    let _ = Xlib.delete_property(c.d, w, c.atoms.transfer)
+    let _ = Xlib.convert(c.d, sel, target, c.atoms.transfer, w, 0)
+    let until = std.sys.Clock.now() + 2_000_000_000
+    let e = Event.new()
+    let out: Vec<u8> = []
+    let pieces = false
+    while std.sys.Clock.now() < until {
+        if !c.wait(mut e, 50) { continue }
+        if e.kind() == SELECTION_NOTIFY && !pieces {
+            if e.word(56) == 0 { return .None }
+            let (kind, data) = c.property(w, c.atoms.transfer, true)
+            if kind == c.atoms.incr { pieces = true; continue }
+            return if kind == 0 { .None } else { .Some(move data) }
+        }
+        if pieces && e.kind() == PROPERTY && e.window() == w && e.word(40) == c.atoms.transfer && e.int(56) == 0 {
+            let (kind, data) = c.property(w, c.atoms.transfer, true)
+            if kind == 0 || data.is_empty() { return .Some(move out) }
+            out.append_copy(data)
+        }
+    }
+    .None
+}

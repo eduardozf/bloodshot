@@ -1,0 +1,74 @@
+namespace shot
+
+// Benchmarks: `blood bench shot`. One full HD screen of flat panels, text-like edges and grain.
+
+@overflow(wrap)
+priv fn sample_screen() -> svg.Canvas {
+    let w: u64 = 1920
+    let h: u64 = 1080
+    let px = Vec.filled<u8>(w * h * 4, 255)
+    let seed: u32 = 7
+    for y in 0..h {
+        for x in 0..w {
+            let v: u32 = 0xFFF5F5F5
+            if x >= 1200 {
+                // A photo: smooth colour with a little noise.
+                seed = seed * 1664525 + 1013904223
+                let n = (seed >> 29).to_u64()
+                v = 0xFF000000 | (x / 9 + n & 255).to_u32() << 16 | (y / 5 + n & 255).to_u32() << 8 | ((x + y) / 13 + n & 255).to_u32()
+            } else if y % 23 < 12 && x > 150 && x < 1100 && (x * 7 + y / 23 * 31) % 11 < 4 { v = 0xFF282828 }
+            std.bytes.store_u32_le(mut px.items, (y * w + x) * 4, v)
+        }
+    }
+    svg.Canvas { width: w, height: h, pixels: move px }
+}
+
+pub fn bench_png_encode_full_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = sample_screen()
+    let n: u64 = 0
+    while b.step() { n += (try { image.png_encode(to_image(c))?.len() } catch { _ => 0 }).black_box() }
+    n
+}
+
+pub fn bench_png_decode_full_hd(mut b: std.perf.Bencher) -> u64 {
+    let png: Vec<u8> = try { image.png_encode(to_image(sample_screen()))? } catch { _ => return 0 }
+    let n: u64 = 0
+    while b.step() { n += (try { from_image(image.decode(png.view_of(), image.Caps { max_pixels: 200_000_000 })?).width } catch { _ => 0 }).black_box() }
+    n
+}
+
+pub fn bench_crop_800x500(mut b: std.perf.Bencher) -> u64 {
+    let c = sample_screen()
+    let n: u64 = 0
+    while b.step() { n += (try { crop(c, Rect { x: 300.0, y: 200.0, w: 800.0, h: 500.0 })?.width } catch { _ => 0 }).black_box() }
+    n
+}
+
+pub fn bench_editor_view(mut b: std.perf.Bencher) -> u64 {
+    let c = sample_screen()
+    let dst = svg.Canvas { width: 880, height: 580, pixels: Vec.filled<u8>(880 * 580 * 4, 255) }
+    let n: u64 = 0
+    while b.step() {
+        blit_view(mut dst, c, Rect { w: 880.0, h: 580.0 }, 100.0, 100.0, 1.0)
+        n += dst.pixels[4000].to_u64().black_box()
+    }
+    n
+}
+
+pub fn bench_fit_view(mut b: std.perf.Bencher) -> u64 {
+    let c = sample_screen()
+    let dst = svg.Canvas { width: 1700, height: 900, pixels: Vec.filled<u8>(1700 * 900 * 4, 255) }
+    let n: u64 = 0
+    while b.step() {
+        blit_view(mut dst, c, Rect { w: 1700.0, h: 900.0 }, 0.0, 0.0, 0.8)
+        n += dst.pixels[4000].to_u64().black_box()
+    }
+    n
+}
+
+pub fn bench_prefers_png(mut b: std.perf.Bencher) -> u64 {
+    let c = sample_screen()
+    let n: u64 = 0
+    while b.step() { n += if prefers_png(c) { 1 } else { 2 } }
+    n
+}

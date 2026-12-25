@@ -1,0 +1,38 @@
+#!/bin/sh
+# Every way of capturing, and what happens to the result.
+N=21; . "$(dirname "$0")/desktop.sh"
+convert -size 1280x800 xc:'#2B3A4A' -fill '#F7F7F5' -draw 'rectangle 100,100 699,499' "$HOME/wall.png"
+display -window root "$HOME/wall.png"
+clip() { timeout 5 xclip -selection clipboard -t image/png -o > "$HOME/clip.png" 2>/dev/null; size_of "$HOME/clip.png"; }
+"$BIN" & APP=$!; sleep 1
+xdotool key ctrl+shift+2; check "area shortcut opens the picker" window "Bloodshot capture"
+xdotool key Escape; check "Esc cancels the picker" gone "Bloodshot capture"
+xdotool key ctrl+shift+2; window "Bloodshot capture" >/dev/null
+drag 100 100 400 300; check "area opens the editor" window Bloodshot
+xdotool key ctrl+c; sleep 0.4
+[ "$(clip)" = 300x200 ] && ok "copy puts a 300x200 PNG on the clipboard" || bad "copy: $(clip)"
+[ "$(convert "$HOME/clip.png" -format '%[pixel:p{5,5}]' info: 2>/dev/null)" = "srgb(247,247,245)" ] && ok "pixels are exact" || bad "pixels: $(convert "$HOME/clip.png" -format '%[pixel:p{5,5}]' info:)"
+check "copying closes the editor" gone Bloodshot
+"$BIN" show; window Bloodshot >/dev/null; sleep 0.3; xdotool key ctrl+s; sleep 0.5
+f=$(ls "$HOME/Pictures/Bloodshot/" 2>/dev/null | head -1); [ "$(size_of "$HOME/Pictures/Bloodshot/$f")" = 300x200 ] && ok "save writes $f" || bad "save: $f"
+xdotool key Escape; check "Esc closes the editor" gone Bloodshot
+"$BIN" "bloodshot://grab/repeat?then=copy"; sleep 0.8
+[ "$(clip)" = 300x200 ] && ok "a link repeats the last area and copies it" || bad "repeat: $(clip)"
+check "then=copy opens no editor" gone Bloodshot
+"$BIN" "grab/fullscreen?then=copy"; sleep 0.8; [ "$(clip)" = 1280x800 ] && ok "fullscreen" || bad "fullscreen: $(clip)"
+xterm -geometry 60x12+720+120 -T Target & T=$!; sleep 0.8; xdotool windowactivate --sync "$(window Target)"
+"$BIN" "grab/window?then=copy"; sleep 0.8; W=$(clip)
+place "$(window Target)"
+[ "${W%x*}" -ge "$WIDTH" ] && [ "${W#*x}" -gt "$HEIGHT" ] && [ "${W%x*}" -lt $((WIDTH+20)) ] && ok "active window with its frame, $W" || bad "window: $W vs ${WIDTH}x$HEIGHT"
+"$BIN" "grab/any-window?then=copy"; window "Bloodshot capture" >/dev/null; click 800 200; sleep 0.6; [ "$(clip)" = "$W" ] && ok "picking a window matches it" || bad "any window: $(clip) vs $W"
+kill $T
+"$BIN" "grab/delayed=1?then=copy"; sleep 2; [ "$(clip)" = 1280x800 ] && ok "delayed" || bad "delayed: $(clip)"
+[ "$(convert "$HOME/clip.png" -format '%[pixel:p{640,724}]' info:)" = "srgb(43,58,74)" ] && ok "the countdown isn't in the picture" || bad "countdown visible"
+"$BIN" grab/area; window "Bloodshot capture" >/dev/null; drag 100 100 300 200; window Bloodshot >/dev/null
+"$BIN" append; window "Bloodshot capture" >/dev/null; drag 100 300 300 350; window Bloodshot >/dev/null; sleep 0.3; xdotool key Escape Escape; sleep .2
+"$BIN" show; window Bloodshot >/dev/null; sleep 0.3; xdotool key ctrl+c; sleep 0.4; A=$(clip); [ "${A#*x}" -ge 150 ] && ok "append makes one taller picture, $A" || bad "append: $A"
+"$BIN" previous; sleep 0.5; xdotool key ctrl+c; sleep 0.4; [ "$(clip)" = 1280x800 ] && ok "previous capture" || bad "previous: $(clip)"
+"$BIN" nonsense 2>/dev/null; [ $? = 2 ] && ok "an unknown command is refused" || bad "unknown command"
+[ "$(stat -c %a "$HOME/.config/bloodshot/config")" = 600 ] && ok "settings are private" || bad "settings mode"
+"$BIN" quit; sleep 0.5; kill -0 $APP 2>/dev/null && bad "quit" || ok "quit"
+exit $FAILS

@@ -1,0 +1,95 @@
+namespace shot
+
+/// An axis-aligned rectangle in image pixels. `w` and `h` are never negative.
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+pub fn Rect.from_corners(ax: f64, ay: f64, bx: f64, by: f64) -> Rect {
+    let x = std.f64.min(ax, bx)
+    let y = std.f64.min(ay, by)
+    Rect { x, y, w: std.f64.max(ax, bx) - x, h: std.f64.max(ay, by) - y }
+}
+
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+pub fn Rect.is_empty(r: Rect) -> bool { r.w <= 0.0 || r.h <= 0.0 }
+
+pub fn Rect.contains(r: Rect, x: f64, y: f64) -> bool {
+    x >= r.x && y >= r.y && x < r.right() && y < r.bottom()
+}
+
+pub fn Rect.intersect(a: Rect, b: Rect) -> Rect {
+    let x = std.f64.max(a.x, b.x)
+    let y = std.f64.max(a.y, b.y)
+    let r = std.f64.min(a.right(), b.right())
+    let t = std.f64.min(a.bottom(), b.bottom())
+    Rect { x, y, w: std.f64.max(r - x, 0.0), h: std.f64.max(t - y, 0.0) }
+}
+
+test "corners normalise" {
+    assert Rect.from_corners(9.0, 8.0, 1.0, 2.0) == Rect { x: 1.0, y: 2.0, w: 8.0, h: 6.0 }
+}
+
+/// Adds the parts of `a` outside `b` to `out`.
+pub fn without(a: Rect, b: Rect, mut out: Vec<Rect>) {
+    if a.is_empty() { return }
+    let i = a.intersect(b)
+    if i.is_empty() { out.push(a); return }
+    if i.y > a.y { out.push(Rect { h: i.y - a.y, ..a }) }
+    if i.bottom() < a.bottom() { out.push(Rect { y: i.bottom(), h: a.bottom() - i.bottom(), ..a }) }
+    if i.x > a.x { out.push(Rect { x: a.x, y: i.y, w: i.x - a.x, h: i.h }) }
+    if i.right() < a.right() { out.push(Rect { x: i.right(), y: i.y, w: a.right() - i.right(), h: i.h }) }
+}
+
+/// Where a view may begin along one axis, so that what lies from `start` for `len` stays in its
+/// clear part, from `lo` to `hi` into the view. What fits is centred there; what doesn't can be
+/// moved until its end meets the edge.
+pub fn held(at: f64, start: f64, len: f64, lo: f64, hi: f64) -> f64 {
+    if len <= hi - lo { start + (len - lo - hi) / 2.0 } else { std.f64.clamp(at, start - lo, start + len - hi) }
+}
+
+/// Fewer rectangles that still cover all of `of`: joined wherever that adds little.
+pub fn gathered(of: Vec<Rect>) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    for r in of {
+        if r.is_empty() { continue }
+        let all = r
+        let i: u64 = 0
+        while i < out.len() {
+            let u = union(out[i], all)
+            if u.w * u.h <= (out[i].w * out[i].h + all.w * all.h) * 1.25 {
+                all = u
+                let _ = try out.remove(i)
+                i = 0
+            } else { i += 1 }
+        }
+        out.push(all)
+    }
+    move out
+}
+
+test "what a moved area uncovers" {
+    let a = Rect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 }
+    let left: Vec<Rect> = []
+    without(a, Rect { x: 15.0, y: 12.0, w: 5.0, h: 5.0 }, mut left)
+    let sum: f64 = 0.0
+    for r in left { sum += r.w * r.h }
+    assert left.len() == 4 && sum == 375.0
+    left = []
+    without(a, a, mut left)
+    assert left.is_empty()
+    without(a, Rect {}, mut left)
+    assert left == [a]
+}
+
+test "near neighbours are drawn together, distant ones aren't" {
+    let a = Rect { w: 100.0, h: 100.0 }
+    assert gathered([a, Rect { x: 5.0, y: 3.0, w: 100.0, h: 100.0 }]).len() == 1
+    assert gathered([Rect { w: 1.0, h: 900.0 }, Rect { w: 900.0, h: 1.0 }]).len() == 2
+    assert gathered([a, Rect { x: 500.0, y: 0.0, w: 9.0, h: 9.0 }, Rect {}]).len() == 2
+}

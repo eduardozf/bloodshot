@@ -1,0 +1,309 @@
+namespace frames
+
+/// PipeWire, on a thread it runs itself. Nothing here passes it a function to call back.
+pub shareable extern service Pipe {
+    fn init(argc: u64, argv: u64) = "pw_init";
+    fn loop_new(name: std.ffi.CStr, props: u64) -> u64 = "pw_thread_loop_new";
+    fn loop_get(t: u64) -> u64 = "pw_thread_loop_get_loop";
+    fn start(t: u64) -> i32 = "pw_thread_loop_start";
+    fn lock(t: u64) = "pw_thread_loop_lock";
+    fn unlock(t: u64) = "pw_thread_loop_unlock";
+    fn properties(text: std.ffi.CStr) -> u64 = "pw_properties_new_string";
+    fn stream(l: u64, name: std.ffi.CStr, props: u64, events: std.ffi.MutPtr<u32>, data: u64) -> u64 = "pw_stream_new_simple";
+    fn connect(s: u64, direction: i32, node: u32, flags: u32, @ptr params: [u8], n: u32) -> i32 = "pw_stream_connect";
+    fn take(s: u64) -> u64 = "pw_stream_dequeue_buffer";
+    fn give(s: u64, buffer: u64) -> i32 = "pw_stream_queue_buffer";
+}
+
+pub shareable extern service Host {
+    fn poll(@ptr mut fds: [u8], n: u64, ms: i32) -> i32 = "poll";
+    fn read(fd: i32, mut buf: [u8]) -> i64 = "read";
+    fn copy(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, n: u64) -> u64 = "memcpy";
+    fn sheet(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create";
+    fn number(fd: i32, wanted: i32) -> i32 = "dup2";
+    fn put(fd: i32, @ptr b: [u8], n: u64, at: i64) -> i64 = "pwrite";
+    fn room(n: u64) -> std.ffi.MutPtr<u32> = "malloc";
+}
+
+priv const MS: u64 = 1_000_000
+/// How long the picture must stay unchanged to count as done. The window underneath gets the
+/// keyboard back as the picker leaves, and shows that a frame or two later, or more on a busy
+/// computer.
+priv const STILL: u64 = 80 * MS
+/// Something that hasn't come to rest by then never will, like a film: the first picture stands.
+priv const ENOUGH: u64 = 200 * MS
+
+/// How long to wait for the picker to show an area looked at in advance.
+priv const PATIENCE: u64 = 120 * MS
+/// With no mark to go by, the picker gets more than the time it ever takes to leave.
+priv const LEAVING: u64 = 80 * MS
+
+/// The file numbers the parent expects the pixels and the picture file under. PipeWire takes the low ones.
+priv const SHEET: i32 = 200
+priv const FILE: i32 = 201
+
+/// What to take, once it's known: an area within the offered one, how to tell what the picker is
+/// showing, and which file to make of it as well: 0 for none, 1 for what suits the picture, 2 for
+/// PNG, 3 for JPEG, 4 for WebP.
+///
+/// The picker marks one pixel each time it's done drawing, and counts from 1 to 15 in the lowest
+/// four bits of its colour. `mark` is that colour while it shows this very area, with a count of 0
+/// if it never did. It's 0 when no picker is open, and 1 when there's no pixel to go by.
+@derive(Copy, Eq)
+priv struct Order { look: bool, x: u64, y: u64, w: u64, h: u64, mark: u32, mx: u64, my: u64, kind: u8 }
+
+/// Where a frame lies in shared memory.
+@derive(Copy)
+priv struct Frame { at: u64, stride: u64 }
+
+/// `bloodshot-frame -` reads lines from stdin. The first, `X Y W H`, has it get ready to take that
+/// part of the screen; until then GNOME shows no recording sign. Then come
+///
+///   `1 x y w h mark mx my kind`  the mouse rests with this area drawn: take it already
+///   `0 x y w h mark mx my kind`  take it now
+///
+/// The area's pixels (blue, green, red, unused) go in memory that the parent can read as this
+/// process's file 200, and the byte 1 says so. With 2, 3 or 4 there's a file of that
+/// kind in 201 as well.
+/// Once the area has come to rest a 0 follows, or a 1 if the pixels changed since. The
+/// recording is over by then; without a picker the first picture is final, and it's over already
+/// when that comes. This ends when stdin closes.
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { Bus, Pipe, Host, std.Unsafe } { run() } }
+}
+
+priv fn run() -> u8 needs { Bus, Pipe, Host, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 || args[0] != "-" {
+        std.sys.Stdio.eprintln("bloodshot-frame is a part of Bloodshot and isn't run by hand.")
+        return 2
+    }
+    if Host.number(Host.sheet(c"bloodshot-frame", 0), SHEET) != SHEET || Host.number(Host.sheet(c"bloodshot-png", 0), FILE) != FILE { return 1 }
+    let .Some(session) = Session.open() else { return 1 }
+    Pipe.init(0, 0)
+    let t = Pipe.loop_new(c"bloodshot-frame", 0)
+    if t == 0 || Pipe.start(t) < 0 { return 1 }
+
+    let input: Vec<u8> = []
+    let n: Vec<u64> = []
+    while n.is_empty() {
+        if !listen(mut input, -1) { return 0 }
+        if next_line(mut input) is .Some(l) {
+            n = numbers(l)
+            if n.len() != 4 || n[2] == 0 || n[3] == 0 { return 1 }
+        }
+    }
+    let .Some(node) = session.offer(Area { x: n[0].to_i32(), y: n[1].to_i32(), w: n[2].to_i32(), h: n[3].to_i32() }) else { return 1 }
+    let (wide, tall) = (n[2], n[3])
+    Pipe.lock(t)
+    // PipeWire holds on to its table of callbacks. Ours is empty: this looks for frames itself.
+    let events = lasting(Vec.filled<u32>(24, 0))
+    let s = Pipe.stream(Pipe.loop_get(t), c"bloodshot-frame", Pipe.properties(c"media.type=Video media.category=Capture media.role=Screen module.rt=false mem.allow-mlock=false"), events, 0)
+    let params = Vec.filled<u8>(16, 0)
+    std.bytes.store_u64_le(mut params.items, 0, wanted(wide.to_u32(), tall.to_u32()).raw())
+    std.bytes.store_u64_le(mut params.items, 8, few().raw())
+    // Connect by itself, and map the memory.
+    let joined = if s == 0 { -1 } else { Pipe.connect(s, 0, node, 1 | 4, params.view_of(), 2) }
+    Pipe.unlock(t)
+    if joined < 0 { return 1 }
+
+    let order: Option<Order> = .None
+    // Buffers kept back. With none left GNOME stops copying the screen until they're returned.
+    let held: Vec<u64> = []
+    let warm = false
+    let began = std.sys.Clock.now()
+    let last: Vec<u8> = []
+    // The file made of `last`, or empty. One is made for each look: a film underneath mustn't keep
+    // this busy.
+    let file: Option<(Vec<u8>, str)> = .None
+    let filed = false
+    let told = false
+    // Whether the picker has gone, and since when.
+    let clear = false
+    let left: u64 = 0
+    let same = true
+    let changed: u64 = 0
+    loop {
+        let looking = order is .Some(o) && o.look
+        let ms = if order is .None && warm || looking && filed { 10 } else if looking { 3 } else { 1 }
+        if !listen(mut input, ms) { return 0 }
+        let now = std.sys.Clock.now()
+        if !told && next_line(mut input) is .Some(l) {
+            let .Some(o) = Order.read(l, wide, tall) else { return 1 }
+            // What was looked at in advance is the picture, if the area is still the same.
+            let known = !o.look && order is .Some(p) && p == Order { look: true, ..o } && !last.is_empty()
+            if !known {
+                last = []
+                file = .None
+                filed = false
+            }
+            order = .Some(o)
+            began = now
+            changed = now
+            Pipe.lock(t)
+            for b in held { let _ = Pipe.give(s, b) }
+            Pipe.unlock(t)
+            held = []
+        }
+        Pipe.lock(t)
+        let b = Pipe.take(s)
+        if b != 0 {
+            if frame_in(b, wide, tall) is .Some(f) {
+                match order {
+                    .Some(o) => {
+                        let part: Vec<u8> = []
+                        if o.look {
+                            if f.shows(o) { part = cut(f, o) }
+                            // The area is being changed again, or the picker never got to show it.
+                            else if !last.is_empty() || now - began > PATIENCE {
+                                order = .None
+                                last = []
+                            }
+                        } else if f.shows(o) || !f.covered(o, now - began) {
+                            part = cut(f, o)
+                            if !clear && !f.covered(o, now - began) {
+                                clear = true
+                                left = now
+                                changed = now
+                            }
+                        }
+                        if !part.is_empty() && part.view_of() != last.view_of() {
+                            last = move part
+                            file = .None
+                            changed = now
+                            same = !told
+                        }
+                    }
+                    .None => {}
+                }
+                warm = true
+            }
+            if order is .None && warm { held.push(b) } else { let _ = Pipe.give(s, b) }
+        }
+        Pipe.unlock(t)
+        let .Some(o) = order else {
+            if now - began > 1_000 * MS && !warm { return 1 }
+            continue
+        }
+        if o.look {
+            if o.kind > 0 && !filed && !last.is_empty() {
+                filed = true
+                file = shot.encode(shot.from_screen(last.view_of(), o.w, o.h), o.kind - 1)
+            }
+            continue
+        }
+        // With the area known in advance, a newer frame may still be waiting its turn.
+        if !told && !last.is_empty() && (b == 0 || clear) {
+            // Nothing more to wait for, and the sign must be gone before anyone else takes the bar.
+            if o.mark == 0 { session.stop() }
+            let word: u8 = 1
+            if file is .Some(f) && Host.put(FILE, f.0.view_of(), f.0.len(), 0) == f.0.len().to_i64() { word = if f.1 == "png" { 2 } else if f.1 == "jpg" { 3 } else { 4 } }
+            if !show(last, word) { return 1 }
+            told = true
+        }
+        let rested = clear && now - changed >= STILL
+        if told && (o.mark == 0 || rested || clear && now - left >= ENOUGH) {
+            if o.mark != 0 { session.stop() }
+            if !(if same || !rested { say(0) } else { show(last, 1) }) { return 1 }
+            while listen(mut input, -1) {}
+            return 0
+        }
+        // Nothing came at all, or the picker never went.
+        if now - began > 1_000 * MS { return 1 }
+    }
+}
+
+/// Reads one of the later lines, if it makes sense for an offered part of this size.
+priv fn Order.read(l: str, wide: u64, tall: u64) -> Option<Order> {
+    let v = numbers(l)
+    if v.len() != 9 || v[3] == 0 || v[4] == 0 || v[8] > 4 || v[6] >= wide || v[7] >= tall || v[1] + v[3] > wide || v[2] + v[4] > tall { return .None }
+    .Some(Order { look: v[0] == 1, x: v[1], y: v[2], w: v[3], h: v[4], mark: v[5].to_u32(), mx: v[6], my: v[7], kind: v[8].to_u8() })
+}
+
+priv fn next_line(mut input: Vec<u8>) -> Option<str> {
+    for i in 0..input.len() {
+        if input[i] != 10 { continue }
+        let l = std.text.from_utf8(input.view_of()[0..i].to_vec()) ?? ""
+        input = input.view_of()[i + 1..input.len()].to_vec()
+        return .Some(l)
+    }
+    .None
+}
+
+priv fn say(b: u8) -> bool needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out([b])?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Puts the pixels where the parent looks for them.
+priv fn show(px: Vec<u8>, word: u8) -> bool needs { Host, std.sys.Stdio } {
+    Host.put(SHEET, px.view_of(), px.len(), 0) == px.len().to_i64() && say(word)
+}
+
+priv fn numbers(line: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    try { for w in line.trim().split(" ") { out.push(std.num.parse_u64(w)?) } } catch { std.Malformed { .. } | std.Overflow => return [] }
+    move out
+}
+
+/// Waits a moment for input. Answers false once stdin has closed.
+priv fn listen(mut line: Vec<u8>, ms: i32) -> bool needs { Host } {
+    let fd = Vec.filled<u8>(8, 0)
+    std.bytes.store_u16_le(mut fd.items, 4, 1)
+    if Host.poll(mut fd.items.slice_mut(0, 8), 1, ms) <= 0 { return true }
+    let buf = Vec.filled<u8>(64, 0)
+    let n = Host.read(0, mut buf.items.slice_mut(0, 64))
+    if n <= 0 { return false }
+    for b in buf.view_of()[0..n.to_u64()] { line.push(b) }
+    true
+}
+
+/// The one format asked for, as PipeWire's own wire format writes it: raw BGRx of this size, sent
+/// whenever something changes.
+priv fn wanted(w: u32, h: u32) -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe } {
+    lasting([128, 15, 0x40003, 3, 1, 0, 4, 3, 2, 0, 2, 0, 4, 3, 1, 0, 0x20001, 0, 4, 3, 8, 0, 0x20003, 0, 8, 10, w, h, 0x20004, 0, 8, 11, 0, 1])
+}
+
+/// Asks for three buffers instead of sixteen, which take longer to set up than all the rest.
+priv fn few() -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe } { lasting([32, 15, 0x40004, 5, 1, 0, 4, 4, 3, 0]) }
+
+/// Copies numbers to memory that stays put until the end.
+priv fn lasting(all: Vec<u32>) -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe } {
+    let out = Host.room(all.len() * 4)
+    for i in 0..all.len() { out.write_at(i, all[i]) }
+    out
+}
+
+/// Finds the pixels of a `pw_buffer`, if it holds a whole frame.
+priv fn frame_in(b: u64, w: u64, h: u64) -> Option<Frame> needs { std.Unsafe } {
+    let inner = word(b)
+    if inner == 0 || half(inner + 4) == 0 { return .None }
+    let data = word(inner + 16)
+    let at = word(data + 24)
+    let chunk = word(data + 32)
+    if at == 0 || chunk == 0 { return .None }
+    let (from, size, stride) = (half(chunk).to_u64(), half(chunk + 4).to_u64(), half(chunk + 8).to_u64())
+    if half(chunk + 12) & 1 != 0 || stride < w * 4 || stride % 4 != 0 || size < stride * h || from + size > half(data + 20).to_u64() { return .None }
+    .Some(Frame { at: at + from, stride })
+}
+
+priv fn word(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
+priv fn half(at: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(at).read() }
+
+/// Whether the picker is there and shows this very area, with everything in its place.
+priv fn Frame.shows(f: Frame, o: Order) -> bool needs { std.Unsafe } { o.mark > 1 && o.mark & 15 != 0 && f.pixel(o.mx, o.my) == o.mark }
+
+/// Whether the picker is still there, whatever it shows.
+priv fn Frame.covered(f: Frame, o: Order, waited: u64) -> bool needs { std.Unsafe } {
+    o.mark != 0 && if o.mark == 1 { waited < LEAVING } else { f.pixel(o.mx, o.my) | 15 == o.mark | 15 }
+}
+
+priv fn Frame.pixel(f: Frame, x: u64, y: u64) -> u32 needs { std.Unsafe } { half(f.at + y * f.stride + x * 4) & 0xFFFFFF }
+
+priv fn cut(f: Frame, o: Order) -> Vec<u8> needs { Host, std.Unsafe } {
+    let line = o.w * 4
+    let out = Vec.filled<u8>(line * o.h, 0)
+    for i in 0..o.h {
+        let _ = Host.copy(mut out.items.slice_mut(i * line, (i + 1) * line), std.ffi.Ptr.from_raw<u8>(f.at + (o.y + i) * f.stride + o.x * 4), line)
+    }
+    move out
+}
