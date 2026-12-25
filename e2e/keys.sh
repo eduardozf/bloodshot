@@ -19,10 +19,10 @@ xdotool key Escape Escape v; drag $((X+WIDTH/2+40)) $((Y+HEIGHT/2-110)) $((X+WID
 xdotool key ctrl+shift+s; D=$(window "Save capture") && ok "Save As opens a dialog" || bad "save as"
 sleep 0.8; xdotool key --window "$D" ctrl+a 2>/dev/null; xdotool windowfocus "$D" 2>/dev/null; xdotool key Escape; gone "Save capture"
 printf 'not a picture' > "$HOME/broken.png"; "$BIN" "$HOME/broken.png"; sleep 0.5; kill -0 $APP && ok "a broken file is refused calmly" || bad "crashed: $(cat "$HOME/log")"
-"$BIN" settings; W=$(window "Bloodshot settings"); place "$W"; click $((X+290)) $((Y+32)); click $((X+540)) $((Y+209)); xdotool key ctrl+alt+w; sleep 0.4
+"$BIN" settings; W=$(window "Bloodshot settings"); place "$W"; click $((X+330)) $((Y+32)); click $((X+540)) $((Y+209)); xdotool key ctrl+alt+w; sleep 0.4
 [ "$(conf key-any-window)" = "ctrl+alt+w" ] && ok "a new shortcut is recorded" || bad "recorder: $(conf key-any-window)"
-click $((X+200)) $((Y+32)); click $((X+400)) $((Y+142)); xdotool key ctrl+a; xdotool type 'Shot {n}'; sleep 0.4; [ "$(conf file-name)" = 'Shot {n}' ] && ok "typing changes the file name" || bad "typing: $(conf file-name)"; snap key-4-saving
-place "$W"; click $((X+510)) $((Y+241)); click $((X+510)) $((Y+241)); click $((X+510)) $((Y+241)); sleep 0.3; [ "$(conf format)" = 3 ] && ok "the file type changes" || bad "format: $(conf format)"
+click $((X+252)) $((Y+32)); click $((X+400)) $((Y+142)); xdotool key ctrl+a; xdotool type 'Shot {n}'; sleep 0.4; [ "$(conf file-name)" = 'Shot {n}' ] && ok "typing changes the file name" || bad "typing: $(conf file-name)"; snap key-4-saving
+place "$W"; click $((X+510)) $((Y+250)); click $((X+510)) $((Y+250)); click $((X+510)) $((Y+250)); sleep 0.3; [ "$(conf format)" = 3 ] && ok "the file type changes" || bad "format: $(conf format)"
 xdotool key Escape Escape; gone "Bloodshot settings"; xdotool key ctrl+alt+w; check "and the new shortcut works" window "Bloodshot capture"; xdotool key Escape; gone "Bloodshot capture"
 "$BIN" "grab/fullscreen?then=save"; sleep 1.5; F=$(ls "$HOME/Pictures/Bloodshot/" | head -1); [ "$F" = "Shot 1.webp" ] && [ "$(size_of "$HOME/Pictures/Bloodshot/$F")" = 1280x800 ] && ok "WebP is written, $F" || bad "webp: $F"
 "$BIN" quit

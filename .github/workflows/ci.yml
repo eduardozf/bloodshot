@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: .github/setup.sh
       - run: blood pkg fetch
@@ -41,11 +41,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: >-
           .github/setup.sh xvfb openbox xdotool xclip imagemagick xterm tesseract-ocr zbar-tools qrencode
-          picom stalonetray sway xwayland grim foot dbus-x11 x11-utils python3-xlib python3-dbus python3-gi
+          picom stalonetray zenity sway xwayland grim foot dbus-x11 x11-utils python3-xlib python3-dbus python3-gi
       - run: .github/package.sh
       - run: e2e/run.sh capture read share editor windows
       - if: always()
