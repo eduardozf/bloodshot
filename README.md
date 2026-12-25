@@ -13,7 +13,9 @@ Press Print, drag, let go. An area can be on disk in 8 ms.
 
 [Benchmark](#the-fastest-one-we-could-find) · [What it does](#one-key-from-capture-to-done) · [Install](#install) · [Shortcuts](#shortcuts)
 
-<img src="assets/readme/editor.png" alt="A capture in Bloodshot's editor, with a box, numbers and a label that point at things, a highlight and a blurred address" width="780">
+<a href="assets/readme/film.mp4"><img src="assets/readme/film.webp" alt="A race: one press of Print Screen, and Bloodshot's picker could open 12 times before Flameshot's opens once, 62 ms against 772 ms. Then the app: drag, mark up, hide, measure, magnify, catch menus and dress up." width="880"></a>
+
+<sub>[Watch it with sound](assets/readme/film.mp4), 15 seconds</sub>
 
 </div>
 
@@ -39,6 +41,8 @@ Press Print, drag, let go. An area can be on disk in 8 ms.
 [How it's measured, how to run it yourself](bench/README.md), and why [Shottr, Spectacle, Satty, Gradia and Shutter](bench/README.md#who-isnt-in-the-table) aren't in it.
 
 ## One key from capture to done
+
+<p align="center"><img src="assets/readme/editor.png" alt="A capture in Bloodshot's editor, with a box, numbers and a label that point at things, a highlight and a blurred address" width="780"></p>
 
 <table>
 <tr>
