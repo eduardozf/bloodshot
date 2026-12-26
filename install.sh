@@ -27,14 +27,17 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 if [ "${1:-}" = --remove ]; then
   # The shortcuts go first, and any trouble with them stops here: with the program gone, the Print
   # key would do nothing. Only someone who has left GNOME, settings and all, can do without.
-  saved=$config/bloodshot/gnome-shortcuts; media=org.gnome.settings-daemon.plugins.media-keys; gnome=; enabled=
+  saved=$config/bloodshot/gnome-shortcuts; media=org.gnome.settings-daemon.plugins.media-keys
   if schemas=$(gsettings list-schemas 2>/dev/null); then
     has() { printf '%s\n' "$schemas" | grep -qx "$1"; }
     if has $media && has $shell.keybindings; then
       keys=$(gsettings get $media custom-keybindings)
       if [ -d "$saved" ] || printf '%s' "$keys" | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
     elif [ -d "$saved" ]; then echo "GNOME isn't here any more. The backup of its screenshot shortcuts stays in $saved."; fi
-    if has $shell; then gnome=1; enabled=$(gsettings get $shell enabled-extensions); fi
+    if has $shell; then
+      enabled=$(gsettings get $shell enabled-extensions)
+      case $enabled in *"'$ext'"*) left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}" ;; esac
+    fi
   elif [ "${2:-}" != --force ] && { [ -d "$saved" ] || [ -d "$data/gnome-shell/extensions/$ext" ] || command -v gnome-shell >/dev/null; }; then
     echo "Without a working gsettings, the Print key can't be given back to GNOME. Nothing was removed." >&2
     echo "It's in libglib2.0-bin on Debian and Ubuntu. To remove Bloodshot all the same: $0 --remove --force" >&2
@@ -49,7 +52,6 @@ if [ "${1:-}" = --remove ]; then
   rmdir "$fonts" 2>/dev/null || true
   icons
   if [ -d "$data/gnome-shell/extensions/$ext" ]; then
-    if [ -n "$gnome" ]; then left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}"; fi
     rm -f "$data/gnome-shell/extensions/$ext/extension.js" "$data/gnome-shell/extensions/$ext/metadata.json"
     rmdir "$data/gnome-shell/extensions/$ext" 2>/dev/null || true
   fi

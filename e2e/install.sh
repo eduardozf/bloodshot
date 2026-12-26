@@ -121,6 +121,15 @@ for part in 'list-schemas' 'get*custom-keybindings' 'set*custom-keybindings*' 'g
   ./shortcuts.sh
   broken "$part"
 done
+# Without a session bus, dconf complains and stores nothing, but gsettings still reports success.
+for part in custom-keybindings screenshot; do
+  ./shortcuts.sh
+  printf '#!/bin/sh\ncase "$*" in set*%s*) exit 0 ;; esac\nexec /usr/bin/gsettings "$@"\n' "$part" > "$HOME/broken/gsettings"
+  if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal believed a lost write to $part" >&2; exit 1; fi
+  test -x "$HOME/.local/bin/bloodshot"
+  test -s "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts/screenshot"
+done
+./shortcuts.sh
 # Shortcuts from 0.1.0 have no backup to give them away.
 mv "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts" "$HOME/backup"
 printf '#!/bin/sh\nexit 1\n' > "$HOME/broken/gsettings"
@@ -143,6 +152,7 @@ mkdir -p "$HOME/.local/share/gnome-shell/extensions/bloodshot@bloodshot"
 printf '#!/bin/sh\ncase "$*" in *get*enabled-extensions) exit 1 ;; esac\nexec /usr/bin/gsettings "$@"\n' > "$HOME/broken/gsettings"
 if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal hid an unreadable list of extensions" >&2; exit 1; fi
 gsettings get org.gnome.shell enabled-extensions | grep -q "'someone@else'"
+test -x "$HOME/.local/bin/bloodshot"
 ./install.sh --remove
 expect org.gnome.shell enabled-extensions "['someone@else']"
 echo "ok   other extensions stay on"

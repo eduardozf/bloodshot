@@ -21,20 +21,28 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 
 if [ "${1:-}" = --remove ]; then
   [ -d "$saved" ] || registered || exit 0
-  left=$(list $others); gsettings set $media custom-keybindings "${left:-[]}"
-  for n in area screen; do gsettings reset-recursively "$media.custom-keybinding:$base/bloodshot-$n/"; done
+  # gsettings can report success although nothing was stored, so every value is read back before
+  # its backup goes.
+  stuck() { echo "GNOME didn't take its screenshot shortcuts back. Their backup is still in $saved." >&2; exit 1; }
+  if registered; then
+    left=$(list $others); gsettings set $media custom-keybindings "${left:-[]}"
+    now=$(gsettings get $media custom-keybindings)
+    case $now in *"$base/bloodshot-area/"* | *"$base/bloodshot-screen/"*) stuck ;; esac
+    for n in area screen; do gsettings reset-recursively "$media.custom-keybinding:$base/bloodshot-$n/"; done
+  fi
   # A new binding set after installation belongs to the user.
   for key in show-screenshot-ui screenshot; do
     now=$(gsettings get $shell "$key")
-    if [ "$now" = '@as []' ]; then
-      if [ -s "$saved/$key" ]; then
-        gsettings set $shell "$key" "$(cat "$saved/$key")"
-      else
-        gsettings reset $shell "$key"
-      fi
+    [ "$now" = '@as []' ] || continue
+    if [ -s "$saved/$key" ]; then
+      want=$(cat "$saved/$key"); gsettings set $shell "$key" "$want"
+    else
+      want=$(GSETTINGS_BACKEND=memory gsettings get $shell "$key"); gsettings reset $shell "$key"
     fi
-    rm -f "$saved/$key"
+    now=$(gsettings get $shell "$key")
+    [ "$now" = "$want" ] || stuck
   done
+  rm -f "$saved/show-screenshot-ui" "$saved/screenshot"
   rmdir "$saved" 2>/dev/null || true
   echo "Print and Shift+Print belong to GNOME again."
   exit 0
