@@ -11,6 +11,8 @@ pub struct Config {
     pub left: str = ""
     /// The upload secret as it's being typed, which counts once its field is left.
     pub typed: Option<str> = .None
+    /// Which upload secret was there when that was typed.
+    pub over: str = ""
     pub to_thumb: bool = false
     pub esc: u8 = 0
     /// 0 picks PNG or JPEG by content, 1 is PNG, 2 is JPEG, 3 is WebP.
@@ -62,9 +64,12 @@ pub fn Config.shown(c: Config, s: Setting) -> str {
     c.text(s).to_owned()
 }
 
+/// Tells one upload secret from another.
+pub fn Config.which(c: Config) -> str { "${c.kept}\n${c.texts[setting_index(.SecretKey)]}" }
+
 /// Changes a text as it's typed.
 pub fn Config.set(mut c: Config, s: Setting, v: str) {
-    if s is .SecretKey { c.typed = .Some(v.clone()) } else { c.texts[setting_index(s)] = v.clone() }
+    if s is .SecretKey { c.typed = .Some(v.clone()); c.over = c.which() } else { c.texts[setting_index(s)] = v.clone() }
 }
 
 pub fn Config.defaults(home: str) -> Config {
