@@ -41,13 +41,13 @@ refuses() { if PATH="$1" bloodshot-setup "$2"; then exit 1; fi; same; }
 
 # Someone's own shortcut and extensions, which all of this has to leave alone.
 gsettings set $shell enabled-extensions "['mine@me', 'other@me']"
-gsettings set $media custom-keybindings "['$at/mine/']"
+gsettings set $media custom-keybindings "['$at/mine/', '/org/my shortcut/']"
 gsettings set $media.custom-keybinding:$at/mine/ command 'my program'
 before=$(state)
 bloodshot-setup --remove; same
 bloodshot-setup --autostart; bloodshot-setup
 [ "$(gsettings get $shell enabled-extensions)" = "['mine@me', 'other@me', 'bloodshot@bloodshot']" ]
-[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '$at/bloodshot-area/', '$at/bloodshot-screen/']" ]
+[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/', '$at/bloodshot-screen/']" ]
 [ "$(gsettings get $media.custom-keybinding:$at/bloodshot-area/ command)" = "'/usr/bin/bloodshot area'" ]
 [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
 grep -x 'Exec=bloodshot' $auto; desktop-file-validate $auto
@@ -80,10 +80,43 @@ gsettings set $area command '/usr/bin/true custom'; before=$(state)
 bloodshot-setup; same; fake '"get "*"bloodshot-area/ command"'; refuses ~/bin:$PATH --autostart
 [ "$(gsettings get $area command)" = "'/usr/bin/true custom'" ]
 gsettings set $area command "'\"/my folder/my tool\" custom'"; before=$(gsettings get $area command)
-bloodshot-setup; [ "$(gsettings get $area command)" = "$before" ]; bloodshot-setup --remove
+bloodshot-setup; [ "$(gsettings get $area command)" = "$before" ]
+# It also stays when ours go, with its key, and setting up again doesn't mix them up.
+for again in 1 2; do
+  bloodshot-setup --remove; bloodshot-setup --remove
+  [ "$(gsettings get $area command)" = "$before" ]; [ "$(gsettings get $area binding)" = "'Print'" ]
+  [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/']" ]
+  [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
+  bloodshot-setup; [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/', '$at/bloodshot-screen/']" ]
+done
+# On another key it isn't in the way of GNOME's. Other options for Bloodshot are still ours.
+gsettings set $area binding '<Super>p'; bloodshot-setup --remove
+[ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ "$(gsettings get $area command)" = "$before" ]
+gsettings set $area binding Print; gsettings set $area command "'\"/usr/bin/bloodshot\" \"grab/area?then=copy\"'"; bloodshot-setup --remove
+[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/']" ]
+# What was switched off before stays off, however often it's removed.
+gsettings set $shell.keybindings show-screenshot-ui '[]'; bloodshot-setup
+gsettings set $area command firefox; gsettings set $area binding '<Super>p'; bloodshot-setup | grep -x 'Super+p runs a command of yours, and stays that way.'
+bloodshot-setup --remove; bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
+# A key is GNOME's again unless a shortcut that stays is on that very key.
+gsettings reset $shell.keybindings show-screenshot-ui; gsettings reset $shell.keybindings screenshot; bloodshot-setup
+gsettings set $shell.keybindings show-screenshot-ui '[]'; printf '' > ~/.config/bloodshot/gnome-shortcuts/show-screenshot-ui
+gsettings set $area binding '<Shift>Print'; bloodshot-setup --remove
+[ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ "$(gsettings get $shell.keybindings screenshot)" = "@as []" ]
+# A setup that fails only takes back its own part. The other shortcut and its options stay.
+gsettings set $area binding '<Super>w'; gsettings set $area command '/usr/bin/bloodshot window'; before=$(state)
+fake '"set "*bloodshot-screen*'; refuses ~/bin:$PATH --autostart; [ "$(gsettings get $area command)" = "'/usr/bin/bloodshot window'" ]
+bloodshot-setup --remove; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
+# Our shortcuts taken out by hand, and a new one for GNOME's: that's the one to give back.
+gsettings reset $shell.keybindings screenshot; bloodshot-setup
+gsettings set $media custom-keybindings "['$at/mine/', '/org/my shortcut/']"; gsettings set $shell.keybindings screenshot "['<Super>m']"
+bloodshot-setup; bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings screenshot)" = "['<Super>m']" ]
+[ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
 gsettings reset $shell.keybindings screenshot
 
-# An autostart entry of your own stays.
+# An autostart entry of your own stays, and so does ours once you've changed it.
+bloodshot-setup --autostart; bloodshot-setup --autostart; sed -i 's/^Exec=.*/Exec=bloodshot area/' $auto; before=$(cat $auto)
+bloodshot-setup --autostart; bloodshot-setup --remove; [ "$(cat $auto)" = "$before" ]; rm $auto
 printf '[Desktop Entry]\nType=Application\nName=Mine\nExec=bloodshot area\n' > $auto; before=$(state)
 bloodshot-setup --autostart; grep -x Name=Mine $auto; bloodshot-setup --remove; same
 
@@ -93,9 +126,18 @@ refuses "$PATH" --remove; refuses "$PATH" --autostart
 gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'$HOME/.local/bin/bloodshot area'"
 rm ~/.local/bin/bloodshot; fake '"set "*command*'; sed -i 's/exit 1 ;;/exit 0 ;;/' ~/bin/gsettings; refuses ~/bin:$PATH --autostart
 bloodshot-setup
+# A command that's stored without its space isn't the same command.
+bloodshot-setup --remove; before=$(state)
+printf '#!/bin/sh\ncase "$*" in "set "*" command "*) exec %s set "$2" "$3" "$(echo "$4" | tr -d " ")" ;; esac\nexec %s "$@"\n' "$real" "$real" > ~/bin/gsettings
+refuses ~/bin:$PATH --autostart; bloodshot-setup
 gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'/usr/bin/bloodshot area'"
 bloodshot-setup --remove
-[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/']" ]; [ "$(gsettings get $media.custom-keybinding:$at/mine/ command)" = "'my program'" ]
+[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/']" ]; [ "$(gsettings get $media.custom-keybinding:$at/mine/ command)" = "'my program'" ]
+# An extension you've switched off stays off, and you're told.
+gsettings set $shell disabled-extensions "['bloodshot@bloodshot']"; before=$(gsettings get $shell enabled-extensions)
+bloodshot-setup | grep 'gnome-extensions enable'; [ "$(gsettings get $shell enabled-extensions)" = "$before" ]; bloodshot-setup --remove
+gsettings set $shell disabled-extensions '[]'; gsettings set $shell disable-user-extensions true
+bloodshot-setup | grep 'all extensions switched off'; [ "$(gsettings get $shell disable-user-extensions)" = true ]; bloodshot-setup --remove
 if bloodshot-setup --nonsense; then exit 1; fi
 echo "user done"
 U
