@@ -37,4 +37,4 @@ for part; do [ -f "e2e/gnome_$part.py" ] || { echo "there's no check called \"$p
 image=bloodshot-gnome:$(echo "$base" | tr ':/' '--')
 docker build -q --build-arg "BASE=$base" -t "$image" e2e/gnome-image >/dev/null
 docker run --rm "$image" gnome-shell --version
-printf '%s\n' "$@" | xargs -P "${JOBS:-2}" -I {} "$self" --part "$image" {}
+printf '%s\n' "$@" | sort -u | xargs -P "${JOBS:-2}" -I {} "$self" --part "$image" {}
