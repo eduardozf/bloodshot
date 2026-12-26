@@ -1,0 +1,109 @@
+namespace bloodshot
+
+/// Ends the program when its time is up, whatever it's waiting for.
+shareable extern service Patience {
+    fn limit(seconds: u32) -> u32 = "alarm";
+}
+
+/// Prints what a bug report needs to know about this computer. It names no files, folders, windows
+/// or settings, so that it can be posted as it is. Each line is printed as soon as it's known: if
+/// the desktop doesn't answer, what came before is still there, and shows where it got stuck.
+pub fn report() needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
+    let _ = Patience.limit(10)
+    print_out("bloodshot $VERSION\n")
+    row("system", system_name(std.sys.Fs.read_text("/etc/os-release") ?? ""))
+    let x11 = !(std.sys.Env.var("DISPLAY") ?? "").is_empty()
+    row("session", if on_wayland() { if x11 { "Wayland with XWayland" } else { "Wayland without XWayland" } } else if x11 { "X11" } else { "unknown" })
+    let desktop = desktop_name(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "")
+    row("desktop", desktop)
+    let here: Vec<str> = []
+    let missing: Vec<str> = []
+    for t in ["tesseract", "zbarimg", "curl", "zenity", "kdialog", "paplay", "grim"] { if find_tool(t) { here.push(t.clone()) } else { missing.push(t.clone()) } }
+    row("tools", joined(here))
+    row("not found", joined(missing))
+    row("frame helper", if frame_helper() is .Some(_) { "installed" } else { "not installed" })
+    if desktop.contains("GNOME") {
+        row("GNOME Shell", version_in(output_of("gnome-shell", "--version")))
+        row("extension", if can_hold() { "on" } else if has_extension() { "installed, but doesn't answer" } else { "not installed" })
+    }
+    row("portal", match portal_offers() { .Some(true) => "offers screenshots", .Some(false) => "offers no screenshots", .None => "doesn't answer" })
+    let .Some(d) = Xlib.open_display(.None) else { row("screens", "can't be reached"); return }
+    let c = Conn.open(d)
+    let screens: Vec<str> = []
+    for m in c.monitors() { screens.push("${m.w}x${m.h} at ${m.x},${m.y}") }
+    row("screens", joined(screens))
+    row("running", yes_no(Xlib.get_owner(d, c.atoms.owner) != 0))
+    let _ = Xlib.close_display(d)
+}
+
+priv fn row(name: str, value: str) needs { std.sys.Stdio } { print_out("$name${" ".repeat(14 - name.len())}$value\n") }
+
+priv const DESKTOPS: [str; 32] = ["Budgie", "Cinnamon", "COSMIC", "DDE", "Deepin", "Enlightenment", "GNOME", "GNOME-Classic", "GNOME-Flashback", "Hyprland", "i3", "KDE", "labwc", "LXDE", "LXQt", "MATE", "niri", "openbox", "Pantheon", "pop", "river", "sway", "ubuntu", "Unity", "wayfire", "wlroots", "X-Cinnamon", "XFCE", "zorin", "awesome", "bspwm", "qtile"]
+
+/// The environment can hold anything, so only names known here are repeated.
+priv fn desktop_name(v: str) -> str {
+    if v.is_empty() { return "unknown" }
+    let out = ""
+    for part in v.split(":") {
+        let name = "another"
+        for d in DESKTOPS { if d == part { name = d.clone() } }
+        if !out.is_empty() { out.push(":") }
+        out.push(name)
+    }
+    out
+}
+
+/// The first word made of digits and dots.
+priv fn version_in(said: str) -> str {
+    for w in said.split(" ") {
+        let t: str = w.trim().clone()
+        let plain = !t.is_empty() && t.len() < 20
+        for ch in t.chars() { if !(ch >= '0' && ch <= '9' || ch == '.') { plain = false } }
+        if plain { return t }
+    }
+    "unknown"
+}
+
+priv fn yes_no(v: bool) -> str { if v { "yes" } else { "no" } }
+
+priv fn joined(all: Vec<str>) -> str {
+    let out = ""
+    for s in all {
+        if !out.is_empty() { out.push(", ") }
+        out.push(s)
+    }
+    if out.is_empty() { "none" } else { out }
+}
+
+/// The name a distribution gives itself in /etc/os-release.
+priv fn system_name(text: str) -> str {
+    for line in text.split("\n") {
+        if line.starts_with("PRETTY_NAME=") {
+            let name: str = line[12..].clone()
+            return name.replace("\"", "")
+        }
+    }
+    "unknown"
+}
+
+priv fn output_of(program: str, arg: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, arg)
+    try { std.sys.Process.run(cmd)?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
+}
+
+test "the system's name comes without its quotes" {
+    assert system_name("ID=ubuntu\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nVERSION_ID=\"24.04\"\n") == "Ubuntu 24.04.1 LTS"
+    assert system_name("PRETTY_NAME=Void\n") == "Void"
+    assert system_name("") == "unknown"
+}
+
+test "nothing private gets in through the environment" {
+    assert desktop_name("ubuntu:GNOME") == "ubuntu:GNOME"
+    assert desktop_name("GNOME:/home/someone") == "GNOME:another"
+    assert desktop_name("alice-laptop") == "another"
+    assert desktop_name("") == "unknown"
+    assert version_in("GNOME Shell 46.0\n") == "46.0"
+    assert version_in("/home/someone 1") == "1"
+    assert version_in("no such thing") == "unknown"
+}

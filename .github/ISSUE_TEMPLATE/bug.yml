@@ -8,30 +8,13 @@ body:
       label: What happened, and what did you expect?
       description: Steps to get there help most. Hide anything private in pictures first.
     validations: { required: true }
-  - type: input
-    id: version
+  - type: textarea
+    id: computer
     attributes:
-      label: Version
-      description: What `bloodshot --version` says
+      label: Your computer
+      description: What `bloodshot --diagnose` prints. It names no files, windows or settings. Up to 0.1.1 it isn't there yet, so say your version, distribution, desktop, Wayland or X11, and your screens.
+      render: text
     validations: { required: true }
-  - type: input
-    id: desktop
-    attributes:
-      label: Distribution and desktop
-      placeholder: Ubuntu 24.04, GNOME 46
-    validations: { required: true }
-  - type: dropdown
-    id: session
-    attributes:
-      label: Session
-      description: What `echo $XDG_SESSION_TYPE` says
-      options: [Wayland, X11, I don't know]
-    validations: { required: true }
-  - type: input
-    id: screens
-    attributes:
-      label: Screens
-      placeholder: Two, 1920×1080 and 2560×1440, the second at 125 %
   - type: textarea
     id: log
     attributes:

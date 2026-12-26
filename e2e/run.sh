@@ -6,5 +6,5 @@ here=$(cd "$(dirname "$0")" && pwd); logs=$(mktemp -d); export BIN="${BIN:-$here
 parts=${*:-capture read share editor export windows drag wayland keys fuzz}
 for p in $parts; do (timeout 85 sh "$here/$p.sh" > "$logs/$p" 2>&1; echo $? > "$logs/$p.code") & done; wait
 code=0
-for p in $parts; do echo "== $p"; grep -E '^(ok|FAIL)' "$logs/$p"; [ "$(cat "$logs/$p.code")" = 0 ] || { code=1; echo "   $p did not pass"; }; done
+for p in $parts; do echo "== $p"; grep -E '^(ok|FAIL)' "$logs/$p"; [ "$(cat "$logs/$p.code")" = 0 ] || { code=1; echo "   $p did not pass"; grep -v "^ok" "$logs/$p" | tail -20; }; done
 rm -rf "$logs"; exit $code

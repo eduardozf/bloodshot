@@ -18,13 +18,18 @@ pub struct Camera {
     pub on: Option<Area>
 }
 
-/// Starts the helper. That takes a moment, so it's best done early. It shows nowhere yet.
-pub fn Camera.open() -> Option<Camera> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    if !(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") { return .None }
+/// Where the helper is installed: next to this program.
+pub fn frame_helper() -> Option<str> needs { std.sys.Process, std.sys.Fs } {
     let me = std.sys.Process.self_path() ?? ""
     let end = me.rfind("/") ?? 0
     let program = "${me[0..end]}/bloodshot-frame"
-    if !(std.sys.Fs.exists(program) ?? false) { return .None }
+    if std.sys.Fs.exists(program) ?? false { .Some(program) } else { .None }
+}
+
+/// Starts the helper. That takes a moment, so it's best done early. It shows nowhere yet.
+pub fn Camera.open() -> Option<Camera> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if !(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") { return .None }
+    let .Some(program) = frame_helper() else { return .None }
     let cmd = std.sys.command(program)
     std.sys.arg(mut cmd, "-")
     try { .Some(Camera { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, said: std.bytes.Bytes.new(), heard: 0, on: .None }) } catch { std.sys.IoError { .. } => .None }

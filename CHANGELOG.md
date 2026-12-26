@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## Unreleased
+
+- `bloodshot --diagnose` describes your computer for a bug report: versions, desktop, screens, and which parts and helpers were found. It names no files, windows or settings.
+
 ## 0.1.1 – 2026-12-25
 
 - With a blur or eraser mark selected, Ctrl+C copies the edited picture to the clipboard.

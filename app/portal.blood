@@ -19,6 +19,7 @@ pub shareable extern service Bus {
     fn is_signal(m: BusMessage, face: std.ffi.CStr, name: std.ffi.CStr) -> u32 = "dbus_message_is_signal";
     fn path(m: BusMessage) -> Option<std.ffi.CStr> = "dbus_message_get_path";
     fn type_of(m: BusMessage) -> i32 = "dbus_message_get_type";
+    fn is_named(m: BusMessage, error: std.ffi.CStr) -> u32 = "dbus_message_is_error";
     fn reply_to(m: BusMessage) -> u32 = "dbus_message_get_reply_serial";
     fn unref(m: BusMessage) = "dbus_message_unref";
     fn read_from(m: BusMessage, @ptr mut it: [u8]) -> u32 = "dbus_message_iter_init";
@@ -130,6 +131,42 @@ pub fn has_leave() -> bool needs { Bus, std.sys.Clock } {
             }
             false
         } catch { std.Malformed { .. } => false }
+    }
+}
+
+/// Whether the desktop's portal takes screenshots, or none if it doesn't answer. Like a capture, this
+/// starts a portal that isn't running yet, but it asks only for a version number.
+pub fn portal_offers() -> Option<bool> needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return .None }
+    Bus.keep_running(c, 0)
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str("org.freedesktop.portal.Desktop")?, std.ffi.CStr.from_str("/org/freedesktop/portal/desktop")?, std.ffi.CStr.from_str("org.freedesktop.DBus.Properties")?, std.ffi.CStr.from_str("Get")?) else { return .None }
+            let it = Vec.filled<u8>(ITER, 0)
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            for word in ["org.freedesktop.portal.Screenshot", "version"] {
+                let p = std.ffi.CStr.from_str(word)?.as_ptr()
+                let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut p)
+            }
+            let serial: u32 = 0
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            // It may have to start first.
+            let until = std.sys.Clock.now() + 3_000_000_000
+            while std.sys.Clock.now() < until {
+                if Bus.pump(c, 100) == 0 { return .None }
+                while Bus.next(c) is .Some(r) {
+                    let ours = Bus.reply_to(r) == serial
+                    let yes = ours && !is_error(r)
+                    // What portals say about an interface they don't have. Other errors say nothing about it.
+                    let no = false
+                    for e in ["InvalidArgs", "UnknownInterface", "UnknownProperty", "UnknownMethod"] { if ours && Bus.is_named(r, std.ffi.CStr.from_str("org.freedesktop.DBus.Error.$e")?) != 0 { no = true } }
+                    Bus.unref(r)
+                    if ours { return if yes { .Some(true) } else if no { .Some(false) } else { .None } }
+                }
+            }
+            .None
+        } catch { std.Malformed { .. } => .None }
     }
 }
 

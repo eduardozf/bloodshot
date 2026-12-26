@@ -33,6 +33,7 @@ kill $T
 "$BIN" show; window Bloodshot >/dev/null; sleep 0.3; xdotool key ctrl+c; sleep 0.4; A=$(clip); [ "${A#*x}" -ge 150 ] && ok "append makes one taller picture, $A" || bad "append: $A"
 "$BIN" previous; sleep 0.5; xdotool key ctrl+c; sleep 0.4; [ "$(clip)" = 1280x800 ] && ok "previous capture" || bad "previous: $(clip)"
 "$BIN" nonsense 2>/dev/null; [ $? = 2 ] && ok "an unknown command is refused" || bad "unknown command"
+R=$(XDG_CURRENT_DESKTOP="GNOME:private-name" "$BIN" --diagnose); case "$R" in *"$HOME"* | *private-name*) bad "the report says too much: $R" ;; "bloodshot "*"screens       1280x800 at 0,0"*"running       yes"*) ok "--diagnose describes the computer, and not who uses it" ;; *) bad "report: $R" ;; esac
 [ "$(stat -c %a "$HOME/.config/bloodshot/config")" = 600 ] && ok "settings are private" || bad "settings mode"
 "$BIN" quit; sleep 0.5; kill -0 $APP 2>/dev/null && bad "quit" || ok "quit"
 exit $FAILS

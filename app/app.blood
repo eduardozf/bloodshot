@@ -222,7 +222,10 @@ priv fn App.open_menu(mut a: App) needs { Desktop } {
 
 /// Whether GNOME has our extension but hasn't loaded it yet, which it does only at login.
 priv fn extension_waits() -> bool needs { Desktop } {
-    if !on_gnome() || can_hold() { return false }
+    on_gnome() && !can_hold() && has_extension()
+}
+
+pub fn has_extension() -> bool needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
     std.sys.Fs.exists("${std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"}/gnome-shell/extensions/bloodshot@bloodshot/extension.js") ?? false
 }
