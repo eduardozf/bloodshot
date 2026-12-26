@@ -6,7 +6,7 @@ export DISPLAY=:$N HOME=/tmp/bs-home-$N XDG_CONFIG_HOME= XDG_CACHE_HOME= WAYLAND
 export DBUS_SESSION_BUS_ADDRESS=${OWN_BUS-unix:path=/nonexistent}
 rm -rf "/tmp/bs-home-$N"; mkdir -p "$HOME"; export BLOODSHOT_FONT="${BLOODSHOT_FONT-$PWD/assets/fonts/Inter-Medium.ttf}"
 if ! xdpyinfo >/dev/null 2>&1; then
-  Xvfb ":$N" -screen 0 1280x800x24 >/dev/null 2>&1 &
+  Xvfb ":$N" -screen 0 1280x800x24 -noreset >/dev/null 2>&1 &
   i=0; while ! xdpyinfo >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
   openbox >/dev/null 2>&1 & sleep 0.3
   # One desktop, or the wheel over the background would switch to an empty one.
