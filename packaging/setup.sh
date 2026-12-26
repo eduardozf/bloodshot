@@ -27,7 +27,8 @@ case ${1:-} in
   *) sed -n '2,5s/^# //p' setup.sh >&2; exit 2 ;;
 esac
 if gnome; then
-  BIN=/usr/bin/bloodshot ./shortcuts.sh
+  BIN=/usr/bin/bloodshot ./shortcuts.sh >/dev/null
+  echo "Print captures an area and Shift+Print the screen. Undo with: bloodshot-setup --remove"
   # The extension only loads on the versions it knows.
   version=$(gnome-shell --version 2>/dev/null | sed 's/[^0-9]*\([0-9]*\).*/\1/')
   if [ -n "$version" ] && grep -q "\"shell-version\".*\"$version\"" "../gnome-shell/extensions/$ext/metadata.json"; then

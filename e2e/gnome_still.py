@@ -13,7 +13,6 @@ a.connect('activate', go); a.run()
 """
 BLUE, GREEN = (0x20, 0x50, 0xD0), (0x20, 0xA0, 0x40)
 def click(x, y): move(x, y); button(True); button(False); time.sleep(0.3)
-def picker(): return ("+0+0" in subprocess.run("xwininfo -root -tree | grep 'Bloodshot capture'", shell=True, capture_output=True, text=True).stdout)
 
 os.makedirs(f"{HOME}/.config/bloodshot", exist_ok=True)
 conf = lambda t: open(f"{HOME}/.config/bloodshot/config", "w").write("after-area = thumbnail\nsave-after-capture = yes\n" + t)
