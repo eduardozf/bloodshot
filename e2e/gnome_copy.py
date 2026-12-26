@@ -26,7 +26,7 @@ ok(until(lambda: "picture 500 300" in heard("bs.red"), 4), "and the picture can 
 run("show"); ok(until(lambda: up("Bloodshot"), 3), "Show last capture brings it back"); time.sleep(0.6)
 x, y, w, h = place("Bloodshot"); click(x + 50, y + 23)
 ok(until(lambda: not up("Bloodshot"), 2), "so does the Copy button close it")
-capture(); x, y, w, h = place("Bloodshot"); key(A); drag(x + w // 2 - 80, y + h // 2 - 50, 140, 80); time.sleep(0.2); key(CTRL, C); time.sleep(0.7)
+capture(); x, y, w, h = place("Bloodshot"); key(A); drag(x + w // 2 - 80, y + h // 2 - 50, 140, 80); time.sleep(0.2); key(CTRL, SHIFT, C); time.sleep(0.7)
 ok(up("Bloodshot"), "copying one annotation leaves it open"); look("copy-2"); run("grab/repeat?then=thumbnail"); time.sleep(1.5); a = look("copy-3")
 shown = lambda p: sum(pixel(p, 1675, 1015)) < 130  # the preview's dark frame, bottom right
 click(1675, 1041); time.sleep(0.5); b = look("copy-5"); ok(shown(a) and not shown(b), "copying from the small preview closes that too", (pixel(a, 1675, 1015), pixel(b, 1675, 1015)))

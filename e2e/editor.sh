@@ -25,10 +25,24 @@ for tool in b e; do
   xdotool key ctrl+z
 done
 xdotool key a; drag $((cx+100)) $((cy-40)) $((cx-60)) $((cy-140)); snap ed-2-arrow
+copy ctrl+c "$HOME/arrow.png" && ! same_picture "$HOME/arrow.png" "$HOME/original.png" \
+  && ok "Ctrl+C with an arrow selected copies the picture" || bad "Ctrl+C with an arrow selected"
 # Nothing should turn up this time, so give a wrong copy the time to.
-xdotool key ctrl+c; sleep 0.5
-picture "$HOME/arrow.png" && cmp -s "$HOME/edited.png" "$HOME/arrow.png" \
-  && ok "copying an arrow leaves the system clipboard alone" || bad "copying an arrow"
+printf none | xclip -selection clipboard -i; xdotool key ctrl+shift+c; sleep 0.5
+[ "$(timeout 1 xclip -selection clipboard -o)" = none ] \
+  && ok "copying just the arrow leaves the system clipboard alone" || bad "copying just the arrow"
+
+# Undo takes back one text at a time, which tells how many there are. Typing i does nothing outside a text.
+xdotool key t; drag $((cx-300)) $((cy+20)) $((cx-250)) $((cy+60)); xdotool type ii
+drag $((cx-100)) $((cy+20)) $((cx-50)) $((cy+60)); xdotool type ii
+copy ctrl+c "$HOME/two.png"; xdotool key ctrl+z; copy ctrl+c "$HOME/one.png"
+! same_picture "$HOME/two.png" "$HOME/one.png" && ! same_picture "$HOME/one.png" "$HOME/arrow.png" \
+  && ok "a drag while typing places the next text" || bad "a second text by dragging"
+drag $((cx+100)) $((cy+20)) $((cx+150)) $((cy+60)); xdotool type ii; click $((cx-50)) $((cy+150)); xdotool type ii
+copy ctrl+c "$HOME/three.png"; xdotool key ctrl+z; copy ctrl+c "$HOME/four.png"
+! same_picture "$HOME/three.png" "$HOME/one.png" && same_picture "$HOME/four.png" "$HOME/one.png" \
+  && ok "a click while typing only finishes the text" || bad "clicking away from a text"
+xdotool key ctrl+z
 xdotool key r; drag $((cx-300)) $((cy-60)) $((cx-140)) $cy
 xdotool key t; click $((cx+110)) $((cy-30)); xdotool type 'Look here'; xdotool key Escape
 xdotool key n; click $((cx-200)) $((cy+60)); click $((cx-150)) $((cy+60)); click $((cx-100)) $((cy+60))
