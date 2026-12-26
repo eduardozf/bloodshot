@@ -7,6 +7,8 @@ pub struct Config {
     pub keys: Vec<str>
     /// The upload secret is in the keyring, and not among `texts`.
     pub kept: bool = false
+    /// The keyring still has an earlier one, which couldn't be taken out.
+    pub left: bool = false
     /// The upload secret as it's being typed, which counts once its field is left.
     pub typed: Option<str> = .None
     pub to_thumb: bool = false
@@ -86,7 +88,7 @@ pub fn Config.apply(mut c: Config, text: str) {
         for i in 0..9u64 { if SETTINGS[i].key() == k { c.texts[i] = v.clone() } }
         for i in 0..11u64 { if k == "key-${BINDABLE[i].key()}" { c.keys[i] = v.clone() } }
         match k {
-            "s3-secret-in-keyring" => c.kept = v == "yes"
+            "s3-secret-in-keyring" => { c.kept = v == "yes"; c.left = v == "earlier" }
             "after-area" => c.to_thumb = v == "thumbnail"
             "escape" => c.esc = small(v, 3)
             "format" => c.format = small(v, 3)
@@ -107,7 +109,7 @@ pub fn Config.dump(c: Config) -> str {
     for i in 0..14u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
     for i in 0..9u64 { out.push("${SETTINGS[i].key()} = ${c.texts[i].replace("\n", " ")}\n") }
     for i in 0..11u64 { out.push("key-${BINDABLE[i].key()} = ${c.keys[i]}\n") }
-    out.push("s3-secret-in-keyring = ${if c.kept { "yes" } else { "no" }}\n")
+    out.push("s3-secret-in-keyring = ${if c.kept { "yes" } else if c.left { "earlier" } else { "no" }}\n")
     out.push("after-area = ${if c.to_thumb { "thumbnail" } else { "editor" }}\n")
     out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
     out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")

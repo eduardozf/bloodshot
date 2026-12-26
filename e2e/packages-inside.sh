@@ -63,8 +63,11 @@ refuses ~/none --remove
 bloodshot-setup --remove; bloodshot-setup --remove
 gsettings get $shell enabled-extensions | grep -Fx "['mine@me', 'other@me']"; [ ! -e $auto ]
 
-# Shortcuts that don't work out are undone, whether gsettings says so or loses them quietly.
-before=$(state)
+# Shortcuts that don't work out are undone, whether gsettings says so or loses them quietly. One
+# of GNOME's that you've switched off stays off.
+gsettings set $shell.keybindings screenshot '[]'; before=$(state)
+fake '"get org.gnome.shell.keybindings screenshot"'
+if PATH=~/bin:$PATH bloodshot-setup; then exit 1; fi; same; bloodshot-setup --remove; same
 for broken in '"set "*bloodshot-area*' '"set "*custom-keybindings*' '"set "*show-screenshot-ui*'; do
   fake "$broken"; refuses ~/bin:$PATH --autostart
   sed -i 's/exit 1 ;;/exit 0 ;;/' ~/bin/gsettings; refuses ~/bin:$PATH --autostart
@@ -75,7 +78,10 @@ done
 bloodshot-setup; area=$media.custom-keybinding:$at/bloodshot-area/
 gsettings set $area command '/usr/bin/true custom'; before=$(state)
 bloodshot-setup; same; fake '"get "*"bloodshot-area/ command"'; refuses ~/bin:$PATH --autostart
-[ "$(gsettings get $area command)" = "'/usr/bin/true custom'" ]; bloodshot-setup --remove
+[ "$(gsettings get $area command)" = "'/usr/bin/true custom'" ]
+gsettings set $area command "'\"/my folder/my tool\" custom'"; before=$(gsettings get $area command)
+bloodshot-setup; [ "$(gsettings get $area command)" = "$before" ]; bloodshot-setup --remove
+gsettings reset $shell.keybindings screenshot
 
 # An autostart entry of your own stays.
 printf '[Desktop Entry]\nType=Application\nName=Mine\nExec=bloodshot area\n' > $auto; before=$(state)
@@ -85,7 +91,8 @@ bloodshot-setup --autostart; grep -x Name=Mine $auto; bloodshot-setup --remove; 
 mkdir -p ~/.local/bin; install -m 755 /usr/bin/bloodshot ~/.local/bin/; /usr/share/bloodshot/shortcuts.sh; before=$(state)
 refuses "$PATH" --remove; refuses "$PATH" --autostart
 gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'$HOME/.local/bin/bloodshot area'"
-rm ~/.local/bin/bloodshot; bloodshot-setup
+rm ~/.local/bin/bloodshot; fake '"set "*command*'; sed -i 's/exit 1 ;;/exit 0 ;;/' ~/bin/gsettings; refuses ~/bin:$PATH --autostart
+bloodshot-setup
 gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'/usr/bin/bloodshot area'"
 bloodshot-setup --remove
 [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/']" ]; [ "$(gsettings get $media.custom-keybinding:$at/mine/ command)" = "'my program'" ]
