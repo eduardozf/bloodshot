@@ -7,7 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 - `bloodshot --diagnose` describes your computer for a bug report: versions, desktop, screens, and which parts and helpers were found. It names no files, windows or settings.
 - Open menus and panels can be captured on GNOME 47 to 51 too, not just 46. Run `install.sh` again, then log out and in once.
 - Capturing the active window no longer fails on GNOME 47 and newer when that's a Wayland window. It lets you pick, as on GNOME 46.
-- Removing Bloodshot stops, and changes nothing, if it can't give your GNOME shortcuts back. `install.sh --remove --force` removes it anyway.
+- `install.sh --remove` keeps Bloodshot if it can't give your GNOME shortcuts back. Where `gsettings` is missing altogether, `--remove --force` removes it anyway.
 
 ## 0.1.1 – 2026-12-25
 
