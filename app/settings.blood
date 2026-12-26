@@ -231,7 +231,11 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
                 match sym {
                     K_ESC | K_RETURN | K_ENTER => s.field = .None
                     K_TAB => s.field = .Some(SETTINGS[(i + 1) % 9])
-                    K_BACK => if !cfg.shown(w).is_empty() { cfg.set(w, drop_last(cfg.shown(w))) }
+                    K_BACK => if !cfg.shown(w).is_empty() {
+                        cfg.set(w, drop_last(cfg.shown(w)))
+                        // Taking back what was typed leaves the key in the keyring. Ctrl+A clears it.
+                        if w is .SecretKey && cfg.kept && cfg.shown(w).is_empty() { cfg.typed = .None }
+                    }
                     _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.shown(w)}$typed") }
                 }
                 return .None

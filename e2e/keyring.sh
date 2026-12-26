@@ -57,6 +57,8 @@ xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); xdotool type last
 "$BIN" quit; wait "$app"; check "quitting while typing keeps the key" holds last
 start; settings; printf '' | xclip -selection clipboard; xdotool key ctrl+v Escape; sleep 0.5
 check "pasting nothing leaves the key alone" holds last
+click $((X+400)) $((Y+274)); xdotool type x; xdotool key BackSpace Escape; sleep 0.5
+check "and so does taking back what was typed" holds last
 click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
 check "clearing it takes it out of the keyring" wait_for holds ""
 says 's3-secret-in-keyring = no' && says 's3-secret-key = ' && ok "and out of the settings" || bad "settings after clearing: $(grep secret "$conf")"
@@ -66,6 +68,7 @@ stop; fresh one; start; upload; wait_for used one; stop
 one=$conf; export XDG_CONFIG_HOME="$HOME/other"; conf="$XDG_CONFIG_HOME/bloodshot/config"; mkdir -p "$(dirname "$conf")"
 fresh two; start; upload; wait_for used two; stop; export XDG_CONFIG_HOME=; conf=$one
 start; upload; check "each folder of settings has a key of its own" wait_for used one
+stop; export XDG_CONFIG_HOME="$HOME//.config/"; start; upload; check "however its path is written" wait_for used one; export XDG_CONFIG_HOME=
 stop; kill $K; wait $K 2>/dev/null
 
 # From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.
@@ -78,7 +81,7 @@ name = dbus.service.BusName('org.freedesktop.secrets', bus, replace_existing=Tru
 stored = os.environ['HOME'] + '/stored'; kept, locked = [open(stored, 'rb').read()] if os.path.exists(stored) else [], True
 class Item(dbus.service.Object):
     @dbus.service.method(S + 'Item', in_signature='o', out_signature='(oayays)')
-    def GetSecret(self, session): return (session, b'', dbus.ByteArray(kept[0]), 'text/plain')
+    def GetSecret(self, session): return (session, b'', dbus.ByteArray(b'' if os.path.exists(os.environ['HOME'] + '/garble') else kept[0]), 'text/plain')
     @dbus.service.method(S + 'Item', out_signature='o')
     def Delete(self): kept.clear(); os.remove(stored); return NONE
 class Prompt(dbus.service.Object):
@@ -142,6 +145,9 @@ says 's3-secret-in-keyring = earlier' && [ -e "$HOME/stored" ] && ok "and the ea
 rm "$HOME/refuse"; click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
 wait_for says 's3-secret-in-keyring = no'; [ ! -e "$HOME/stored" ] && ok "until it's gone" || bad "the earlier one is still there"
 stop; kill $K; wait $K 2>/dev/null
+touch "$HOME/garble"; locked; fresh odd; start; upload; wait_for used odd
+wait_for says 's3-secret-in-keyring = earlier' && says 's3-secret-key = odd' && [ -e "$HOME/stored" ] && ok "one the keyring doesn't give back isn't forgotten about" || bad "a key that can't be read back: $(grep secret "$conf")"
+stop; kill $K; wait $K 2>/dev/null; rm "$HOME/garble" "$HOME/stored"
 touch "$HOME/vanish"; locked; fresh ""; start; settings; xdotool type orphan; xdotool key Return; sleep 0.1; t=$(date +%s); "$BIN" quit; wait "$app"
 says "s3-secret-key = orphan" && [ $(($(date +%s) - t)) -lt 5 ] && ok "a keyring that goes away while it asks isn't waited for" || bad "waited $(($(date +%s) - t)) s, $(grep secret "$conf")"
 wait $K 2>/dev/null

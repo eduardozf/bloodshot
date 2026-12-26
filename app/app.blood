@@ -1039,7 +1039,9 @@ priv fn App.heed_typed(mut a: App) needs { Desktop } {
 
 /// Puts the upload secret into the keyring, and takes it out of the settings once it's there.
 priv fn App.put_away(mut a: App, secret: str) -> bool needs { Desktop } {
-    a.no_keyring = !keep_secret(secret)
+    let taken = keep_secret(secret)
+    a.no_keyring = !(taken is .Yes)
+    if taken is .Perhaps { a.cfg.left = true }
     if a.no_keyring { return false }
     a.cfg.kept = true
     a.cfg.left = false
@@ -1610,11 +1612,14 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
     }
     a.heed_typed()
     let dump = a.cfg.dump()
-    if dump != a.saved && dump != a.unsaved {
-        if a.cfg.save() { a.saved = move dump }
-        else {
-            a.say("Couldn't save the settings", "", .None)
-            a.unsaved = move dump
+    if dump != a.unsaved {
+        a.unsaved = ""
+        if dump != a.saved {
+            if a.cfg.save() { a.saved = move dump }
+            else {
+                a.say("Couldn't save the settings", "", .None)
+                a.unsaved = move dump
+            }
         }
     }
     ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1

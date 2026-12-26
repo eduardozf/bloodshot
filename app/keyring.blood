@@ -24,17 +24,21 @@ priv const PATIENCE: u64 = 60_000_000_000
 /// keyring forgets the session once it's closed.
 priv struct Keyring { c: BusConn, session: str, marks: Vec<(str, str)> }
 
-/// Keeps the secret, in place of an earlier one, and answers whether it can be read back.
-pub fn keep_secret(secret: str) -> bool needs { Bus, Vault, std.sys.Clock, std.sys.Env } {
-    let .Some(k) = Keyring.open() else { return false }
+/// Whether the keyring took a secret. It may have one it doesn't give back.
+pub enum Taken { Yes, No, Perhaps }
+
+/// Keeps the secret, in place of an earlier one, and reads it back.
+pub fn keep_secret(secret: str) -> Taken needs { Bus, Vault, std.sys.Clock, std.sys.Env } {
+    let .Some(k) = Keyring.open() else { return .No }
     defer k.close()
+    let tried = false
     provide { std.mem.Arena } {
         try {
             let shelf = k.shelf()?
-            if shelf.is_empty() || !k.unlock(shelf)? { return false }
-            if !k.create(shelf, secret)? { return false }
-            k.find()? == Option.Some(secret.clone())
-        } catch { std.Malformed { .. } => false }
+            if shelf.is_empty() || !k.unlock(shelf)? { return .No }
+            tried = true
+            if k.create(shelf, secret)? && k.find()? == Option.Some(secret.clone()) { .Yes } else { .Perhaps }
+        } catch { std.Malformed { .. } => if tried { .Perhaps } else { .No } }
     }
 }
 
@@ -149,7 +153,7 @@ priv fn Keyring.open() -> Option<Keyring> needs { Bus, Vault, std.sys.Env } {
     let .Some(c) = Vault.open(0, 0) else { return .None }
     Bus.keep_running(c, 0)
     // What our one item is found by. Settings in another folder have a key of their own.
-    let k = Keyring { c, session: "", marks: [("xdg:schema", "io.bloodshot.Upload"), ("application", "bloodshot"), ("settings", config_dir())] }
+    let k = Keyring { c, session: "", marks: [("xdg:schema", "io.bloodshot.Upload"), ("application", "bloodshot"), ("settings", plain_path(config_dir()))] }
     provide { std.mem.Arena } {
         try {
             if k.call(HOME, SERVICE, "OpenSession", .Hello)? is .Some(r) {

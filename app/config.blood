@@ -123,6 +123,13 @@ pub fn config_dir() -> str needs { std.sys.Env } {
     "${std.sys.Env.var("HOME") ?? "/tmp"}/.config/bloodshot"
 }
 
+/// A path without what makes no difference: doubled and final slashes, and dots.
+pub fn plain_path(path: str) -> str {
+    let out = ""
+    for p in path.split("/") { if !p.is_empty() && p != "." { out = "$out/$p" } }
+    out
+}
+
 pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
     let c = Config.defaults(std.sys.Env.var("HOME") ?? "/tmp")
     c.apply(std.sys.Fs.read_text("${config_dir()}/config") ?? "")
@@ -161,6 +168,10 @@ test "settings survive a round trip" {
     b.apply(a.dump())
     assert b.dump() == a.dump()
     assert b.text(.Template) == "Shot {n} = {w}"
+}
+
+test "one folder has one name" {
+    for p in ["/home/me/.config/bloodshot", "/home/me/.config//bloodshot", "/home/me/./.config/bloodshot/"] { assert plain_path(p) == "/home/me/.config/bloodshot" }
 }
 
 test "a secret in the keyring is enough to upload, and one being typed isn't used or written" {
