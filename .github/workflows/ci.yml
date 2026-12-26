@@ -65,4 +65,6 @@ jobs:
         with: { persist-credentials: false }
       - run: .github/setup.sh
       - run: .github/package.sh
+      # Newer GNOMEs write pictures in a sandbox of their own, which Ubuntu's runners forbid.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: e2e/gnome_container.sh ${{ matrix.image }} still steps copy text menu ruler scroll
