@@ -82,4 +82,78 @@ rm -r "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts"
 expect "$shell" show-screenshot-ui "$ui"
 expect "$shell" screenshot "$screen"
 echo "ok   upgrades from 0.1.0 return the keys to GNOME"
+
+# Without GNOME's schemas, as after moving to another desktop.
+mkdir -p "$HOME/plain/glib-2.0/schemas"
+gone() {
+  glib-compile-schemas "$HOME/plain/glib-2.0/schemas"
+  gsettings set "$shell" screenshot "['<Super>j']"
+  ./install.sh
+  ./shortcuts.sh
+  XDG_DATA_DIRS=$HOME/plain ./install.sh --remove
+  test ! -e "$HOME/.local/bin/bloodshot"
+  test ! -e "$HOME/.local/share/gnome-shell/extensions/bloodshot@bloodshot/extension.js"
+  grep -qF '<Super>j' "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts/screenshot"
+}
+echo '<schemalist><schema id="org.other.desktop"/></schemalist>' > "$HOME/plain/glib-2.0/schemas/org.other.desktop.gschema.xml"
+gone
+# The Shell can go and leave the settings daemon's schemas behind.
+./install.sh
+./shortcuts.sh --remove
+cp /usr/share/glib-2.0/schemas/org.gnome.settings-daemon.plugins.media-keys.gschema.xml "$HOME/plain/glib-2.0/schemas/"
+gone
+echo "ok   it can be removed after GNOME is gone, and keeps the backup"
+
+# Any other trouble with the shortcuts must stop the removal, with the backup and the program
+# still there: the Print key would do nothing. Fails the gsettings calls that match $1.
+broken() {
+  mkdir -p "$HOME/broken"
+  printf '#!/bin/sh\ncase "$*" in %s) echo "gsettings is broken" >&2; exit 1 ;; esac\nexec /usr/bin/gsettings "$@"\n' "$1" > "$HOME/broken/gsettings"
+  chmod +x "$HOME/broken/gsettings"
+  if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal hid a failure of $1" >&2; exit 1; fi
+  test -x "$HOME/.local/bin/bloodshot"
+  test -s "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts/screenshot"
+}
+for part in 'list-schemas' 'get*custom-keybindings' 'set*custom-keybindings*' 'get*keybindings\ screenshot'; do
+  ./shortcuts.sh --remove
+  gsettings set "$shell" screenshot "['<Super>j']"
+  ./install.sh
+  ./shortcuts.sh
+  broken "$part"
+done
+# Without a session bus, dconf complains and stores nothing, but gsettings still reports success.
+for part in custom-keybindings screenshot; do
+  ./shortcuts.sh
+  printf '#!/bin/sh\ncase "$*" in set*%s*) exit 0 ;; esac\nexec /usr/bin/gsettings "$@"\n' "$part" > "$HOME/broken/gsettings"
+  if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal believed a lost write to $part" >&2; exit 1; fi
+  test -x "$HOME/.local/bin/bloodshot"
+  test -s "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts/screenshot"
+done
+./shortcuts.sh
+# Shortcuts from 0.1.0 have no backup to give them away.
+mv "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts" "$HOME/backup"
+printf '#!/bin/sh\nexit 1\n' > "$HOME/broken/gsettings"
+mkdir -p "$HOME/.local/share/gnome-shell/extensions/bloodshot@bloodshot"
+if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal left shortcuts from 0.1.0" >&2; exit 1; fi
+test -x "$HOME/.local/bin/bloodshot"
+PATH="$HOME/broken:$PATH" ./install.sh --remove --force
+test ! -e "$HOME/.local/bin/bloodshot"
+mv "$HOME/backup" "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts"
+./install.sh
+./install.sh --remove
+test ! -e "$HOME/.local/bin/bloodshot"
+expect "$shell" screenshot "['<Super>j']"
+echo "ok   removal stops while the shortcuts can't be given back"
+
+# Reading the list of extensions fails: nobody else's may be switched off.
+gsettings set org.gnome.shell enabled-extensions "['someone@else']"
+./install.sh
+mkdir -p "$HOME/.local/share/gnome-shell/extensions/bloodshot@bloodshot"
+printf '#!/bin/sh\ncase "$*" in *get*enabled-extensions) exit 1 ;; esac\nexec /usr/bin/gsettings "$@"\n' > "$HOME/broken/gsettings"
+if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal hid an unreadable list of extensions" >&2; exit 1; fi
+gsettings get org.gnome.shell enabled-extensions | grep -q "'someone@else'"
+test -x "$HOME/.local/bin/bloodshot"
+./install.sh --remove
+expect org.gnome.shell enabled-extensions "['someone@else']"
+echo "ok   other extensions stay on"
 TEST
