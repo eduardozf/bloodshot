@@ -44,10 +44,12 @@ xdotool windowfocus "$(window 'Bloodshot settings')" key Escape
 "$BIN" settings; S=$(window "Bloodshot settings"); place "$S"; click $((X+110)) $((Y+32)); sleep 1
 [ ! -e "$HOME/asked" ] && ok "nobody asked for updates so far" || bad "asked on its own: $(cat "$HOME/asked")"
 message() { [ -n "$(xdotool search --onlyvisible --name '^Bloodshot message$' 2>/dev/null)" ]; }
-newer() { echo "https://github.com/eduardozf/bloodshot/releases/tag/v$1" > "$HOME/answer"; click $((X+500)) $((Y+535)); sleep 0.7; }
+newer() { echo "https://github.com/eduardozf/bloodshot/releases/tag/v$1" > "$HOME/answer"; place "$S"; click $((X+500)) $((Y+535)); sleep 0.7; }
 newer 99.0.0; snap updates
 [ "$(grep -c '^--disable .* https://github.com/eduardozf/bloodshot/releases/latest$' "$HOME/asked")" = 1 ] && [ "$(wc -l < "$HOME/asked")" = 1 ] && ok "a click asks GitHub, once" || bad "the question: $(cat "$HOME/asked")"
-place "$(window 'Bloodshot message')"; click $((X+WIDTH/2)) $((Y+HEIGHT/2)); wait_for test -s "$HOME/browsed" && ok "a newer version can be looked at" || bad "opening the release"
+place "$(window 'Bloodshot message')"; click $((X+WIDTH/2)) $((Y+HEIGHT/2)) 5; gone "Bloodshot message"; sleep 0.3
+[ ! -e "$HOME/browsed" ] && ok "scrolling over the message opens nothing" || bad "the wheel opened the browser"
+newer 99.0.0; place "$(window 'Bloodshot message')"; click $((X+WIDTH/2)) $((Y+HEIGHT/2)); wait_for test -s "$HOME/browsed" && ok "a newer version can be looked at" || bad "opening the release"
 wait_for message && ok "without a browser it says where" || bad "a browser that fails"
 xdotool windowfocus "$S" key Escape; gone "Bloodshot settings"
 

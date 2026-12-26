@@ -1391,7 +1391,8 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
         if kind == BUTTON_PRESS {
             let act = a.toast[0].act
             a.drop_toast()
-            a.act(act)
+            // Any button, and the wheel, puts a message away. Only a click does what it offers.
+            if ev.detail() == 1 { a.act(act) }
         }
         return
     }
