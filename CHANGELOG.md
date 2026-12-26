@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
-## Unreleased
+## 0.3.0 – 2026-12-26
 
 - Bloodshot tells you when a new version is out, and can download and install it, only download it, or ignore it. An installation in `~/.local` is replaced in place, and the `.deb` asks for your password. On Arch it only downloads the new `PKGBUILD`.
 - For that, an installed Bloodshot now asks GitHub for the newest version shortly after it starts, and then once a day. **Tell me about new versions** in the settings turns it off, and **Check now** asks right away.
