@@ -133,6 +133,38 @@ pub fn has_leave() -> bool needs { Bus, std.sys.Clock } {
     }
 }
 
+/// Whether the desktop has a portal that takes screenshots. Asks only for its version number.
+pub fn portal_answers() -> bool needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return false }
+    Bus.keep_running(c, 0)
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str("org.freedesktop.portal.Desktop")?, std.ffi.CStr.from_str("/org/freedesktop/portal/desktop")?, std.ffi.CStr.from_str("org.freedesktop.DBus.Properties")?, std.ffi.CStr.from_str("Get")?) else { return false }
+            let it = Vec.filled<u8>(ITER, 0)
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            for word in ["org.freedesktop.portal.Screenshot", "version"] {
+                let p = std.ffi.CStr.from_str(word)?.as_ptr()
+                let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut p)
+            }
+            let serial: u32 = 0
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            // It may have to start first.
+            let until = std.sys.Clock.now() + 3_000_000_000
+            while std.sys.Clock.now() < until {
+                if Bus.pump(c, 100) == 0 { return false }
+                while Bus.next(c) is .Some(r) {
+                    let ours = Bus.reply_to(r) == serial
+                    let yes = ours && !is_error(r)
+                    Bus.unref(r)
+                    if ours { return yes }
+                }
+            }
+            false
+        } catch { std.Malformed { .. } => false }
+    }
+}
+
 /// Reads `(a{sas} permissions, v data)` and looks for our own "yes".
 priv fn says_yes(m: BusMessage) -> bool needs { Bus } {
     let it = Vec.filled<u8>(ITER, 0)

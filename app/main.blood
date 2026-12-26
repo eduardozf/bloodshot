@@ -1,10 +1,13 @@
 namespace bloodshot
 
+pub const VERSION: str = "0.1.1"
+
 priv const HELP: str = "Bloodshot takes, marks up and shares screenshots.
 
   bloodshot                     start, or open the menu if it's running
   bloodshot COMMAND             run one command
   bloodshot FILE                open a picture
+  bloodshot --diagnose          describe this computer for a bug report
 
 Commands
   area  fullscreen  window  any-window  scrolling  repeat  delayed  append
@@ -34,7 +37,11 @@ priv fn run() -> u8 needs { Desktop, XCallbacks, std.sys.Stdio } {
         return 0
     }
     if word == "--version" {
-        print_out("bloodshot 0.1.1\n")
+        print_out("bloodshot $VERSION\n")
+        return 0
+    }
+    if word == "--diagnose" {
+        print_out(report())
         return 0
     }
     let command = to_command(word)
