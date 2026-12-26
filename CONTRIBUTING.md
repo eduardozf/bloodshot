@@ -27,7 +27,7 @@ STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot sh e2e/gnome.sh  
 
 `STILL=1` runs the hidden GNOME with the extension, and leaving it out runs it without. Both must work. Neither these nor `e2e/run.sh` touch your own desktop. What `e2e/run.sh` needs installed is in its first lines.
 
-CI runs the unit tests and `e2e/run.sh` on every pull request. It has no GNOME session, so run `sh e2e/gnome.sh` yourself when you change how captures work there.
+CI runs the unit tests, `e2e/run.sh` and the main GNOME checks on every pull request. There are more of those, `e2e/gnome_*.py`, so run the ones that cover what you change. `e2e/gnome_container.sh` runs them in Docker, for example `e2e/gnome_container.sh ubuntu:24.04 text ruler`. `freeze`, `live`, `quick` and `tools` count on a quicker screen than a container has, so run those with `e2e/gnome.sh` on a desktop.
 
 Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container.
 

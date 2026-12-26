@@ -1,5 +1,5 @@
 """Drives Bloodshot in a hidden GNOME session with real key presses and pointer moves."""
-import glob, os, subprocess, sys, time
+import glob, os, shutil, subprocess, sys, time
 import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib
@@ -40,7 +40,6 @@ gset("org.gnome.desktop.interface", "enable-animations", "false")
 gset("org.gnome.desktop.interface", "enable-hot-corners", "false")
 gset("org.gnome.shell", "disable-user-extensions", "false" if os.environ.get("STILL") else "true")
 if os.environ.get("STILL"):  # with Bloodshot's own extension
-    import shutil
     shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../gnome"), f"{HOME}/.local/share/gnome-shell/extensions/bloodshot@bloodshot")
     gset("org.gnome.shell", "enabled-extensions", "['bloodshot@bloodshot']")
 
@@ -112,7 +111,7 @@ def look(name):
     bus.signal_unsubscribe(sub)
     if not got or got[0][0] != 0: return None
     p = GLib.filename_from_uri(got[0][1]["uri"])[0]
-    pic = GdkPixbuf.Pixbuf.new_from_file(p); os.replace(p, f"{OUT}/{name}.png")
+    pic = GdkPixbuf.Pixbuf.new_from_file(p); shutil.move(p, f"{OUT}/{name}.png")
     return pic
 def pixel(p, x, y):
     b, i = p.get_pixels(), y * p.get_rowstride() + x * p.get_n_channels()
