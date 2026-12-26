@@ -8,6 +8,8 @@ shareable extern service Vault {
     fn hang_up(c: BusConn) = "dbus_connection_close";
     fn unref(c: BusConn) = "dbus_connection_unref";
     fn ask(c: BusConn, m: BusMessage, ms: i32, error: u64) -> Option<BusMessage> = "dbus_connection_send_with_reply_and_block";
+    fn sender(m: BusMessage) -> Option<std.ffi.CStr> = "dbus_message_get_sender";
+    fn has_signature(m: BusMessage, sign: std.ffi.CStr) -> u32 = "dbus_message_has_signature";
     fn append_number(@ptr mut it: [u8], kind: i32, mut value: u32) -> u32 = "dbus_message_iter_append_basic";
 }
 
@@ -44,12 +46,14 @@ pub fn kept_secret() -> Option<str> needs { Bus, Vault, std.sys.Clock } {
     provide { std.mem.Arena } { try { k.find()? } catch { std.Malformed { .. } => .None } }
 }
 
+/// Whether the keyring has no secret of ours any more.
 pub fn forget_secret() -> bool needs { Bus, Vault, std.sys.Clock } {
     let .Some(k) = Keyring.open() else { return false }
     defer k.close()
     provide { std.mem.Arena } {
         try {
-            for item in k.items()? {
+            let .Some(items) = k.items()? else { return false }
+            for item in items {
                 if !k.unlock(item)? { return false }
                 let .Some(r) = k.call(item, "org.freedesktop.Secret.Item", "Delete", .None)? else { return false }
                 let it = It.read(r)
@@ -57,7 +61,8 @@ pub fn forget_secret() -> bool needs { Bus, Vault, std.sys.Clock } {
                 Bus.unref(r)
                 if !k.settle(prompt)? { return false }
             }
-            k.items()?.is_empty()
+            let .Some(left) = k.items()? else { return false }
+            left.is_empty()
         } catch { std.Malformed { .. } => false }
     }
 }
@@ -243,18 +248,19 @@ priv fn Keyring.create(k: Keyring, shelf: str, secret: str) -> bool needs { Bus,
     k.settle(prompt)?
 }
 
-/// Every item with our marks, open ones first.
-priv fn Keyring.items(k: Keyring) -> Vec<str> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
-    let .Some(r) = k.call(HOME, SERVICE, "SearchItems", .Marks)? else { return [] }
+/// Every item with our marks, open ones first. None if the keyring doesn't say.
+priv fn Keyring.items(k: Keyring) -> Option<Vec<str>> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    let .Some(r) = k.call(HOME, SERVICE, "SearchItems", .Marks)? else { return .None }
     let it = It.read(r)
     let out = it.words()
     if it.step() { for w in it.words() { out.push(w.clone()) } }
     Bus.unref(r)
-    move out
+    .Some(move out)
 }
 
 priv fn Keyring.find(k: Keyring) -> Option<str> needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
-    for item in k.items()? {
+    let .Some(items) = k.items()? else { return .None }
+    for item in items {
         if !k.unlock(item)? { continue }
         let .Some(r) = k.call(item, "org.freedesktop.Secret.Item", "GetSecret", .Session(k.session.clone()))? else { continue }
         let it = It.read(r)
@@ -282,12 +288,14 @@ priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.
     let face = "org.freedesktop.Secret.Prompt"
     Bus.add_match(k.c, std.ffi.CStr.from_str("type='signal',interface='$face',member='Completed'")?, 0)
     let .Some(r) = k.call(prompt, face, "Prompt", .Name(""))? else { return false }
+    // Anyone on the bus can send a signal, so only the keyring's own counts.
+    let keyring: str = if Vault.sender(r) is .Some(s) { (s.to_str() ?? "").clone() } else { "" }
     Bus.unref(r)
     let until = std.sys.Clock.now() + PATIENCE
     while std.sys.Clock.now() < until {
         // What came in with the last reply is read first.
         while Bus.next(k.c) is .Some(m) {
-            let ours = Bus.is_signal(m, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str("Completed")?) != 0 && Bus.path(m) is .Some(p) && (p.to_str() ?? "") == prompt
+            let ours = Bus.is_signal(m, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str("Completed")?) != 0 && Bus.path(m) is .Some(p) && (p.to_str() ?? "") == prompt && Vault.sender(m) is .Some(s) && (s.to_str() ?? "") == keyring && Vault.has_signature(m, std.ffi.CStr.from_str("bv")?) != 0
             let it = It.read(m)
             let dismissed = ours && it.number() != 0
             Bus.unref(m)
@@ -295,6 +303,6 @@ priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.
         }
         if Bus.pump(k.c, 200) == 0 { return false }
     }
-    let _ = k.call(prompt, face, "Dismiss", .None)?
+    if k.call(prompt, face, "Dismiss", .None)? is .Some(d) { Bus.unref(d) }
     false
 }

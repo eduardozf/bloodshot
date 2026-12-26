@@ -21,7 +21,9 @@ import dbus
 bus = dbus.SessionBus(); at = lambda p, i: dbus.Interface(bus.get_object('org.freedesktop.secrets', p), 'org.freedesktop.Secret.' + i)
 service = at('/org/freedesktop/secrets', 'Service')
 session = service.OpenSession('plain', '')[1]
-for item in service.SearchItems({'application': 'bloodshot'})[0]:
+open_, shut = service.SearchItems({'application': 'bloodshot'})
+for item in shut: print('locked')
+for item in open_:
     print(bytes(at(item, 'Item').GetSecret(session)[2]).decode())
 P
 start() { rm -f "$HOME/used"; PATH="$HOME/bin:$PATH" "$BIN" "$HOME/a.png" & app=$!; W=$(window Bloodshot) || bad "opening a picture"; }
@@ -29,7 +31,7 @@ stop() { "$BIN" quit; wait "$app"; }
 used() { [ "$(cat "$HOME/used" 2>/dev/null)" = "$1" ]; }
 upload() { rm -f "$HOME/used"; xdotool windowfocus "$W" key F2; }
 says() { grep -qx "$1" "$conf"; }
-holds() { [ "$(python3 "$HOME/peek.py")" = "$1" ]; }
+holds() { found=$(python3 "$HOME/peek.py") && [ "$found" = "$1" ]; }
 absent() { ! grep -q "$1" "$conf"; }
 settings() { "$BIN" uploads; S=$(window "Bloodshot settings"); place "$S"; xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); }
 fresh() { printf 's3-bucket = pics\ns3-access-key = AK\ns3-secret-key = %s\n' "$1" > "$conf"; }
@@ -46,6 +48,7 @@ stop; start; upload; check "the next start finds it there" wait_for used 'old/ke
 
 settings; xdotool type newkey; sleep 0.3
 absent new && holds 'old/key "é"' && ok "a half-typed key goes nowhere" || bad "half-typed key"
+upload; check "and uploads go on with the old one" wait_for used 'old/key \"é\"'; xdotool windowfocus "$S"
 snap keyring-typing; xdotool key Escape
 check "a new key replaces it" wait_for holds newkey
 snap keyring-kept; check "and stays out of the settings" absent newkey
@@ -61,16 +64,23 @@ stop; kill $K; wait $K 2>/dev/null
 cat > "$HOME/locked.py" <<'P'
 import os, sys, dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
-dbus.mainloop.glib.DBusGMainLoop(set_as_default=True); bus = dbus.SessionBus()
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True); bus = dbus.SessionBus(); other = dbus.SessionBus(private=True)
 S = 'org.freedesktop.Secret.'; ROOT = '/org/freedesktop/secrets'; NONE = dbus.ObjectPath('/')
 name = dbus.service.BusName('org.freedesktop.secrets', bus, replace_existing=True, do_not_queue=True)
-kept, locked = [], True
+stored = os.environ['HOME'] + '/stored'; kept, locked = [open(stored, 'rb').read()] if os.path.exists(stored) else [], True
 class Item(dbus.service.Object):
     @dbus.service.method(S + 'Item', in_signature='o', out_signature='(oayays)')
-    def GetSecret(self, session): return (session, b'', kept[0], 'text/plain')
+    def GetSecret(self, session): return (session, b'', dbus.ByteArray(kept[0]), 'text/plain')
+    @dbus.service.method(S + 'Item', out_signature='o')
+    def Delete(self): kept.clear(); os.remove(stored); return NONE
 class Prompt(dbus.service.Object):
     @dbus.service.method(S + 'Prompt', in_signature='s')
-    def Prompt(self, window): GLib.timeout_add(300, self.answer)
+    def Prompt(self, window): GLib.timeout_add(100, self.meddle); GLib.timeout_add(300, self.answer)
+    def meddle(self):
+        # Another program answers no, and with something that's neither yes nor no.
+        for sign, what in ('bv', (True, dbus.String('', variant_level=1))), ('s', ('x' * 99,)):
+            m = dbus.lowlevel.SignalMessage(ROOT + '/prompt', S + 'Prompt', 'Completed'); m.append(*what, signature=sign); other.send_message(m)
+        other.flush()
     def answer(self):
         global locked
         no = os.path.exists(os.environ['HOME'] + '/refuse'); locked = no
@@ -81,10 +91,10 @@ class Shelf(dbus.service.Object):
     @dbus.service.method(S + 'Collection', in_signature='a{sv}(oayays)b', out_signature='oo')
     def CreateItem(self, props, secret, replace):
         if locked: raise dbus.DBusException('locked', name=S + 'Error.IsLocked')
-        kept[:] = [dbus.ByteArray(bytes(secret[2]))]; return (dbus.ObjectPath(ROOT + '/item'), NONE)
+        kept[:] = [bytes(secret[2])]; open(stored, 'wb').write(kept[0]); return (dbus.ObjectPath(ROOT + '/item'), NONE)
 class Service(dbus.service.Object):
     @dbus.service.method(S + 'Service', in_signature='sv', out_signature='vo')
-    def OpenSession(self, how, x): return ('', dbus.ObjectPath(ROOT + '/session'))
+    def OpenSession(self, how, x): open(os.environ['HOME'] + '/called', 'a').write('x'); return ('', dbus.ObjectPath(ROOT + '/session'))
     @dbus.service.method(S + 'Service', in_signature='s', out_signature='o')
     def ReadAlias(self, name): return dbus.ObjectPath(ROOT + '/shelf')
     @dbus.service.method(S + 'Service', in_signature='ao', out_signature='aoo')
@@ -97,10 +107,16 @@ for c, p in (Service, ''), (Shelf, '/shelf'), (Item, '/item'), (Prompt, '/prompt
 print('ready', flush=True); GLib.MainLoop().run()
 P
 locked() { : > "$HOME/ready"; python3 "$HOME/locked.py" > "$HOME/ready" 2> "$HOME/locked.log" & K=$!; wait_for grep -q ready "$HOME/ready" || bad "the stand-in: $(cat "$HOME/locked.log")"; }
-locked; fresh first; start; upload
+locked; fresh first; start; sleep 0.5; [ ! -e "$HOME/called" ] && ok "starting up doesn't even ask the keyring" || bad "the keyring was called"
+upload
 check "a locked keyring asks, and then takes the key" wait_for absent first
 used first && ok "and the upload goes on" || wait_for used first || bad "upload after unlocking"
 [ "$(cat "$HOME/asked")" = x ] && ok "it asks once" || bad "asked $(cat "$HOME/asked")"
+stop; kill $K; wait $K 2>/dev/null
+touch "$HOME/refuse"; locked; start; settings; xdotool key ctrl+a Escape; sleep 0.8
+says 's3-secret-in-keyring = yes' && [ -e "$HOME/stored" ] && ok "a key that can't be taken out isn't forgotten about" || bad "clearing a locked key: $(grep secret "$conf")"
+rm "$HOME/refuse"; click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
+check "and can be taken out later" wait_for says 's3-secret-in-keyring = no'; [ ! -e "$HOME/stored" ] || bad "it's still there"
 stop; kill $K; wait $K 2>/dev/null
 rm -f "$HOME/asked"; touch "$HOME/refuse"; locked; fresh second; start; upload
 check "an upload works though the prompt is turned down" wait_for used second

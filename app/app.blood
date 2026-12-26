@@ -38,10 +38,6 @@ pub struct App {
     priv cfg: Config
     /// The settings as last written, to notice changes.
     priv saved: str
-    /// The upload secret is being typed, and in no state to be kept yet.
-    priv typing_secret: bool
-    /// The keyring holds a secret of ours, of now or of before.
-    priv in_keyring: bool
     /// It couldn't be used, or its password prompt was turned down, so uploads don't try again.
     priv no_keyring: bool
     /// An invisible window that owns selections and receives commands.
@@ -119,7 +115,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let links: Vec<str> = []
     for l in (std.sys.Fs.read_text("${config_dir()}/uploads") ?? "").split("\n") { if !l.is_empty() { links.push(l.clone()) } }
     let app = App {
-        c, quit: false, f: move f, saved: cfg.dump(), typing_secret: false, in_keyring: cfg.kept, no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
+        c, quit: false, f: move f, saved: cfg.dump(), no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
@@ -1013,33 +1009,42 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
     if !a.job(.Words, base, "tesseract", [path.clone(), base.clone(), "-l", if a.cfg.text(.OcrLanguage).is_empty() { "eng" } else { a.cfg.text(.OcrLanguage).to_owned() }, "--dpi", "192"], "") { a.say("Couldn't start tesseract", "", .None) }
 }
 
-/// Moves the upload secret from the settings to the keyring. Without one it stays where it is.
-priv fn App.put_away(mut a: App, typed: bool) needs { Desktop } {
-    if a.cfg.kept || a.no_keyring && !typed { return }
-    let secret: str = a.cfg.text(.SecretKey).to_owned()
+/// Takes over the upload secret that was typed, once its field is left.
+priv fn App.heed_typed(mut a: App) needs { Desktop } {
+    let .Some(secret) = std.mem.take(mut a.cfg.typed) else { return }
+    if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
-        if a.in_keyring { a.in_keyring = !forget_secret() }
-        return
+        // An older one may be there even if the settings have the one that counts.
+        if !forget_secret() && a.cfg.kept { a.say("Couldn't take the secret key out of your keyring", "", .None); return }
+        a.cfg.kept = false
+        a.cfg.texts[setting_index(.SecretKey)] = ""
+    } else if !a.put_away(secret) {
+        a.cfg.kept = false
+        a.cfg.texts[setting_index(.SecretKey)] = secret
+        a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None)
     }
-    if keep_secret(secret) {
-        a.cfg.set(.SecretKey, "")
-        a.cfg.kept = true
-        a.in_keyring = true
-        a.no_keyring = false
-        if !a.settings.is_empty() { a.settings[0].win.dirty = true }
-        return
-    }
-    a.no_keyring = true
-    if typed { a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None) }
+}
+
+/// Puts the upload secret into the keyring, and takes it out of the settings once it's there.
+priv fn App.put_away(mut a: App, secret: str) -> bool needs { Desktop } {
+    a.no_keyring = !keep_secret(secret)
+    if a.no_keyring { return false }
+    a.cfg.kept = true
+    a.cfg.texts[setting_index(.SecretKey)] = ""
+    true
 }
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
 priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
-    if !a.typing_secret { a.put_away(false) }
-    if !a.cfg.kept { return .Some(a.cfg.text(.SecretKey).to_owned()) }
-    let found = kept_secret()
-    if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
-    found
+    if a.cfg.kept {
+        let found = kept_secret()
+        if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
+        return found
+    }
+    // One from before there was a keyring, or from while it couldn't be used.
+    let secret: str = a.cfg.text(.SecretKey).to_owned()
+    if !a.no_keyring { let _ = a.put_away(secret) }
+    .Some(secret)
 }
 
 /// Each curl process must keep its own picture until it finishes.
@@ -1440,7 +1445,7 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .Flip(.Sound) => a.click()
         .PasteImage => {
             let s = first_line(a.paste_words())
-            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.text(f)}$s") }
+            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.shown(f)}$s") }
         }
         .CopyLink(i) => {
             a.copy_words(link_of(a.links[i]))
@@ -1588,10 +1593,9 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
         }
     }
     let typing = !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey)
-    if a.typing_secret && !typing { a.put_away(true) }
-    a.typing_secret = typing
+    if !typing { a.heed_typed() }
     let dump = a.cfg.dump()
-    if dump != a.saved && !typing {
+    if dump != a.saved {
         if !a.cfg.save() { a.say("Couldn't save the settings", "", .None) }
         a.saved = move dump
     }
@@ -1650,8 +1654,8 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 
 /// Stops helpers and gives every window back.
 pub fn App.close(move a: App) needs { Desktop } {
-    if a.typing_secret {
-        a.put_away(true)
+    if a.cfg.typed.is_some() {
+        a.heed_typed()
         let _ = a.cfg.save()
     }
     a.close_editor()

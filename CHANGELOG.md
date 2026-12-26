@@ -5,7 +5,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 ## Unreleased
 
 - `bloodshot --diagnose` describes your computer for a bug report: versions, desktop, screens, and which parts and helpers were found. It names no files, windows or settings.
-- The secret key for uploads is kept in your desktop's keyring instead of the settings file. One that's in the file already moves at your next upload. Without a keyring everything stays as it was. If you go back to an older version, type the key again.
+- The secret key for uploads is kept in your desktop's keyring instead of the settings file. One that's in the file already moves at your next upload. If there is no keyring, or you turn down its password prompt, the key stays in the settings file. If you go back to an older version, type the key again.
 - Removing Bloodshot stops, and changes nothing, if it can't give your GNOME shortcuts back. `install.sh --remove --force` removes it anyway.
 
 ## 0.1.1 – 2026-12-25

@@ -7,6 +7,8 @@ pub struct Config {
     pub keys: Vec<str>
     /// The upload secret is in the keyring, and not among `texts`.
     pub kept: bool = false
+    /// The upload secret as it's being typed, which counts once its field is left.
+    pub typed: Option<str> = .None
     pub to_thumb: bool = false
     pub esc: u8 = 0
     /// 0 picks PNG or JPEG by content, 1 is PNG, 2 is JPEG, 3 is WebP.
@@ -52,10 +54,15 @@ pub fn Config.on(c: Config, f: Flag) -> bool { c.flags[flag_index(f)] }
 pub fn Config.text(c: Config, s: Setting) -> view str from { c } { c.texts[setting_index(s)] }
 pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && (c.kept || !c.text(.SecretKey).is_empty()) }
 
-/// Changes a text as it's typed. A new secret takes the place of the one in the keyring.
+/// A text as its field shows it.
+pub fn Config.shown(c: Config, s: Setting) -> str {
+    if s is .SecretKey && c.typed is .Some(v) { return v.clone() }
+    c.text(s).to_owned()
+}
+
+/// Changes a text as it's typed.
 pub fn Config.set(mut c: Config, s: Setting, v: str) {
-    if s is .SecretKey { c.kept = false }
-    c.texts[setting_index(s)] = v.clone()
+    if s is .SecretKey { c.typed = .Some(v.clone()) } else { c.texts[setting_index(s)] = v.clone() }
 }
 
 pub fn Config.defaults(home: str) -> Config {
@@ -154,17 +161,17 @@ test "settings survive a round trip" {
     assert b.text(.Template) == "Shot {n} = {w}"
 }
 
-test "a secret in the keyring is enough to upload, until another is typed" {
+test "a secret in the keyring is enough to upload, and one being typed isn't used or written" {
     let a = Config.defaults("/home/x")
     a.set(.Bucket, "pics")
     a.set(.AccessKey, "AK")
-    assert !a.can_upload()
+    a.set(.SecretKey, "unfinished")
+    assert !a.can_upload() && !a.dump().contains("unfinished")
+    assert a.shown(.SecretKey) == "unfinished" && a.shown(.Bucket) == "pics"
     a.kept = true
     let b = Config.defaults("/home/x")
     b.apply(a.dump())
-    assert b.kept && b.can_upload()
-    b.set(.SecretKey, "")
-    assert !b.kept && !b.can_upload()
+    assert b.kept && b.can_upload() && b.shown(.SecretKey).is_empty()
 }
 
 test "copying closes the capture unless told otherwise" {

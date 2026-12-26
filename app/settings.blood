@@ -51,7 +51,7 @@ priv fn Settings.text_row(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, mut
     let on = s.field == Option.Some(which)
     u.p.rect(r, 7.0, PANEL)
     u.p.border(r, 7.0, if on { 1.5 } else { 1.0 }, if on { ACCENT } else { LINE })
-    let v: str = cfg.text(which).to_owned()
+    let v = cfg.shown(which)
     let secret = which is .SecretKey
     if secret { v = "•".repeat(std.num.min(v.char_count(), 32)) }
     // Long values show their end, which is where typing happens.
@@ -145,7 +145,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             s.text_row(mut u, f, cfg, mut y, .Region, "Region", "us-east-1")
             s.text_row(mut u, f, cfg, mut y, .Bucket, "Bucket", "my-captures")
             s.text_row(mut u, f, cfg, mut y, .AccessKey, "Access key", "")
-            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if cfg.kept { "Kept in your keyring" } else { "" })
+            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if cfg.kept && cfg.typed.is_none() { "Kept in your keyring" } else { "" })
             s.text_row(mut u, f, cfg, mut y, .PublicUrl, "Link starts with", "Same as the S3 address")
             if links.is_empty() {
                 let _ = u.text(f, if cfg.can_upload() { "Ready. Upload from the editor with F2." } else { "Fill in a bucket and its keys to turn on uploads." }, 12.0, 32.0, y + 8.0, MUTED)
@@ -231,8 +231,8 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
                 match sym {
                     K_ESC | K_RETURN | K_ENTER => s.field = .None
                     K_TAB => s.field = .Some(SETTINGS[(i + 1) % 9])
-                    K_BACK => if !cfg.text(w).is_empty() { cfg.set(w, drop_last(cfg.text(w))) }
-                    _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.text(w)}$typed") }
+                    K_BACK => if !cfg.shown(w).is_empty() { cfg.set(w, drop_last(cfg.shown(w))) }
+                    _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.shown(w)}$typed") }
                 }
                 return .None
             }
