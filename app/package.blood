@@ -9,7 +9,7 @@ Package {
         Dep { name: "image", source: .Blood, caps: [] }
     ]
     ffi: Ffi {
-        symbols: ["X*", "bloodshot_*", "poll", "malloc_trim", "dbus_*"]
+        symbols: ["X*", "bloodshot_*", "poll", "malloc_trim", "alarm", "dbus_*"]
         linux: Link { libs: ["X11", "Xrandr", "Xtst", "dbus-1"] }
     }
 }

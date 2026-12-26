@@ -1,37 +1,63 @@
 namespace bloodshot
 
-/// What a bug report needs to know about this computer. It names no files, folders, windows or
-/// settings, so that it can be posted as it is.
-pub fn report() -> str needs { Desktop, XCallbacks } {
-    let out = "bloodshot $VERSION\n"
-    row(mut out, "system", system_name(std.sys.Fs.read_text("/etc/os-release") ?? ""))
-    row(mut out, "session", if on_wayland() { "Wayland" } else { "X11" })
-    let desktop = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
-    let shell = if desktop.contains("GNOME") { first_words("gnome-shell", "--version") } else { "" }
-    row(mut out, "desktop", if desktop.is_empty() { "unknown" } else if shell.is_empty() { desktop.clone() } else { "$desktop, $shell" })
-    match Xlib.open_display(.None) {
-        .Some(d) => {
-            let c = Conn.open(d)
-            let screens: Vec<str> = []
-            for m in c.monitors() { screens.push("${m.w}x${m.h} at ${m.x},${m.y}") }
-            row(mut out, "screens", joined(screens))
-            row(mut out, "running", yes_no(Xlib.get_owner(d, c.atoms.owner) != 0))
-            let _ = Xlib.close_display(d)
-        }
-        .None => row(mut out, "screens", "none: no X11 display, and no XWayland")
-    }
-    if on_gnome() { row(mut out, "extension", if can_hold() { "on" } else if extension_waits() { "installed, but GNOME hasn't loaded it" } else { "not installed" }) }
-    row(mut out, "frame helper", yes_no(frame_helper() is .Some(_)))
-    row(mut out, "portal", if portal_answers() { "takes screenshots" } else { "doesn't answer" })
+/// Ends the program when its time is up, whatever it's waiting for.
+shareable extern service Patience {
+    fn limit(seconds: u32) -> u32 = "alarm";
+}
+
+/// Prints what a bug report needs to know about this computer. It names no files, folders, windows
+/// or settings, so that it can be posted as it is. Each line is printed as soon as it's known: if
+/// the desktop doesn't answer, what came before is still there, and shows where it got stuck.
+pub fn report() needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
+    let _ = Patience.limit(10)
+    print_out("bloodshot $VERSION\n")
+    row("system", system_name(std.sys.Fs.read_text("/etc/os-release") ?? ""))
+    let x11 = !(std.sys.Env.var("DISPLAY") ?? "").is_empty()
+    row("session", if on_wayland() { if x11 { "Wayland with XWayland" } else { "Wayland without XWayland" } } else if x11 { "X11" } else { "unknown" })
+    let desktop = desktop_name(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "")
+    row("desktop", desktop)
     let here: Vec<str> = []
     let missing: Vec<str> = []
     for t in ["tesseract", "zbarimg", "curl", "zenity", "kdialog", "paplay", "grim"] { if find_tool(t) { here.push(t.clone()) } else { missing.push(t.clone()) } }
-    row(mut out, "tools", joined(here))
-    row(mut out, "not found", joined(missing))
-    out
+    row("tools", joined(here))
+    row("not found", joined(missing))
+    row("frame helper", if frame_helper() is .Some(_) { "installed" } else { "not installed" })
+    if desktop.contains("GNOME") {
+        row("GNOME Shell", version_in(output_of("gnome-shell", "--version")))
+        row("extension", if can_hold() { "on" } else if has_extension() { "installed, but doesn't answer" } else { "not installed" })
+    }
+    row("portal", match portal_offers() { .Some(true) => "offers screenshots", .Some(false) => "offers no screenshots", .None => "doesn't answer" })
+    let .Some(d) = Xlib.open_display(.None) else { row("screens", "can't be reached"); return }
+    let c = Conn.open(d)
+    let screens: Vec<str> = []
+    for m in c.monitors() { screens.push("${m.w}x${m.h} at ${m.x},${m.y}") }
+    row("screens", joined(screens))
+    row("running", yes_no(Xlib.get_owner(d, c.atoms.owner) != 0))
+    let _ = Xlib.close_display(d)
 }
 
-priv fn row(mut out: str, name: str, value: str) { out.push("$name${" ".repeat(14 - name.len())}$value\n") }
+priv fn row(name: str, value: str) needs { std.sys.Stdio } { print_out("$name${" ".repeat(14 - name.len())}$value\n") }
+
+/// The environment can hold anything. A desktop's name is letters, digits and a few signs.
+priv fn desktop_name(v: str) -> str {
+    if v.is_empty() || v.len() > 60 { return "unknown" }
+    for ch in v.chars() {
+        let plain = ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == ':' || ch == '-' || ch == '_'
+        if !plain { return "unknown" }
+    }
+    v.clone()
+}
+
+/// The first word made of digits and dots.
+priv fn version_in(said: str) -> str {
+    for w in said.split(" ") {
+        let t: str = w.trim().clone()
+        let plain = !t.is_empty() && t.len() < 20
+        for ch in t.chars() { if !(ch >= '0' && ch <= '9' || ch == '.') { plain = false } }
+        if plain { return t }
+    }
+    "unknown"
+}
 
 priv fn yes_no(v: bool) -> str { if v { "yes" } else { "no" } }
 
@@ -55,15 +81,23 @@ priv fn system_name(text: str) -> str {
     "unknown"
 }
 
-priv fn first_words(program: str, arg: str) -> str needs { std.sys.Process } {
+priv fn output_of(program: str, arg: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     std.sys.arg(mut cmd, arg)
-    let said = try { std.sys.Process.run(cmd)?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
-    said.trim().clone()
+    try { std.sys.Process.run(cmd)?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
 }
 
 test "the system's name comes without its quotes" {
     assert system_name("ID=ubuntu\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nVERSION_ID=\"24.04\"\n") == "Ubuntu 24.04.1 LTS"
     assert system_name("PRETTY_NAME=Void\n") == "Void"
     assert system_name("") == "unknown"
+}
+
+test "nothing private gets in through the environment" {
+    assert desktop_name("ubuntu:GNOME") == "ubuntu:GNOME"
+    assert desktop_name("custom:/home/someone") == "unknown"
+    assert desktop_name("") == "unknown"
+    assert version_in("GNOME Shell 46.0\n") == "46.0"
+    assert version_in("/home/someone 1") == "1"
+    assert version_in("no such thing") == "unknown"
 }
