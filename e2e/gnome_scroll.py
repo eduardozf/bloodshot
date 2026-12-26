@@ -4,7 +4,7 @@ RED = (208, 32, 32)
 window("bs.red", "#d02020"); time.sleep(1.5)
 app = start([BIN], "bloodshot.log"); time.sleep(1.2)
 click(250, 150); key(45); time.sleep(0.4)
-run("grab/area?then=edit"); time.sleep(0.8); drag(300, 150, 300, 220)
+open_picker("grab/area?then=edit"); drag(300, 150, 300, 220)
 until(lambda: up("Bloodshot"), 5); time.sleep(0.8); X, Y, W, H = place("Bloodshot")
 move(X + W // 2, Y + H // 2)
 def seen(name):

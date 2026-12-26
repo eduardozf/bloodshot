@@ -18,7 +18,7 @@ window("bs.red", "#d02020"); time.sleep(1.5)
 app = start([BIN], "bloodshot.log"); time.sleep(1.2)
 click(250, 150); key(X); time.sleep(0.4)
 def capture(): run("grab/repeat?then=edit"); r = until(lambda: up("Bloodshot"), 5); time.sleep(0.6); return r
-run("grab/area?then=edit"); time.sleep(0.8); drag(300, 150, 500, 300)
+open_picker("grab/area?then=edit"); drag(300, 150, 500, 300)
 ok(until(lambda: up("Bloodshot"), 5), "the editor opens"); time.sleep(0.6)
 key(CTRL, C); ok(until(lambda: not up("Bloodshot"), 2), "Ctrl+C closes it"); time.sleep(0.3); look("copy-1")
 ok(until(lambda: heard("bs.red").rstrip().endswith("active True"), 2), "the app underneath gets the keyboard back"); key(V)
