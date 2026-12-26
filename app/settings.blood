@@ -145,7 +145,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             s.text_row(mut u, f, cfg, mut y, .Region, "Region", "us-east-1")
             s.text_row(mut u, f, cfg, mut y, .Bucket, "Bucket", "my-captures")
             s.text_row(mut u, f, cfg, mut y, .AccessKey, "Access key", "")
-            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if cfg.kept && cfg.typed.is_none() { "Kept in your keyring" } else { "" })
+            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if !cfg.kept.is_empty() && cfg.typed.is_none() { "Kept in your keyring" } else { "" })
             s.text_row(mut u, f, cfg, mut y, .PublicUrl, "Link starts with", "Same as the S3 address")
             if links.is_empty() {
                 let _ = u.text(f, if cfg.can_upload() { "Ready. Upload from the editor with F2." } else { "Fill in a bucket and its keys to turn on uploads." }, 12.0, 32.0, y + 8.0, MUTED)
@@ -234,7 +234,7 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
                     K_BACK => if !cfg.shown(w).is_empty() {
                         cfg.set(w, drop_last(cfg.shown(w)))
                         // Taking back what was typed leaves the key in the keyring. Ctrl+A clears it.
-                        if w is .SecretKey && cfg.kept && cfg.shown(w).is_empty() { cfg.typed = .None }
+                        if w is .SecretKey && !cfg.kept.is_empty() && cfg.shown(w).is_empty() { cfg.typed = .None }
                     }
                     _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.shown(w)}$typed") }
                 }
