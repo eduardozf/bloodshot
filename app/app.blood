@@ -1004,6 +1004,9 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
     if !a.job(.Words, base, "tesseract", [path.clone(), base.clone(), "-l", if a.cfg.text(.OcrLanguage).is_empty() { "eng" } else { a.cfg.text(.OcrLanguage).to_owned() }, "--dpi", "192"], "") { a.say("Couldn't start tesseract", "", .None) }
 }
 
+/// Each curl process must keep its own picture until it finishes.
+priv fn upload_path(key: str) -> str needs { std.sys.Env, std.sys.Fs } { "${cache_dir()}/upload-$key" }
+
 priv fn App.upload(mut a: App) needs { Desktop } {
     if !a.cfg.can_upload() { a.open_settings(4); return }
     if !find_tool("curl") { a.say("Install curl to upload", "", .None); return }
@@ -1016,9 +1019,15 @@ priv fn App.upload(mut a: App) needs { Desktop } {
     let letters = "abcdefghijkmnpqrstuvwxyz23456789"
     for b in raw { id.push(letters[(b % 32).to_u64()..(b % 32).to_u64() + 1]) }
     let key = "$id.${p.1}"
-    let path = "${cache_dir()}/upload.${p.1}"
+    let path = upload_path(key)
+    try { write_exclusive(path, p.0.view_of(), 0o600)? }
+    catch { std.sys.IoError { .. } => { a.say("Couldn't prepare the upload", "", .None); return } }
     let mime = match p.1 { "jpg" => "image/jpeg", "webp" => "image/webp", _ => "image/png" }
-    if !put_file(path, p.0) || !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .Some(path), mime)) { a.say("Couldn't start the upload", "", .None); return }
+    if !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .Some(path.clone()), mime)) {
+        drop_file(path)
+        a.say("Couldn't start the upload", "", .None)
+        return
+    }
     a.note("Uploading…")
 }
 
@@ -1046,6 +1055,29 @@ priv fn App.ask_save(mut a: App) needs { Desktop } {
         else if find_tool("kdialog") { a.job(.SaveAs(move im), "", "kdialog", ["--title", "Save capture", "--getsavefilename", name], "") }
         else { false }
     if !ok { a.say("Install zenity or kdialog to choose where to save", "", .None) }
+}
+
+/// Confirm the final path, which can differ from the one the file chooser checked.
+priv fn App.save_as(mut a: App, im: svg.Canvas, name: str) needs { Desktop } {
+    let path = if (std.path.extension(name) ?? "").is_empty() { "$name.png" } else { name.clone() }
+    let format = format_of(path)
+    if format == 0 { a.say("Choose a PNG, JPEG or WebP file name", "", .None); return }
+    let .Some((data, _)) = shot.encode(im, format) else { a.say("Couldn't prepare the picture", "", .None); return }
+    try {
+        write_new_picture(path, data.view_of())?
+        a.note("Saved to $path")
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => {
+            let question = "Replace the existing file?\n$path"
+            let asked = if find_tool("zenity") {
+                a.job(.Replace(move data), path, "zenity", ["--question", "--title=Replace file", "--no-markup", "--default-cancel", "--ok-label=Replace", "--text=$question"], "")
+            } else {
+                a.job(.Replace(move data), path, "kdialog", ["--title", "Replace file", "--warningyesno", question], "")
+            }
+            if !asked { a.say("Couldn't ask to replace $path", "", .None) }
+        }
+        std.sys.IoError { .. } => a.say("Couldn't save to $path", "", .None)
+    }
 }
 
 priv fn App.ask_open(mut a: App) needs { Desktop } {
@@ -1090,9 +1122,7 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
             }
         }
         .Upload => {
-            drop_file("${cache_dir()}/upload.png")
-            drop_file("${cache_dir()}/upload.jpg")
-            drop_file("${cache_dir()}/upload.webp")
+            drop_file(upload_path(about))
             if ok {
                 let link = public_link(a.cfg, about)
                 a.copy_words(link)
@@ -1110,11 +1140,12 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
                 a.save_links()
             } else { a.say("Couldn't delete it: ${first_line(out.stderr)}", "", .None) }
         }
-        .SaveAs(im) => if ok && !said.is_empty() {
-            let path = if (std.path.file_name(said) ?? "").contains(".") { said.clone() } else { "$said.png" }
-            let done = false
-            if shot.encode(im, format_of(path)) is .Some(p) { done = try { std.sys.Fs.write_atomic(path, p.0.view_of())?; true } catch { std.sys.IoError { .. } => false } }
-            if done { a.note("Saved to $path") } else { a.say("Couldn't save to $path", "", .None) }
+        .SaveAs(im) => if ok && !said.is_empty() { a.save_as(im, said) }
+        .Replace(data) => if ok {
+            try {
+                std.sys.Fs.write_atomic(about, data.view_of())?
+                a.note("Saved to $about")
+            } catch { std.sys.IoError { .. } => a.say("Couldn't save to $about", "", .None) }
         }
         .Open => if ok && !said.is_empty() { a.load_file(said) }
         .Sound => {}
@@ -1587,8 +1618,9 @@ pub fn App.close(move a: App) needs { Desktop } {
     let App { jobs, camera, c, .. } = move a
     for k in move camera { (move k).close() }
     for j in move jobs {
-        let Job { child, .. } = move j
+        let Job { child, kind, about } = move j
         child.abort()
+        if kind is .Upload { drop_file(upload_path(about)) }
     }
     let _ = Xlib.sync(c.d, 0)
 }

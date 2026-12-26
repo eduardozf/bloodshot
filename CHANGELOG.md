@@ -4,7 +4,10 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 
 ## Unreleased
 
-- Copying text or QR codes in the editor now reads the same picture as Ctrl+C, including the crop and annotations.
+- With a blur or eraser mark selected, Ctrl+C copies the edited picture to the clipboard.
+- Save As asks before replacing an existing file, even when it adds `.png` to the name. It rejects unsupported extensions.
+- Overlapping uploads now keep separate temporary files. If one fails, the others can still finish.
+- Copying text or QR codes in the editor now reads the same picture as Ctrl+Shift+C, including the crop and annotations.
 - Save As keeps the picture you started saving even if you open another one before choosing a file.
 - Both programs in the Linux download now start on Ubuntu 22.04.
 - Removing Bloodshot restores your previous GNOME screenshot shortcuts and leaves later changes alone.

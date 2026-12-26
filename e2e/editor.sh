@@ -1,11 +1,33 @@
 #!/bin/sh
 # Annotating, with pictures to look at.
 N=24; . "$(dirname "$0")/desktop.sh"
-convert -size 1280x800 xc:'#E9EDF1' -fill white -draw 'rectangle 100,100 899,599' -fill '#30343A' -pointsize 22 -annotate +130+150 'Quarterly report: revenue rose to 4,310' -annotate +130+200 'Contact: someone@example.com' -fill '#2F6FED' -draw 'roundrectangle 130,240 290,284 8,8' "$HOME/wall.png"
+mkdir -p "$HOME/.config/bloodshot"
+echo 'close-after-copy = no' > "$HOME/.config/bloodshot/config"
+convert -size 1280x800 xc:'#E9EDF1' -fill white -draw 'rectangle 100,100 899,599' -fill '#30343A' -font "$BLOODSHOT_FONT" -pointsize 22 -annotate +130+150 'Quarterly report: revenue rose to 4,310' -annotate +130+200 'Contact: someone@example.com' -fill '#2F6FED' -draw 'roundrectangle 130,240 290,284 8,8' "$HOME/wall.png"
 "$BIN" "$HOME/wall.png" & window Bloodshot >/dev/null; sleep 0.8; snap ed-1-open
 W=$(window Bloodshot); place "$W"; echo "editor $X $Y $WIDTH $HEIGHT"
 cx=$((X+WIDTH/2)); cy=$((Y+HEIGHT/2))
+
+# Start with the original on the system clipboard. While the mask is still
+# selected, Ctrl+C must give another program the same picture as Ctrl+Shift+C.
+clip() { timeout 5 xclip -selection clipboard -t image/png -o > "$1" && [ "$(size_of "$1")" = 1280x800 ]; }
+xdotool windowfocus "$W"
+for tool in b e; do
+  xdotool key ctrl+c
+  clip "$HOME/original.png" || bad "copying the original"
+  xdotool key "$tool"; drag $((cx-380)) $((cy-175)) $((cx-80)) $((cy-130))
+  xdotool key ctrl+c
+  clip "$HOME/copied.png" || bad "copying after $tool"
+  xdotool key ctrl+shift+c
+  clip "$HOME/edited.png" && same_picture "$HOME/copied.png" "$HOME/edited.png" \
+    && ! same_picture "$HOME/copied.png" "$HOME/original.png" \
+    && ok "Ctrl+C after $tool copies the edited picture" || bad "clipboard after $tool"
+  xdotool key ctrl+z
+done
 xdotool key a; drag $((cx+100)) $((cy-40)) $((cx-60)) $((cy-140)); snap ed-2-arrow
+xdotool key ctrl+c
+clip "$HOME/arrow.png" && cmp -s "$HOME/edited.png" "$HOME/arrow.png" \
+  && ok "copying an arrow leaves the system clipboard alone" || bad "copying an arrow"
 xdotool key r; drag $((cx-300)) $((cy-60)) $((cx-140)) $cy
 xdotool key t; click $((cx+110)) $((cy-30)); xdotool type 'Look here'; xdotool key Escape
 xdotool key n; click $((cx-200)) $((cy+60)); click $((cx-150)) $((cy+60)); click $((cx-100)) $((cy+60))

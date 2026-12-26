@@ -18,7 +18,8 @@ P
 python3 "$HOME/s3.py" "$HOME" & P=$!
 mkdir -p "$HOME/.config/bloodshot"
 printf 's3-endpoint = http://127.0.0.1:9023\ns3-bucket = pics\ns3-access-key = AKTEST\ns3-secret-key = secret/with"quote\n' > "$HOME/.config/bloodshot/config"
-"$BIN" & sleep 1
+PATH="$HOME:$PATH" "$BIN" & app=$!
+sleep 1
 "$BIN" grab/area; window "Bloodshot capture" >/dev/null; drag 100 100 400 300; window Bloodshot >/dev/null; sleep 0.3
 xdotool key F2; sleep 1.5
 L=$(timeout 5 xclip -selection clipboard -o); case "$L" in http://127.0.0.1:9023/pics/????????????.png) ok "the link is copied, $L";; *) bad "link: $L";; esac
@@ -29,5 +30,44 @@ grep -q 'PUT .* image/png AWS4-HMAC-SHA256 Credential=AKTEST/' "$HOME/s3.log" &&
 place "$(window 'Bloodshot settings')"
 click $((X+530)) $((Y+393)); sleep 1.2; grep -q DELETE "$HOME/s3.log" && ok "deleting removes it from the bucket" || bad "delete"
 [ -s "$HOME/.config/bloodshot/uploads" ] && bad "list still has it" || ok "and from the list"
-kill $P; "$BIN" quit
+kill "$P"
+xdotool windowfocus "$(window 'Bloodshot settings')" key Escape
+
+# Delay reading A until B has failed and its temporary file has been removed.
+cat > "$HOME/curl" <<'SH'
+#!/bin/sh
+path=$(sed -n 's/^upload-file = "\(.*\)"$/\1/p')
+name=$(cat "$HOME/job")
+echo "$path" > "$HOME/$name.path"
+case "$name" in
+  first)
+    for i in $(seq 1 150); do [ -f "$HOME/resume" ] && break; sleep 0.1; done
+    [ -f "$HOME/resume" ] || exit 1 ;;
+  pending) exec sleep 20 ;;
+esac
+cp "$path" "$HOME/$name.png" || exit 1
+[ "$name" != second ]
+SH
+chmod +x "$HOME/curl"
+upload() {
+  echo "$1" > "$HOME/job"
+  xdotool windowfocus "$(window Bloodshot)" key F2
+  wait_for test -s "$HOME/$1.path" || { bad "starting $1 upload"; "$BIN" quit; exit 1; }
+}
+removed() { [ ! -e "$(cat "$HOME/$1.path")" ]; }
+upload first
+[ "$(stat -c %a "$(cat "$HOME/first.path")")" = 600 ] && ok "upload file is private" || bad "upload file mode"
+xdotool key ctrl+w; gone Bloodshot
+convert -size 320x200 xc:orange "$HOME/other.png"
+"$BIN" "$HOME/other.png"
+upload second
+wait_for removed second && same_picture "$HOME/other.png" "$HOME/second.png" \
+  && ok "the failed upload cleaned up its own picture" || bad "failed upload"
+touch "$HOME/resume"
+wait_for removed first && same_picture "$HOME/got.png" "$HOME/first.png" \
+  && ok "the pending upload kept its original picture and cleaned up" || bad "overlapping uploads"
+upload pending
+[ -s "$(cat "$HOME/pending.path")" ] || bad "pending upload missing before quit"
+"$BIN" quit; wait "$app"
+removed pending && ok "quitting cleans up pending uploads" || bad "pending upload left behind"
 exit $FAILS
