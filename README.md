@@ -170,6 +170,6 @@ Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See
 
 Written in [Blood](https://github.com/anomalyco/blood), from the picker to the PNG encoder. Inspired by [Shottr](https://shottr.cc) for macOS, and not affiliated with it.
 
-[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Roadmap](https://github.com/eduardozf/bloodshot/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
 
 </div>

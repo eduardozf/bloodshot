@@ -43,10 +43,13 @@ Bloodshot's windows run through XWayland.
 
 Wayland hides other programs' windows, so only X11 windows can be picked, and keeps shortcuts to itself, so they're set in the desktop's settings.
 
-## Known gaps
+## What's next
+
+[The roadmap](https://github.com/eduardozf/bloodshot/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) is in the issues: what's planned or wanted, what's known about it, and where to begin. The [good first issues](https://github.com/eduardozf/bloodshot/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) don't need you to know the whole program. Say in the issue that you're on it, so nobody does the same work twice.
+
+## Good to know
 
 - Text is set in Inter Medium (`assets/fonts`, SIL Open Font License, hints and layout tables taken out), which `install.sh` puts in `~/.local/share/bloodshot`. `BLOODSHOT_FONT=/path/to.ttf` tries another. It has to be TrueType; OpenType fonts with CFF outlines aren't read.
-- No before-and-after GIFs: Blood's GIF encoder writes single frames.
 - The extension only loads on versions of GNOME it was tried on, 46 to 51. For a new one, add it to `gnome/metadata.json` and run `e2e/gnome_container.sh fedora:46 still steps` with an image that has it. Keep it there if both pass.
 
 ## Making a release
