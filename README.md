@@ -89,7 +89,17 @@ cd bloodshot-linux-x86_64
 
 It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that open menus can be captured too. For text, QR codes, uploads and file dialogs, also install `tesseract-ocr zbar-tools curl zenity`.
 
-Releases after 0.1.0 are signed by the workflow that built them. To check that a download really comes from this repository, run `gh attestation verify bloodshot-linux-x86_64.tar.gz --repo eduardozf/bloodshot` with the [GitHub CLI](https://cli.github.com).
+<details>
+<summary><b>Check the download first</b></summary>
+
+Releases after 0.1.0 are signed by the workflow that built them. With the [GitHub CLI](https://cli.github.com), this makes sure that yours comes from this repository before anything is unpacked:
+
+```sh
+curl -LO https://github.com/eduardozf/bloodshot/releases/latest/download/bloodshot-linux-x86_64.tar.gz
+gh attestation verify bloodshot-linux-x86_64.tar.gz --repo eduardozf/bloodshot && tar xzf bloodshot-linux-x86_64.tar.gz
+```
+
+</details>
 
 `./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
