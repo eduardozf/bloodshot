@@ -25,7 +25,7 @@ fi
 gnome=
 if command -v gsettings >/dev/null; then
   schemas=$(gsettings list-schemas)
-  if printf '%s\n' "$schemas" | grep -qx $shell; then gnome=1; enabled=$(gsettings get $shell enabled-extensions); disabled=$(gsettings get $shell disabled-extensions); fi
+  if printf '%s\n' "$schemas" | grep -qx $shell; then gnome=1; enabled=$(gsettings get $shell enabled-extensions); disabled=$(gsettings get $shell disabled-extensions); off=$(gsettings get $shell disable-user-extensions); fi
 elif [ -d "$config/bloodshot/gnome-shortcuts" ] || command -v gnome-shell >/dev/null; then
   echo "GNOME's settings need gsettings, which is in libglib2.0-bin on Debian and Ubuntu. Nothing was changed." >&2
   exit 1
@@ -60,7 +60,10 @@ if [ -n "$gnome" ]; then
   if [ -n "$version" ] && grep -q "\"shell-version\".*\"$version\"" "../gnome-shell/extensions/$ext/metadata.json"; then
     case $disabled in
       *"'$ext'"*) echo "You've switched off the extension that freezes the screen for a capture. To switch it on: gnome-extensions enable $ext" ;;
-      *) switch "'$ext'"; echo "Log out and in once: GNOME only then picks up the extension that freezes the screen for a capture." ;;
+      *)
+        switch "'$ext'"
+        if [ "$off" = true ]; then echo "GNOME has all extensions switched off, so the one that freezes the screen for a capture won't run. The switch is in the Extensions app."
+        else echo "Log out and in once: GNOME only then picks up the extension that freezes the screen for a capture."; fi ;;
     esac
   fi
 else echo "Add a shortcut that runs \"bloodshot area\" in your desktop's keyboard settings."; fi
