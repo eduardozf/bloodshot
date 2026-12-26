@@ -10,23 +10,24 @@ cx=$((X+WIDTH/2)); cy=$((Y+HEIGHT/2))
 
 # Start with the original on the system clipboard. While the mask is still
 # selected, Ctrl+C must give another program the same picture as Ctrl+Shift+C.
-clip() { timeout 5 xclip -selection clipboard -t image/png -o > "$1" && [ "$(size_of "$1")" = 1280x800 ]; }
+picture() { timeout 1 xclip -selection clipboard -t image/png -o > "$1" 2>/dev/null && [ "$(size_of "$1")" = 1280x800 ]; }
+# The key press returns before the program has copied anything. Emptying the
+# clipboard first means that what turns up afterwards can only be the new copy.
+copy() { printf none | xclip -selection clipboard -i; xdotool key "$1"; wait_for picture "$2"; }
 xdotool windowfocus "$W"
 for tool in b e; do
-  xdotool key ctrl+c
-  clip "$HOME/original.png" || bad "copying the original"
+  copy ctrl+c "$HOME/original.png" || bad "copying the original"
   xdotool key "$tool"; drag $((cx-380)) $((cy-175)) $((cx-80)) $((cy-130))
-  xdotool key ctrl+c
-  clip "$HOME/copied.png" || bad "copying after $tool"
-  xdotool key ctrl+shift+c
-  clip "$HOME/edited.png" && same_picture "$HOME/copied.png" "$HOME/edited.png" \
+  copy ctrl+c "$HOME/copied.png" || bad "copying after $tool"
+  copy ctrl+shift+c "$HOME/edited.png" && same_picture "$HOME/copied.png" "$HOME/edited.png" \
     && ! same_picture "$HOME/copied.png" "$HOME/original.png" \
     && ok "Ctrl+C after $tool copies the edited picture" || bad "clipboard after $tool"
   xdotool key ctrl+z
 done
 xdotool key a; drag $((cx+100)) $((cy-40)) $((cx-60)) $((cy-140)); snap ed-2-arrow
-xdotool key ctrl+c
-clip "$HOME/arrow.png" && cmp -s "$HOME/edited.png" "$HOME/arrow.png" \
+# Nothing should turn up this time, so give a wrong copy the time to.
+xdotool key ctrl+c; sleep 0.5
+picture "$HOME/arrow.png" && cmp -s "$HOME/edited.png" "$HOME/arrow.png" \
   && ok "copying an arrow leaves the system clipboard alone" || bad "copying an arrow"
 xdotool key r; drag $((cx-300)) $((cy-60)) $((cx-140)) $cy
 xdotool key t; click $((cx+110)) $((cy-30)); xdotool type 'Look here'; xdotool key Escape
