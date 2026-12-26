@@ -1657,11 +1657,9 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 
 /// Stops helpers and gives every window back.
 pub fn App.close(move a: App) needs { Desktop } {
-    if a.cfg.typed.is_some() {
-        a.settings = []
-        a.heed_typed()
-        let _ = a.cfg.save()
-    }
+    a.settings = []
+    a.heed_typed()
+    if a.cfg.dump() != a.saved { let _ = a.cfg.save() }
     a.close_editor()
     while !a.overlay.is_empty() {
         let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => break }

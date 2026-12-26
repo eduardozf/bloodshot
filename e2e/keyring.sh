@@ -126,6 +126,8 @@ rm -f "$HOME/asked"; touch "$HOME/refuse"; locked; fresh second; start; upload
 check "an upload works though the prompt is turned down" wait_for used second
 check "and the key stays in the settings" says "s3-secret-key = second"
 upload; wait_for used second; [ "$(cat "$HOME/asked")" = x ] && ok "without asking at every upload" || bad "asked $(cat "$HOME/asked")"
+settings; xdotool key ctrl+a; xdotool type hurried; xdotool key Return; sleep 0.1; "$BIN" quit; wait "$app"
+check "quitting while the keyring asks keeps the key" says "s3-secret-key = hurried"; start
 stop; kill $K; wait $K 2>/dev/null
 
 # No keyring at all.
