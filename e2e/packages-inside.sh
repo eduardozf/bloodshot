@@ -8,6 +8,14 @@ if command -v apt-get >/dev/null; then
   apt-get update -q; apt-get install -qy --no-install-recommends ./bloodshot_amd64.deb
   bloodshot --version | grep -Fx "bloodshot $(dpkg-query -W -f '${Version}' bloodshot)"
   files=$(dpkg -L bloodshot); remove="apt-get purge -qy bloodshot"
+  # A newer one, installed the way Bloodshot does it. Not if it isn't the file that was checked.
+  dpkg-deb -R bloodshot_amd64.deb newer; sed -i 's/^Version: .*/Version: 99.0.0/' newer/DEBIAN/control; dpkg-deb -b newer newer.deb
+  update=/usr/share/bloodshot/install-update; now=$(dpkg-query -W -f '${Version}' bloodshot)
+  if $update /in/newer.deb "$(sha256sum bloodshot_amd64.deb | cut -d' ' -f1)" 2> refused; then exit 1; fi
+  grep -x 'the download was changed' refused; [ "$(dpkg-query -W -f '${Version}' bloodshot)" = "$now" ]
+  $update /in/newer.deb "$(sha256sum newer.deb | cut -d' ' -f1)"; [ "$(dpkg-query -W -f '${Version}' bloodshot)" = 99.0.0 ]
+  ls -d /tmp/bloodshot-update.* && exit 1
+  ok "a newer package is installed only if it's the one that was checked"
   apt-get install -qy --no-install-recommends gnome-shell-common gnome-settings-daemon-common libglib2.0-bin dbus xvfb xauth desktop-file-utils
 else
   pacman -Syu --noconfirm --needed fakeroot debugedit binutils dbus glib2 dconf libx11 libxrandr libxtst xorg-server-xvfb xorg-xauth desktop-file-utils

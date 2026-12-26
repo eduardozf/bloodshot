@@ -103,7 +103,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             switch_row(mut u, f, cfg, mut y, .Notify, "Show messages", "Confirmations such as “Copied”. Problems are always shown.")
             switch_row(mut u, f, cfg, mut y, .HideTray, "Hide the tray icon", "Shortcuts keep working. Start Bloodshot again to get this menu back.")
             let _ = u.button(f, "Check now", 518.0 - std.f64.ceil(f.width("Check now", 13.0)) - 20.0, y - 14.0, 28.0, .CheckUpdates, false, "")
-            switch_row(mut u, f, cfg, mut y, .Updates, "Tell me about new versions", "This is $VERSION. Asks github.com once a day.")
+            switch_row(mut u, f, cfg, mut y, .Updates, "Tell me about new versions", "This is $VERSION. Asks github.com at every start, then daily.")
         }
         1 => {
             choice_row(mut u, f, mut y, .WindowShadow, "Around window captures", match cfg.window_shadow { 1 => "Shadow, clear background", 2 => "Shadow on white", _ => "Nothing" })

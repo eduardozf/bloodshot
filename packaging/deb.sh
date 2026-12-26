@@ -3,6 +3,7 @@
 set -eu
 root=$(mktemp -d); trap 'rm -rf "$root"' EXIT; chmod 755 "$root"; umask 022
 "$1/packaging/tree.sh" "$root"
+install -m 755 "$1/packaging/install-update.sh" "$root/usr/share/bloodshot/install-update"
 doc=$root/usr/share/doc/bloodshot; mkdir -p "$doc" "$root/DEBIAN"
 (cd "$root/usr/share/licenses/bloodshot" && tail -n +1 LICENSE Inter-LICENSE.txt blood-*) > "$doc/copyright"
 rm -r "$root/usr/share/licenses"
