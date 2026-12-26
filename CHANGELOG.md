@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
-## Unreleased
+## 0.1.1 – 2026-12-25
 
 - With a blur or eraser mark selected, Ctrl+C copies the edited picture to the clipboard.
 - Save As asks before replacing an existing file, even when it adds `.png` to the name. It rejects unsupported extensions.
