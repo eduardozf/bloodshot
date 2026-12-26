@@ -38,14 +38,19 @@ pub fn report() needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
 
 priv fn row(name: str, value: str) needs { std.sys.Stdio } { print_out("$name${" ".repeat(14 - name.len())}$value\n") }
 
-/// The environment can hold anything. A desktop's name is letters, digits and a few signs.
+priv const DESKTOPS: [str; 32] = ["Budgie", "Cinnamon", "COSMIC", "DDE", "Deepin", "Enlightenment", "GNOME", "GNOME-Classic", "GNOME-Flashback", "Hyprland", "i3", "KDE", "labwc", "LXDE", "LXQt", "MATE", "niri", "openbox", "Pantheon", "pop", "river", "sway", "ubuntu", "Unity", "wayfire", "wlroots", "X-Cinnamon", "XFCE", "zorin", "awesome", "bspwm", "qtile"]
+
+/// The environment can hold anything, so only names known here are repeated.
 priv fn desktop_name(v: str) -> str {
-    if v.is_empty() || v.len() > 60 { return "unknown" }
-    for ch in v.chars() {
-        let plain = ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == ':' || ch == '-' || ch == '_'
-        if !plain { return "unknown" }
+    if v.is_empty() { return "unknown" }
+    let out = ""
+    for part in v.split(":") {
+        let name = "another"
+        for d in DESKTOPS { if d == part { name = d.clone() } }
+        if !out.is_empty() { out.push(":") }
+        out.push(name)
     }
-    v.clone()
+    out
 }
 
 /// The first word made of digits and dots.
@@ -95,7 +100,8 @@ test "the system's name comes without its quotes" {
 
 test "nothing private gets in through the environment" {
     assert desktop_name("ubuntu:GNOME") == "ubuntu:GNOME"
-    assert desktop_name("custom:/home/someone") == "unknown"
+    assert desktop_name("GNOME:/home/someone") == "GNOME:another"
+    assert desktop_name("alice-laptop") == "another"
     assert desktop_name("") == "unknown"
     assert version_in("GNOME Shell 46.0\n") == "46.0"
     assert version_in("/home/someone 1") == "1"

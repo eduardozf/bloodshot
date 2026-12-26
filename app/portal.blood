@@ -19,6 +19,7 @@ pub shareable extern service Bus {
     fn is_signal(m: BusMessage, face: std.ffi.CStr, name: std.ffi.CStr) -> u32 = "dbus_message_is_signal";
     fn path(m: BusMessage) -> Option<std.ffi.CStr> = "dbus_message_get_path";
     fn type_of(m: BusMessage) -> i32 = "dbus_message_get_type";
+    fn is_named(m: BusMessage, error: std.ffi.CStr) -> u32 = "dbus_message_is_error";
     fn reply_to(m: BusMessage) -> u32 = "dbus_message_get_reply_serial";
     fn unref(m: BusMessage) = "dbus_message_unref";
     fn read_from(m: BusMessage, @ptr mut it: [u8]) -> u32 = "dbus_message_iter_init";
@@ -157,8 +158,11 @@ pub fn portal_offers() -> Option<bool> needs { Bus, std.sys.Clock } {
                 while Bus.next(c) is .Some(r) {
                     let ours = Bus.reply_to(r) == serial
                     let yes = ours && !is_error(r)
+                    // What portals say about an interface they don't have. Other errors say nothing about it.
+                    let no = false
+                    for e in ["InvalidArgs", "UnknownInterface", "UnknownProperty", "UnknownMethod"] { if ours && Bus.is_named(r, std.ffi.CStr.from_str("org.freedesktop.DBus.Error.$e")?) != 0 { no = true } }
                     Bus.unref(r)
-                    if ours { return .Some(yes) }
+                    if ours { return if yes { .Some(true) } else if no { .Some(false) } else { .None } }
                 }
             }
             .None
