@@ -74,6 +74,11 @@ fail() { echo "$1" >&2; exit 1; }
 find "$cache" -maxdepth 1 -name 'update-*' -mtime +0 -exec rm -rf {} + 2>/dev/null || true
 dir=$(mktemp -d "$cache/update-XXXXXX"); trap 'rm -rf "$dir"' EXIT; cd "$dir"
 get() { curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --connect-timeout 15 --max-time 600 --output "$1" "$from/$1"; }
+if [ "$what" = deb ]; then
+  # Root gets it by itself: another of the user's programs could change what's in this folder.
+  code=0; /usr/bin/pkexec /usr/share/bloodshot/install-update "$version" > log 2>&1 || code=$?
+  case $code in 0) exit ;; 126 | 127) fail "it wasn't allowed" ;; *) fail "$(tail -n 1 log)" ;; esac
+fi
 get "$file"; get "$file.sha256"
 want=$(cut -d' ' -f1 "$file.sha256"); got=$(sha256sum "$file"); [ "$want" = "${got%% *}" ] || fail "the download is damaged"
 case $what in
@@ -87,11 +92,6 @@ case $what in
     [ "$(bin/bloodshot --version)" = "bloodshot $version" ] || fail "the new version doesn't run here"
     ./install.sh > ../log 2>&1 || fail "$(tail -n 1 ../log)"
     ! grep -q '^Log out and in once' ../log || echo again ;;
-  deb)
-    [ "$(dpkg-deb -f "$file" Version)" = "$version" ] || fail "the download is another version"
-    # Root checks it once more, as the file could be swapped until then.
-    code=0; /usr/bin/pkexec /usr/share/bloodshot/install-update "$dir/$file" "$want" > log 2>&1 || code=$?
-    case $code in 0) ;; 126 | 127) fail "it wasn't allowed" ;; *) fail "$(tail -n 1 log)" ;; esac ;;
 esac
 "#
 
