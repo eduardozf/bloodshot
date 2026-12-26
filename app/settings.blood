@@ -16,7 +16,7 @@ pub struct Settings {
 
 pub fn Settings.open(c: Conn, page: u8) -> Settings needs { Xlib, std.Unsafe } {
     let m = c.monitor()
-    let win = c.window("Bloodshot settings", .Dialog, m.x + (m.w - 600) / 2, m.y + (m.h - 560) / 2, 600, 560, false)
+    let win = c.window("Bloodshot settings", .Dialog, m.x + (m.w - 600) / 2, m.y + (m.h - 600) / 2, 600, 600, false)
     c.show(win)
     Settings { win: move win, page, field: .None, recording: .None, hits: [], mx: -1.0, my: -1.0 }
 }
@@ -102,6 +102,8 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             switch_row(mut u, f, cfg, mut y, .OnTop, "Keep the editor above other windows", "")
             switch_row(mut u, f, cfg, mut y, .Notify, "Show messages", "Confirmations such as “Copied”. Problems are always shown.")
             switch_row(mut u, f, cfg, mut y, .HideTray, "Hide the tray icon", "Shortcuts keep working. Start Bloodshot again to get this menu back.")
+            let _ = u.text(f, "Bloodshot $VERSION", 12.0, 32.0, y + 9.0, MUTED)
+            let _ = u.button(f, "Check for updates", 568.0 - f.width("Check for updates", 13.0) - 24.0, y - 9.0, 28.0, .CheckUpdates, false, "Asks github.com now. It never does so by itself.")
         }
         1 => {
             choice_row(mut u, f, mut y, .WindowShadow, "Around window captures", match cfg.window_shadow { 1 => "Shadow, clear background", 2 => "Shadow on white", _ => "Nothing" })
