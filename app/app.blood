@@ -1,7 +1,7 @@
 namespace bloodshot
 
 /// What the program as a whole touches: the X server, files, helpers, time.
-pub bundle Desktop = { Xlib, Polling, Memory, Bus, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+pub bundle Desktop = { Xlib, Polling, Memory, Bus, Vault, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
 
 /// A capture waiting for its moment: the countdown, or our own windows leaving the screen.
 priv struct Pending { due: u64, grab: shot.Grab, then: Vec<shot.After> }
@@ -38,6 +38,10 @@ pub struct App {
     priv cfg: Config
     /// The settings as last written, to notice changes.
     priv saved: str
+    /// What couldn't be written, so it isn't tried again before it changes or at the end.
+    priv unsaved: str
+    /// It couldn't be used, or its password prompt was turned down, so uploads don't try again.
+    priv no_keyring: bool
     /// An invisible window that owns selections and receives commands.
     priv home: Win
     priv offer: Offer
@@ -113,7 +117,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let links: Vec<str> = []
     for l in (std.sys.Fs.read_text("${config_dir()}/uploads") ?? "").split("\n") { if !l.is_empty() { links.push(l.clone()) } }
     let app = App {
-        c, quit: false, f: move f, saved: cfg.dump(), cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
+        c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
@@ -1011,26 +1015,117 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
     if !a.job(.Words, base, "tesseract", [path.clone(), base.clone(), "-l", if a.cfg.text(.OcrLanguage).is_empty() { "eng" } else { a.cfg.text(.OcrLanguage).to_owned() }, "--dpi", "192"], "") { a.say("Couldn't start tesseract", "", .None) }
 }
 
+/// Takes over the upload secret that was typed, once its field is left.
+priv fn App.heed_typed(mut a: App) needs { Desktop } {
+    if !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey) { return }
+    let .Some(secret) = std.mem.take(mut a.cfg.typed) else { return }
+    a.heed_file()
+    if !a.settings.is_empty() { a.settings[0].win.dirty = true }
+    if secret.is_empty() {
+        // Another copy may have a new one by now, which isn't the one that was cleared.
+        if a.cfg.which() != a.cfg.over { return }
+        let names = names_in(a.cfg.left)
+        if !a.cfg.kept.is_empty() { names.push(a.cfg.kept.clone()) }
+        let rest = forget_secrets(names, false)
+        if !rest.is_empty() { a.say("Couldn't take the secret key out of your keyring", "", .None) }
+        let stays = false
+        a.cfg.left = ""
+        for name in rest { if name == a.cfg.kept { stays = true } else { a.leave(name) } }
+        // Or have got one while the keyring asked.
+        a.heed_file()
+        if a.cfg.which() != a.cfg.over { return }
+        if !stays { a.cfg.kept = "" }
+        a.cfg.texts[setting_index(.SecretKey)] = ""
+    } else if !a.put_away(secret, true) {
+        if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
+        a.cfg.texts[setting_index(.SecretKey)] = secret
+        a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None)
+    }
+}
+
+/// Notes a secret that's to be taken out of the keyring.
+priv fn App.leave(mut a: App, name: str) { a.cfg.left = if a.cfg.left.is_empty() { name.clone() } else { "${a.cfg.left} $name" } }
+
+/// Puts the upload secret into the keyring, and takes it out of the settings once it's there. Each
+/// one has a name of its own, so that an earlier one is never taken for it, wherever that is. One
+/// that wasn't just typed gives way if another copy has changed it while the keyring asked.
+priv fn App.put_away(mut a: App, secret: str, typed: bool) -> bool needs { Desktop } {
+    a.no_keyring = true
+    let .Some(name) = random_name() else { return false }
+    let taken = keep_secret(name, secret)
+    a.heed_file()
+    match taken {
+        .No => return false
+        .Perhaps => { a.leave(name); return false }
+        .Yes => {}
+    }
+    a.no_keyring = false
+    if !typed && (!a.cfg.kept.is_empty() || a.cfg.text(.SecretKey) != secret) { a.leave(name); return false }
+    if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
+    a.cfg.kept = name.clone()
+    a.cfg.texts[setting_index(.SecretKey)] = ""
+    // The settings on disk still count on the earlier one until they're written.
+    if a.write_settings() { a.cfg.left = names_of(forget_secrets(names_in(a.cfg.left), true)) }
+    else if !typed { a.take_back(name); return false }
+    if a.cfg.over == "\n$secret" { a.cfg.over = a.cfg.which() }
+    true
+}
+
+/// Goes on with the secret the settings on disk have, when they can't be told where it was put.
+priv fn App.take_back(mut a: App, name: str) needs { Desktop } {
+    a.no_keyring = true
+    let disk = Config.defaults("")
+    disk.apply(a.saved)
+    let at = setting_index(.SecretKey)
+    a.cfg.kept = disk.kept.clone()
+    a.cfg.texts[at] = disk.texts[at].clone()
+    a.cfg.left = names_of([n.clone() for n in names_in(a.cfg.left) if n != disk.kept])
+    for n in forget_secrets([name.clone()], true) { a.leave(n) }
+}
+
+/// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
+priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
+    a.heed_file()
+    if !a.cfg.can_upload() { a.say("Fill in the bucket and its keys first", "", .None); return .None }
+    if !a.cfg.kept.is_empty() {
+        let found = kept_secret(a.cfg.kept)
+        if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
+        return found
+    }
+    // One from before there was a keyring, or from while it couldn't be used.
+    let secret: str = a.cfg.text(.SecretKey).to_owned()
+    if !a.no_keyring && !a.put_away(secret, false) && (!a.cfg.kept.is_empty() || a.cfg.text(.SecretKey) != secret) { return a.secret() }
+    .Some(secret)
+}
+
+/// Twelve letters and digits nobody can guess.
+priv fn random_name() -> Option<str> needs { std.sys.Random } {
+    let name = ""
+    let raw = std.sys.Random.bytes(12) ?? []
+    if raw.len() != 12 { return .None }
+    let letters = "abcdefghijkmnpqrstuvwxyz23456789"
+    for b in raw { name.push(letters[(b % 32).to_u64()..(b % 32).to_u64() + 1]) }
+    .Some(name)
+}
+
 /// Each curl process must keep its own picture until it finishes.
 priv fn upload_path(key: str) -> str needs { std.sys.Env, std.sys.Fs } { "${cache_dir()}/upload-$key" }
 
 priv fn App.upload(mut a: App) needs { Desktop } {
+    a.heed_file()
     if !a.cfg.can_upload() { a.open_settings(4); return }
     if !find_tool("curl") { a.say("Install curl to upload", "", .None); return }
+    let .Some(secret) = a.secret() else { return }
     let .Some(im) = a.output() else { return }
     let .Some(p) = shot.encode(im, a.cfg.format) else { return }
     // A name nobody can guess, since anyone with the link can open it.
-    let id = ""
-    let raw = std.sys.Random.bytes(12) ?? []
-    if raw.len() != 12 { a.say("Couldn't make a link name", "", .None); return }
-    let letters = "abcdefghijkmnpqrstuvwxyz23456789"
-    for b in raw { id.push(letters[(b % 32).to_u64()..(b % 32).to_u64() + 1]) }
+    let .Some(id) = random_name() else { a.say("Couldn't make a link name", "", .None); return }
     let key = "$id.${p.1}"
     let path = upload_path(key)
     try { write_exclusive(path, p.0.view_of(), 0o600)? }
     catch { std.sys.IoError { .. } => { a.say("Couldn't prepare the upload", "", .None); return } }
     let mime = match p.1 { "jpg" => "image/jpeg", "webp" => "image/webp", _ => "image/png" }
-    if !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .Some(path.clone()), mime)) {
+    if !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, secret, key, .Some(path.clone()), mime)) {
         drop_file(path)
         a.say("Couldn't start the upload", "", .None)
         return
@@ -1354,6 +1449,8 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
     }
     if !a.settings.is_empty() && w == a.settings[0].win.id {
         let act = a.settings[0].on_event(a.c, ev, mut a.cfg)
+        // A click on something else leaves the field, and must find the new secret in place.
+        a.heed_typed()
         a.settings_act(act)
         return
     }
@@ -1408,7 +1505,7 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .Flip(.Sound) => a.click()
         .PasteImage => {
             let s = first_line(a.paste_words())
-            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.texts[setting_index(f)].push(s) }
+            if !s.is_empty() && !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.shown(f)}$s") }
         }
         .CopyLink(i) => {
             a.copy_words(link_of(a.links[i]))
@@ -1417,7 +1514,8 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .ForgetLink(i) => {
             let at = a.links[i].find("\t") ?? return
             let key: str = a.links[i][at + 1..].clone()
-            if !a.job(.Remove, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .None, "")) { a.say("Install curl to delete uploads", "", .None) }
+            let .Some(secret) = a.secret() else { return }
+            if !a.job(.Remove, key, "curl", ["--config", "-"], s3_request(a.cfg, secret, key, .None, "")) { a.say("Install curl to delete uploads", "", .None) }
         }
         _ => {}
     }
@@ -1512,6 +1610,26 @@ priv fn App.dropped(mut a: App, ev: Event) -> bool needs { Desktop } {
     true
 }
 
+/// Another copy of the program may run on another display, with the same settings.
+priv fn App.heed_file(mut a: App) needs { Desktop } {
+    let text = std.sys.Fs.read_text("${config_dir()}/config") ?? ""
+    if !text.is_empty() { a.saved = a.cfg.heed_file(a.saved, text) }
+}
+
+/// Writes the settings if they've changed, and answers whether the file has them.
+priv fn App.write_settings(mut a: App) -> bool needs { Desktop } {
+    let dump = a.cfg.dump()
+    if dump == a.unsaved { return false }
+    a.unsaved = ""
+    if dump == a.saved { return true }
+    a.heed_file()
+    dump = a.cfg.dump()
+    if a.cfg.save() { a.saved = move dump; return true }
+    a.say("Couldn't save the settings", "", .None)
+    a.unsaved = move dump
+    false
+}
+
 /// Timers, helpers and settings: whatever isn't an event. Answers how long the loop may sleep.
 pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
     let now = std.sys.Clock.now()
@@ -1554,11 +1672,8 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
             break
         }
     }
-    let dump = a.cfg.dump()
-    if dump != a.saved {
-        if !a.cfg.save() { a.say("Couldn't save the settings", "", .None) }
-        a.saved = move dump
-    }
+    a.heed_typed()
+    let _ = a.write_settings()
     ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1
 }
 
@@ -1614,6 +1729,10 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 
 /// Stops helpers and gives every window back.
 pub fn App.close(move a: App) needs { Desktop } {
+    a.settings = []
+    a.heed_typed()
+    a.unsaved = ""
+    let _ = a.write_settings()
     a.close_editor()
     while !a.overlay.is_empty() {
         let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => break }

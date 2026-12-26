@@ -177,10 +177,10 @@ pub fn public_link(cfg: Config, key: str) -> str {
 priv fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "")}\"" }
 
 /// The curl options for one signed S3 request, given on stdin so the keys never show in `ps`.
-pub fn s3_request(cfg: Config, key: str, file: Option<str>, mime: str) -> str {
+pub fn s3_request(cfg: Config, secret: str, key: str, file: Option<str>, mime: str) -> str {
     let out = "silent\nshow-error\nfail\nmax-time = 120\n"
     out.push("url = ${quoted(object_url(cfg, key))}\n")
-    out.push("user = ${quoted("${cfg.text(.AccessKey)}:${cfg.text(.SecretKey)}")}\n")
+    out.push("user = ${quoted("${cfg.text(.AccessKey)}:$secret")}\n")
     out.push("aws-sigv4 = ${quoted("aws:amz:${cfg.text(.Region)}:s3")}\n")
     match file {
         .Some(p) => {
@@ -242,8 +242,7 @@ test "upload requests quote what the user typed" {
     c.texts[setting_index(.Endpoint)] = "s3.example.com/"
     c.texts[setting_index(.Bucket)] = "pics"
     c.texts[setting_index(.AccessKey)] = "AK"
-    c.texts[setting_index(.SecretKey)] = "a\"b\\c\nurl = evil"
-    let r = s3_request(c, "a b.png", .Some("/tmp/x.png"), "image/png")
+    let r = s3_request(c, "a\"b\\c\nurl = evil", "a b.png", .Some("/tmp/x.png"), "image/png")
     assert r.contains("url = \"https://s3.example.com/pics/a%20b.png\"\n")
     assert r.contains("user = \"AK:a\\\"b\\\\curl = evil\"\n")
     c.texts[setting_index(.PublicUrl)] = "https://img.example.com/"

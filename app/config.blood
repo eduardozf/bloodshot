@@ -5,6 +5,14 @@ pub struct Config {
     pub flags: Vec<bool>
     pub texts: Vec<str>
     pub keys: Vec<str>
+    /// The name the keyring has the upload secret under. It's among `texts` if this is empty.
+    pub kept: str = ""
+    /// The names of earlier ones that are still to be taken out of the keyring.
+    pub left: str = ""
+    /// The upload secret as it's being typed, which counts once its field is left.
+    pub typed: Option<str> = .None
+    /// Which upload secret was there when that was typed.
+    pub over: str = ""
     pub to_thumb: bool = false
     pub esc: u8 = 0
     /// 0 picks PNG or JPEG by content, 1 is PNG, 2 is JPEG, 3 is WebP.
@@ -48,7 +56,21 @@ pub fn setting_index(s: Setting) -> u64 {
 
 pub fn Config.on(c: Config, f: Flag) -> bool { c.flags[flag_index(f)] }
 pub fn Config.text(c: Config, s: Setting) -> view str from { c } { c.texts[setting_index(s)] }
-pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && !c.text(.SecretKey).is_empty() }
+pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && (!c.kept.is_empty() || !c.text(.SecretKey).is_empty()) }
+
+/// A text as its field shows it.
+pub fn Config.shown(c: Config, s: Setting) -> str {
+    if s is .SecretKey && c.typed is .Some(v) { return v.clone() }
+    c.text(s).to_owned()
+}
+
+/// Tells one upload secret from another.
+pub fn Config.which(c: Config) -> str { "${c.kept}\n${c.texts[setting_index(.SecretKey)]}" }
+
+/// Changes a text as it's typed.
+pub fn Config.set(mut c: Config, s: Setting, v: str) {
+    if s is .SecretKey { c.typed = .Some(v.clone()); c.over = c.which() } else { c.texts[setting_index(s)] = v.clone() }
+}
 
 pub fn Config.defaults(home: str) -> Config {
     Config {
@@ -71,6 +93,8 @@ pub fn Config.apply(mut c: Config, text: str) {
         for i in 0..9u64 { if SETTINGS[i].key() == k { c.texts[i] = v.clone() } }
         for i in 0..11u64 { if k == "key-${BINDABLE[i].key()}" { c.keys[i] = v.clone() } }
         match k {
+            "s3-secret-in-keyring" => c.kept = if v == "no" { "" } else { v.clone() }
+            "s3-secrets-to-remove" => c.left = v.clone()
             "after-area" => c.to_thumb = v == "thumbnail"
             "escape" => c.esc = small(v, 3)
             "format" => c.format = small(v, 3)
@@ -91,6 +115,7 @@ pub fn Config.dump(c: Config) -> str {
     for i in 0..14u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
     for i in 0..9u64 { out.push("${SETTINGS[i].key()} = ${c.texts[i].replace("\n", " ")}\n") }
     for i in 0..11u64 { out.push("key-${BINDABLE[i].key()} = ${c.keys[i]}\n") }
+    out.push("s3-secret-in-keyring = ${if c.kept.is_empty() { "no" } else { c.kept }}\ns3-secrets-to-remove = ${c.left}\n")
     out.push("after-area = ${if c.to_thumb { "thumbnail" } else { "editor" }}\n")
     out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
     out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")
@@ -108,6 +133,38 @@ pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
     let c = Config.defaults(std.sys.Env.var("HOME") ?? "/tmp")
     c.apply(std.sys.Fs.read_text("${config_dir()}/config") ?? "")
     move c
+}
+
+/// Another copy of the program, on another display, may have written the settings since `was` was
+/// read or written. This takes over its upload secret, unless this copy has changed that too: then
+/// this one's counts, and the other is to be taken out of the keyring. Answers `was` with the
+/// file's secret, which is what later changes are measured against.
+pub fn Config.heed_file(mut c: Config, was: str, text: str) -> str {
+    let old = Config.defaults("")
+    old.apply(was)
+    let now = Config.defaults("")
+    now.apply(text)
+    let at = setting_index(.SecretKey)
+    // What this copy added to the list and took from it, done to the list in the file.
+    let left = [n.clone() for n in names_in(now.left) if !names_in(old.left).contains(n) || names_in(c.left).contains(n)]
+    for n in names_in(c.left) { if !names_in(old.left).contains(n) && !left.contains(n) { left.push(n.clone()) } }
+    if c.kept == old.kept && c.texts[at] == old.texts[at] {
+        c.kept = now.kept.clone()
+        c.texts[at] = now.texts[at].clone()
+    } else if !now.kept.is_empty() && now.kept != old.kept && now.kept != c.kept && !left.contains(now.kept) { left.push(now.kept.clone()) }
+    c.left = names_of(left)
+    old.kept = now.kept.clone()
+    old.left = now.left.clone()
+    old.texts[at] = now.texts[at].clone()
+    old.dump()
+}
+
+pub fn names_in(s: str) -> Vec<str> { [n.clone() for n in s.split(" ") if !n.is_empty()] }
+
+pub fn names_of(names: Vec<str>) -> str {
+    let out = ""
+    for n in names { out = if out.is_empty() { n.clone() } else { "$out $n" } }
+    out
 }
 
 /// Writes a file only its owner can read: the config holds upload keys.
@@ -142,6 +199,45 @@ test "settings survive a round trip" {
     b.apply(a.dump())
     assert b.dump() == a.dump()
     assert b.text(.Template) == "Shot {n} = {w}"
+}
+
+test "a secret in the keyring is enough to upload, and one being typed isn't used or written" {
+    let a = Config.defaults("/home/x")
+    a.set(.Bucket, "pics")
+    a.set(.AccessKey, "AK")
+    a.set(.SecretKey, "unfinished")
+    assert !a.can_upload() && !a.dump().contains("unfinished")
+    assert a.shown(.SecretKey) == "unfinished" && a.shown(.Bucket) == "pics"
+    a.kept = "abc"
+    a.left = "d ef"
+    let b = Config.defaults("/home/x")
+    b.apply(a.dump())
+    assert b.kept == "abc" && b.left == "d ef" && b.can_upload() && b.shown(.SecretKey).is_empty()
+}
+
+test "changes to the secret by two copies of the program are merged" {
+    let was = Config.defaults("")
+    was.kept = "old"
+    was.left = "a b"
+    let file = Config.defaults("")
+    file.kept = "new"
+    file.left = "b old"
+    let mine = Config.defaults("")
+    mine.apply(was.dump())
+    mine.count = 7
+    mine.left = "a c"
+    let base = mine.heed_file(was.dump(), file.dump())
+    assert mine.kept == "new" && mine.left == "old c" && mine.count == 7
+    // Nothing is left to take over, and a change made now is one.
+    assert mine.heed_file(base, file.dump()) == base && mine.left == "old c"
+    mine.kept = ""
+    assert mine.heed_file(base, file.dump()) == base && mine.kept == ""
+    // Both have replaced it.
+    let both = Config.defaults("")
+    both.apply(was.dump())
+    both.kept = "mine"
+    let _ = both.heed_file(was.dump(), file.dump())
+    assert both.kept == "mine" && names_in(both.left).contains("new")
 }
 
 test "copying closes the capture unless told otherwise" {

@@ -31,7 +31,7 @@ pub shareable extern service Bus {
 }
 
 /// DBusMessageIter is 72 bytes on 64-bit Linux; this leaves room to spare.
-priv const ITER: u64 = 128
+pub const ITER: u64 = 128
 priv const REQUEST: str = "org.freedesktop.portal.Request"
 
 /// What came of asking for a picture: something captured, a no, or nobody to ask.
