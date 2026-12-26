@@ -14,19 +14,21 @@ if [ "$1" = --part ]; then
   still=${STILL:-}; [ "$part" != still ] || still=1
   # Everything goes in through a pipe, since not every Docker can see every folder. It takes a
   # privileged container for bwrap and the portal's FUSE mount to work in it.
-  code=0
-  tar -c build/bloodshot build/bloodshot-frame assets e2e gnome shortcuts.sh |
-    docker run -i --name "$name" --privileged --init -e STILL="$still" -e LIMIT="${LIMIT:-100}" -e MONITORS="${MONITORS:-2}" \
-      -e BIN=/repo/build/bloodshot -e OUT=/tmp/shots -e STEPS="/repo/e2e/gnome_$part.py" "$image" \
-      sh -c 'mkdir /repo && tar -x -C /repo && exec sh /repo/e2e/gnome-image/inside.sh' > "$log" 2>&1 || code=1
+  code=0; pack=$(mktemp)
+  # However this ends, nothing stays behind.
+  trap 'rm -f "$pack" "$log.short"; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+  tar -cf "$pack" build/bloodshot build/bloodshot-frame assets e2e gnome shortcuts.sh
+  docker run -i --name "$name" --privileged --init -e STILL="$still" -e LIMIT="${LIMIT:-100}" -e MONITORS="${MONITORS:-2}" \
+    -e BIN=/repo/build/bloodshot -e OUT=/tmp/shots -e STEPS="/repo/e2e/gnome_$part.py" "$image" \
+    sh -c 'mkdir /repo && tar -x -C /repo && exec sh /repo/e2e/gnome-image/inside.sh' < "$pack" > "$log" 2>&1 || code=1
   [ -z "${OUT:-}" ] || { mkdir -p "$OUT"; docker cp -q "$name:/tmp/shots/." "$OUT" || true; }
-  docker rm -f "$name" >/dev/null
-  # A session that never got going has no failures to count, either.
-  grep -qx 'failures: 0' "$log" || code=1
+  # A session that never got going, or never checked anything, has no failures to count, either.
+  grep -qx 'failures: 0' "$log" && grep -q '^ok ' "$log" || code=1
   { echo "== $part"; grep -E '^(ok|FAIL)' "$log" || true
     # What went wrong, without the pages of keys that X doesn't know.
     [ $code = 0 ] || { echo "   $part did not pass"; grep -vE '^(ok|>)|keysym' "$log" | tail -40; }; } > "$log.short"
-  cat "$log.short"; rm "$log.short"
+  cat "$log.short"
   exit $code
 fi
 
