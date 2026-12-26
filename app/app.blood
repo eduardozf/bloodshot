@@ -900,13 +900,7 @@ priv fn App.act(mut a: App, act: Act) needs { Desktop } {
         .Pin => if a.output() is .Some(im) { a.pin(im.clone()) }
         .Print => a.print()
         .Upload => a.upload()
-        .Scan => {
-            let part: Option<svg.Canvas> = .None
-            if !a.editor.is_empty() {
-                part = match a.editor[0].sel { .Some(r) => try { .Some(shot.crop(a.editor[0].doc.base(), r)?) } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }, .None => .Some(a.editor[0].doc.base().to_owned()) }
-            } else if a.output() is .Some(im) { part = .Some(im.clone()) }
-            if part is .Some(im) { a.read(im) }
-        }
+        .Scan => if a.output() is .Some(im) { a.read(im) }
         .PasteImage => a.paste()
         .Dismiss => a.drop_thumb()
         // GNOME asks before it does.
@@ -987,9 +981,9 @@ priv fn App.pin(mut a: App, move im: svg.Canvas) needs { Desktop } {
     a.pin_count += 1
 }
 
-priv fn App.job(mut a: App, kind: JobKind, about: str, program: str, args: Vec<str>, input: str) -> bool needs { Desktop } {
+priv fn App.job(mut a: App, move kind: JobKind, about: str, program: str, args: Vec<str>, input: str) -> bool needs { Desktop } {
     let .Some(child) = start_tool(program, args, input) else { return false }
-    a.jobs.push(Job { child: move child, kind, about: about.clone() })
+    a.jobs.push(Job { child: move child, kind: move kind, about: about.clone() })
     true
 }
 
@@ -1048,8 +1042,8 @@ priv fn App.ask_save(mut a: App) needs { Desktop } {
     let .Some(im) = a.output() else { return }
     let ext = match a.cfg.format { 2 => "jpg", 3 => "webp", 1 => "png", _ => if shot.prefers_png(im) { "png" } else { "jpg" } }
     let name = "${a.cfg.text(.Folder)}/${shot.file_name(a.cfg.text(.Template), local_stamp(), im.width, im.height, a.cfg.count)}.$ext"
-    let ok = if find_tool("zenity") { a.job(.SaveAs, "", "zenity", ["--file-selection", "--save", "--title=Save capture", "--filename=$name"], "") }
-        else if find_tool("kdialog") { a.job(.SaveAs, "", "kdialog", ["--title", "Save capture", "--getsavefilename", name], "") }
+    let ok = if find_tool("zenity") { a.job(.SaveAs(move im), "", "zenity", ["--file-selection", "--save", "--title=Save capture", "--filename=$name"], "") }
+        else if find_tool("kdialog") { a.job(.SaveAs(move im), "", "kdialog", ["--title", "Save capture", "--getsavefilename", name], "") }
         else { false }
     if !ok { a.say("Install zenity or kdialog to choose where to save", "", .None) }
 }
@@ -1116,10 +1110,10 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
                 a.save_links()
             } else { a.say("Couldn't delete it: ${first_line(out.stderr)}", "", .None) }
         }
-        .SaveAs => if ok && !said.is_empty() && a.output() is .Some(im) {
+        .SaveAs(im) => if ok && !said.is_empty() {
             let path = if (std.path.file_name(said) ?? "").contains(".") { said.clone() } else { "$said.png" }
             let done = false
-            if shot.encode(im, format_of(path)) is .Some(p) { done = try { std.sys.Fs.write(path, p.0)?; true } catch { std.sys.IoError { .. } => false } }
+            if shot.encode(im, format_of(path)) is .Some(p) { done = try { std.sys.Fs.write_atomic(path, p.0.view_of())?; true } catch { std.sys.IoError { .. } => false } }
             if done { a.note("Saved to $path") } else { a.say("Couldn't save to $path", "", .None) }
         }
         .Open => if ok && !said.is_empty() { a.load_file(said) }

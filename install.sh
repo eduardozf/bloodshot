@@ -6,7 +6,9 @@
 set -eu
 cd "$(dirname "$0")"
 data=${XDG_DATA_HOME:-$HOME/.local/share}
-auto=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/bloodshot.desktop
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+auto=$config/autostart/bloodshot.desktop
+mime=$config/mimeapps.list
 bin=$HOME/.local/bin/bloodshot
 frame=$HOME/.local/bin/bloodshot-frame
 entry=$data/applications/bloodshot.desktop
@@ -23,8 +25,13 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 
 if [ "${1:-}" = --remove ]; then
   # Or the Print key would be left doing nothing.
-  if gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
+  if [ -d "$config/bloodshot/gnome-shortcuts" ] || gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
   rm -f "$bin" "$frame" "$entry" "$icon" "$auto" "$fonts/Inter-Medium.ttf" "$fonts/Inter-LICENSE.txt"
+  # Older installers also set an explicit default. Leave any replacement alone.
+  if [ -f "$mime" ] && grep -Eq '^x-scheme-handler/bloodshot=bloodshot\.desktop;?$' "$mime"; then
+    sed -i --follow-symlinks '/^\[Default Applications\]/,/^\[/ { /^x-scheme-handler\/bloodshot=bloodshot\.desktop;\?$/d; }' "$mime"
+  fi
+  update-desktop-database "$(dirname "$entry")" 2>/dev/null || true
   rmdir "$fonts" 2>/dev/null || true
   icons
   if [ -d "$data/gnome-shell/extensions/$ext" ]; then
@@ -56,6 +63,8 @@ else
   done
   mkdir -p build
   blood pkg fetch
+  # Use the same loader requirements as the downloadable package.
+  export BLOOD_NO_RELR=1
   blood build bloodshot.main --release -o build/bloodshot
   # Only makes areas quicker on GNOME; without it they come from the portal.
   sh frames/build.sh || { rm -f build/bloodshot-frame; echo "Going on without bloodshot-frame. Areas are captured a little slower on GNOME."; }
@@ -73,8 +82,11 @@ if [ "${1:-}" = --autostart ]; then
   mkdir -p "$(dirname "$auto")"
   sed 's/ %u$//' "$entry" > "$auto"
 fi
-command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$entry")" || true
-command -v xdg-mime >/dev/null && xdg-mime default bloodshot.desktop x-scheme-handler/bloodshot || true
+# The desktop file advertises our links. Only set an explicit default on
+# systems without a desktop database, and never replace a user's choice.
+if ! update-desktop-database "$(dirname "$entry")" 2>/dev/null && ! grep -q '^x-scheme-handler/bloodshot=' "$mime" 2>/dev/null; then
+  command -v xdg-mime >/dev/null && xdg-mime default bloodshot.desktop x-scheme-handler/bloodshot || true
+fi
 
 # Lets GNOME freeze the screen for a capture, and pass on the shortcuts while a menu is open.
 new=

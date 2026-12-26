@@ -89,7 +89,7 @@ cd bloodshot-linux-x86_64
 
 It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that open menus can be captured too. For text, QR codes, uploads and file dialogs, also install `tesseract-ocr zbar-tools curl zenity`.
 
-`./install.sh --remove` takes everything out again and gives GNOME its keys back.
+`./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
 <details>
 <summary><b>Build it yourself</b></summary>
@@ -123,7 +123,8 @@ cd bloodshot
 | Tab | Copy the colour under the pointer |
 | Drag, then Enter | Crop |
 | Ctrl+C, Ctrl+S | Copy, save |
-| Ctrl+O | Copy the text in the picture |
+| Ctrl+O | Read text or a QR code from the selection or the edited picture |
+| Ctrl+Shift+S | Save the current picture as a new file |
 
 Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See `bloodshot --help`.
 
