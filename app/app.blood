@@ -1022,8 +1022,8 @@ priv fn App.heed_typed(mut a: App) needs { Desktop } {
     a.heed_file()
     if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
-        let was: str = a.cfg.kept.clone()
-        let text: str = a.cfg.text(.SecretKey).to_owned()
+        // Another copy may have a new one by now, which isn't the one that was cleared.
+        if a.cfg.which() != a.cfg.over { return }
         let names = names_in(a.cfg.left)
         if !a.cfg.kept.is_empty() { names.push(a.cfg.kept.clone()) }
         let rest = forget_secrets(names, false)
@@ -1031,9 +1031,9 @@ priv fn App.heed_typed(mut a: App) needs { Desktop } {
         let stays = false
         a.cfg.left = ""
         for name in rest { if name == a.cfg.kept { stays = true } else { a.leave(name) } }
-        // Another copy may have a new one by now, which isn't the one that was cleared.
+        // Or have got one while the keyring asked.
         a.heed_file()
-        if a.cfg.kept != was || a.cfg.text(.SecretKey) != text { return }
+        if a.cfg.which() != a.cfg.over { return }
         if !stays { a.cfg.kept = "" }
         a.cfg.texts[setting_index(.SecretKey)] = ""
     } else if !a.put_away(secret, true) {
@@ -1062,11 +1062,25 @@ priv fn App.put_away(mut a: App, secret: str, typed: bool) -> bool needs { Deskt
     a.no_keyring = false
     if !typed && (!a.cfg.kept.is_empty() || a.cfg.text(.SecretKey) != secret) { a.leave(name); return false }
     if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
-    a.cfg.kept = name
+    a.cfg.kept = name.clone()
     a.cfg.texts[setting_index(.SecretKey)] = ""
     // The settings on disk still count on the earlier one until they're written.
     if a.write_settings() { a.cfg.left = names_of(forget_secrets(names_in(a.cfg.left), true)) }
+    else if !typed { a.take_back(name); return false }
+    if a.cfg.over == "\n$secret" { a.cfg.over = a.cfg.which() }
     true
+}
+
+/// Goes on with the secret the settings on disk have, when they can't be told where it was put.
+priv fn App.take_back(mut a: App, name: str) needs { Desktop } {
+    a.no_keyring = true
+    let disk = Config.defaults("")
+    disk.apply(a.saved)
+    let at = setting_index(.SecretKey)
+    a.cfg.kept = disk.kept.clone()
+    a.cfg.texts[at] = disk.texts[at].clone()
+    a.cfg.left = names_of([n.clone() for n in names_in(a.cfg.left) if n != disk.kept])
+    for n in forget_secrets([name.clone()], true) { a.leave(n) }
 }
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.

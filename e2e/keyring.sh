@@ -68,7 +68,10 @@ check "clearing it takes it out of the keyring" wait_for holds ""
 says 's3-secret-in-keyring = no' && says 's3-secret-key = ' && ok "and out of the settings" || bad "settings after clearing: $(grep secret "$conf")"
 rm -f "$HOME/used"; click $((X+530)) $((Y+393)); sleep 0.5
 [ ! -e "$HOME/used" ] && holds "" && ok "without a key nothing is asked of the bucket" || bad "deleting an upload without a key"
-stop; fresh one; start; upload; wait_for used one; stop
+stop; fresh first; start; sleep 0.5; chmod 500 "$(dirname "$conf")"; upload; check "a key that can't be moved for good is still used" wait_for used first
+check "and isn't left in the keyring" holds ""; chmod 700 "$(dirname "$conf")"; fresh newer; upload; check "nor put before a newer one" wait_for used newer
+stop; check "which the settings keep" says 's3-secret-key = newer'
+fresh one; start; upload; wait_for used one; stop
 one=$conf; export XDG_CONFIG_HOME="$HOME/other"; conf="$XDG_CONFIG_HOME/bloodshot/config"; mkdir -p "$(dirname "$conf")"
 fresh two; start; upload; wait_for used two; stop; export XDG_CONFIG_HOME=; conf=$one
 start; upload; check "each folder of settings has a key of its own" wait_for used one
@@ -180,7 +183,9 @@ wait $K 2>/dev/null
 # No keyring at all.
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
 fresh ""; start; fresh other; upload; check "a key from another copy is used" wait_for used other
-settings; xdotool key ctrl+a Escape; check "and one of its keys can be cleared" wait_for absent other; stop
+settings; xdotool key ctrl+a Escape; check "and one of its keys can be cleared" wait_for absent other
+fresh other; upload; wait_for used other; click $((X+400)) $((Y+274)); xdotool key ctrl+a; sleep 0.3; fresh newer; xdotool key Escape; sleep 0.5
+check "but not one that came after that" says "s3-secret-key = newer"; stop
 fresh ""; start; settings; xdotool type plain; xdotool key Escape
 check "without a keyring the key goes to the settings" wait_for says "s3-secret-key = plain"
 snap keyring-none; [ "$(stat -c %a "$conf")" = 600 ] && ok "which only you can read" || bad "settings mode"
