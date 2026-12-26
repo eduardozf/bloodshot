@@ -5,12 +5,14 @@ def cancelled():
 
 window("bs.red", "#d02020"); time.sleep(1.5)
 app = start([BIN], "bloodshot.log"); time.sleep(1.5)
+key(ESC); key(ESC); time.sleep(0.5)  # out of the overview, where X programs can't see the pointer
 move(2900, 500); time.sleep(0.2)
 base = look("g0"); ok(size(base) == (3840, 1080), "two screens", size(base))
+ok(pixel(base, 700, 400) != pixel(base, 2620, 400), "with the red window on the left one")
 p = taken(lambda: run("grab/fullscreen?then=save")); ok(size(p) == (1920, 1080), "one screen is captured", size(p))
-right = p and pixel(p, 300, 5); ok(p and same(right, pixel(base, 2220, 5)), "the one with the pointer (right)", right)
+right = p and pixel(p, 700, 400); ok(p and same(right, pixel(base, 2620, 400)), "the one with the pointer (right)", right)
 move(900, 700); time.sleep(0.2)
-p = taken(lambda: run("grab/fullscreen?then=save")); ok(p and same(pixel(p, 300, 5), pixel(base, 300, 5)), "the one with the pointer (left)", p and pixel(p, 300, 5))
+p = taken(lambda: run("grab/fullscreen?then=save")); ok(p and same(pixel(p, 700, 400), pixel(base, 700, 400)), "the one with the pointer (left)", p and pixel(p, 700, 400))
 
 V = 47
 move(600, 400); button(True); button(False); time.sleep(0.3)
