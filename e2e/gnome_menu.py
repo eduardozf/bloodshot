@@ -57,8 +57,8 @@ for _ in range(8):
     if any(same(pixel(under, u, 330), BLUE) for u in range(0, 1900, 20)): break
 bx = next(u for u in range(1900) if same(pixel(under, u, 330), BLUE)); by = next(v for v in range(1000) if same(pixel(under, bx + 5, v), BLUE))
 OX, OY = bx - 500, by - 200  # so that the dark bar is at 500, 200 of the capture
-run("grab/area?then=edit"); time.sleep(0.8); drag(OX, OY, 800, 500); time.sleep(1.4)
-x, y, w, h = find("Bloodshot"); print("editor", x, y, w, h)
+open_picker("grab/area?then=edit"); drag(OX, OY, 800, 500)
+x, y, w, h = until(lambda: find("Bloodshot"), 10); time.sleep(0.5); print("editor", x, y, w, h)
 CX, CY = x + w / 2, y + 46 + (h - 46) / 2 - 36
 def at(px, py): return CX + (px - 400), CY + (py - 250)
 STRIP = y + h - 112 + 17; WORDS, M, V, B1, B2 = 20, 50, 47, 2, 3
