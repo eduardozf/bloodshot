@@ -8,6 +8,23 @@ if command -v apt-get >/dev/null; then
   apt-get update -q; apt-get install -qy --no-install-recommends ./bloodshot_amd64.deb
   bloodshot --version | grep -Fx "bloodshot $(dpkg-query -W -f '${Version}' bloodshot)"
   files=$(dpkg -L bloodshot); remove="apt-get purge -qy bloodshot"
+  # A newer one, installed the way Bloodshot does it, from a stand-in for GitHub. Only a release of
+  # ours that's whole will do, and none that's older.
+  mkdir newer release; dpkg-deb -R bloodshot_amd64.deb newer/d; update=/usr/share/bloodshot/install-update
+  sed -i 's/^Version: .*/Version: 99.0.0/' newer/d/DEBIAN/control; dpkg-deb -b newer/d release/bloodshot_amd64.deb
+  sums() { (cd release; sha256sum bloodshot_amd64.deb > bloodshot_amd64.deb.sha256); }
+  printf '#!/bin/sh\nfor url; do :; done; echo "$url" >> /in/asked; while [ "$1" != --output ]; do shift; done; cp "/in/release/${url##*/}" "$2"\n' > /usr/bin/curl; chmod +x /usr/bin/curl
+  is() { [ "$(dpkg-query -W -f '${Version}' bloodshot)" = "$1" ]; }
+  now=$(dpkg-query -W -f '${Version}' bloodshot)
+  refused() { if $update "$2" 2> said; then exit 1; fi; [ -z "$1" ] || grep -x "$1" said; is "$now"; }
+  for v in "" 1.2.3/../x ../99.0.0 .. "99.0.0 x" /in/release/bloodshot_amd64.deb; do refused "that isn't a version" "$v"; done; [ ! -e asked ]
+  echo 0000 > release/bloodshot_amd64.deb.sha256; refused "the download is damaged" 99.0.0
+  sums; refused "the download is another version" 98.0.0
+  $update 99.0.0; now=99.0.0; is $now
+  sed -i 's/^Version: .*/Version: 0.0.1/' newer/d/DEBIAN/control; dpkg-deb -b newer/d release/bloodshot_amd64.deb; sums; refused "" 0.0.1
+  grep -Fx https://github.com/eduardozf/bloodshot/releases/download/v99.0.0/bloodshot_amd64.deb asked; rm /usr/bin/curl
+  if ls -d /tmp/bloodshot-update.*; then exit 1; fi
+  ok "root installs a newer release, and nothing else"
   apt-get install -qy --no-install-recommends gnome-shell-common gnome-settings-daemon-common libglib2.0-bin dbus xvfb xauth desktop-file-utils
 else
   pacman -Syu --noconfirm --needed fakeroot debugedit binutils dbus glib2 dconf libx11 libxrandr libxtst xorg-server-xvfb xorg-xauth desktop-file-utils

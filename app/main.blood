@@ -1,6 +1,6 @@
 namespace bloodshot
 
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.3.0"
 
 priv const HELP: str = "Bloodshot takes, marks up and shares screenshots.
 
@@ -84,7 +84,13 @@ priv fn run() -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
             while !app.quit && Xlib.pending(c.d) > 0 && c.wait(mut ev, 0) { app.handle(ev) }
         }
     }
+    let next = if app.restart { app.path.clone() } else { "" }
     app.close()
+    // By now nobody owns our name, so the new copy doesn't hand over to this one.
+    if !next.is_empty() && !start_apart(next) {
+        std.sys.Stdio.eprintln("bloodshot: couldn't start $next")
+        return 1
+    }
     0
 }
 

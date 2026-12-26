@@ -9,32 +9,15 @@ pub struct Job {
 }
 
 pub enum JobKind {
-    Codes, Words, Upload, Remove, Open, Print, Sound, Update, Browse
+    Codes, Words, Upload, Remove, Open, Print, Sound, Browse
+    /// Which version is the newest. `about` says so if someone asked.
+    Update
+    /// Download the version in `about`, or install it too.
+    Fetch, Install
     /// Keep the picture the dialog opened for, even if the editor moves on.
     SaveAs(svg.Canvas)
     /// The encoded picture awaiting permission to replace the file in `about`.
     Replace(Vec<u8>)
-}
-
-pub const RELEASES: str = "https://github.com/eduardozf/bloodshot/releases/latest"
-
-/// The version a link to a release is about, such as 0.2.0, or nothing if it's another link.
-pub fn release_version(link: str) -> Option<str> {
-    let start = "https://github.com/eduardozf/bloodshot/releases/tag/v"
-    if !link.starts_with(start) { return .None }
-    let v: str = link[start.len()..].clone()
-    let parts = v.split(".")
-    if parts.len() != 3 { return .None }
-    for p in parts { if p.len() > 6 || (std.num.parse_u64(p) ?? 1_000_000) == 1_000_000 { return .None } }
-    .Some(v)
-}
-
-/// Whether version `a` came out after `b`.
-pub fn is_newer(a: str, b: str) -> bool {
-    let x = [std.num.parse_u64(p) ?? 0 for p in a.split(".")]
-    let y = [std.num.parse_u64(p) ?? 0 for p in b.split(".")]
-    for i in 0..std.num.min(x.len(), y.len()) { if x[i] != y[i] { return x[i] > y[i] } }
-    false
 }
 
 /// Where a program named on PATH lives.
@@ -47,16 +30,34 @@ pub fn find_tool(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// Starts a helper. `input` goes to its stdin, which keeps secrets out of the process list.
-pub fn start_tool(program: str, args: Vec<str>, input: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+/// One that's `detached` can be left to finish without us.
+pub fn start_tool(program: str, args: Vec<str>, input: str, detached: bool) -> Option<std.sys.IoChild> needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     for a in args { std.sys.arg(mut cmd, a) }
     try {
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { detached, ..std.sys.SpawnOptions.piped() })?
         // A helper that exits early closes the pipe; its exit status tells the story.
         if !input.is_empty() { try { child.write_all(std.bytes.of_str(input).view_of())? } catch { std.sys.IoError { .. } => {} } }
         child.close_stdin()
         .Some(move child)
     } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Lets a detached helper finish without us.
+pub fn leave_tool(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match (move child).detach() {
+        .Ok(_) => {}
+        .Err(e) => {
+            let std.sys.IoDetachError { child: still, error: _ } = move e
+            (move still).abort()
+        }
+    }
+}
+
+/// Starts a program that goes on after this one has ended.
+pub fn start_apart(program: str) -> bool needs { std.sys.Process } {
+    let o = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, detached: true, ..std.sys.SpawnOptions.piped() }
+    try { leave_tool(std.sys.spawn_io(std.sys.command(program), o)?); true } catch { std.sys.IoError { .. } => false }
 }
 
 /// A folder only this user can read, for files handed to helpers.
@@ -227,13 +228,6 @@ pub fn join_lines(s: str) -> str {
         out.push(t)
     }
     out.trim().clone()
-}
-
-test "versions are read from release links and compared as numbers" {
-    assert release_version("https://github.com/eduardozf/bloodshot/releases/tag/v0.12.3") == Option.Some("0.12.3")
-    for other in ["", "https://github.com/eduardozf/bloodshot/releases", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2.x", "https://example.com/eduardozf/bloodshot/releases/tag/v9.9.9", "x https://github.com/eduardozf/bloodshot/releases/tag/v9.9.9"] { assert release_version(other).is_none() }
-    assert is_newer("0.10.0", "0.9.9") && is_newer("1.0.0", "0.99.99") && is_newer("0.1.2", "0.1.1")
-    assert !is_newer("0.1.1", "0.1.1") && !is_newer("0.1.0", "0.1.1") && !is_newer("0.9.9", "0.10.0")
 }
 
 test "a second save leaves the first file intact and no temporary files" {

@@ -26,13 +26,15 @@ pub struct Config {
     pub threshold: u8 = 26
     pub more_tools: bool = false
     pub count: u64 = 1
+    /// The newer version not to be told about again.
+    pub skip: str = ""
 }
 
 pub fn Flag.key(f: Flag) -> str {
     match f {
         .AutoCopy => "copy-after-capture", .AutoSave => "save-after-capture", .KeepThumb => "keep-thumbnail"
         .Downscale => "half-size-on-save", .JoinLines => "ocr-join-lines", .Notify => "notifications"
-        .LegacyArea => "live-area-selection", .ScrollUp => "scroll-up", .OnTop => "editor-on-top", .HideTray => "hide-tray-icon", .CloseOnCopy => "close-after-copy", .Guides => "guide-lines", .Sound => "capture-sound", .Freeze => "freeze-screen"
+        .LegacyArea => "live-area-selection", .ScrollUp => "scroll-up", .OnTop => "editor-on-top", .HideTray => "hide-tray-icon", .CloseOnCopy => "close-after-copy", .Guides => "guide-lines", .Sound => "capture-sound", .Freeze => "freeze-screen", .Updates => "tell-about-updates"
     }
 }
 
@@ -44,7 +46,7 @@ pub fn Setting.key(s: Setting) -> str {
 }
 
 pub fn flag_index(f: Flag) -> u64 {
-    for i in 0..14u64 { if FLAGS[i] == f { return i } }
+    for i in 0..15u64 { if FLAGS[i] == f { return i } }
     0
 }
 
@@ -74,7 +76,7 @@ pub fn Config.set(mut c: Config, s: Setting, v: str) {
 
 pub fn Config.defaults(home: str) -> Config {
     Config {
-        flags: [false, false, false, false, false, true, false, false, false, false, true, false, true, true]
+        flags: [false, false, false, false, false, true, false, false, false, false, true, false, true, true, true]
         texts: ["$home/Pictures/Bloodshot", "Capture {date} {time}", "eng", "https://s3.amazonaws.com", "us-east-1", "", "", "", ""]
         keys: ["ctrl+shift+2", "ctrl+shift+1", "ctrl+shift+3", "", "ctrl+shift+4", "ctrl+shift+5", "", "", "ctrl+shift+6", "", ""]
     }
@@ -89,7 +91,7 @@ pub fn Config.apply(mut c: Config, text: str) {
         if at == 0 || line.starts_with("#") { continue }
         let k: str = line[0..at].trim().clone()
         let v: str = line[at + 1..].trim().clone()
-        for i in 0..14u64 { if FLAGS[i].key() == k { c.flags[i] = v == "yes" } }
+        for i in 0..15u64 { if FLAGS[i].key() == k { c.flags[i] = v == "yes" } }
         for i in 0..9u64 { if SETTINGS[i].key() == k { c.texts[i] = v.clone() } }
         for i in 0..11u64 { if k == "key-${BINDABLE[i].key()}" { c.keys[i] = v.clone() } }
         match k {
@@ -104,6 +106,7 @@ pub fn Config.apply(mut c: Config, text: str) {
             "scroll-limit" => c.scroll_limit = std.num.clamp(std.num.parse_u64(v) ?? 20_000, 1000, 200_000)
             "ruler-threshold" => c.threshold = small(v, 80)
             "more-tools" => c.more_tools = v == "yes"
+            "skip-version" => c.skip = v.clone()
             "count" => c.count = std.num.parse_u64(v) ?? 1
             _ => {}
         }
@@ -112,7 +115,7 @@ pub fn Config.apply(mut c: Config, text: str) {
 
 pub fn Config.dump(c: Config) -> str {
     let out = "# Bloodshot settings\n"
-    for i in 0..14u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
+    for i in 0..15u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
     for i in 0..9u64 { out.push("${SETTINGS[i].key()} = ${c.texts[i].replace("\n", " ")}\n") }
     for i in 0..11u64 { out.push("key-${BINDABLE[i].key()} = ${c.keys[i]}\n") }
     out.push("s3-secret-in-keyring = ${if c.kept.is_empty() { "no" } else { c.kept }}\ns3-secrets-to-remove = ${c.left}\n")
@@ -120,7 +123,7 @@ pub fn Config.dump(c: Config) -> str {
     out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
     out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")
     out.push("scroll-limit = ${c.scroll_limit}\nruler-threshold = ${c.threshold}\n")
-    out.push("more-tools = ${if c.more_tools { "yes" } else { "no" }}\ncount = ${c.count}\n")
+    out.push("more-tools = ${if c.more_tools { "yes" } else { "no" }}\ncount = ${c.count}\nskip-version = ${c.skip}\n")
     out
 }
 
@@ -195,6 +198,7 @@ test "settings survive a round trip" {
     a.esc = 2
     a.color_format = .Oklch
     a.count = 41
+    a.skip = "1.2.3"
     let b = Config.defaults("/other")
     b.apply(a.dump())
     assert b.dump() == a.dump()

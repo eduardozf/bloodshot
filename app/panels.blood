@@ -196,6 +196,100 @@ pub fn Toast.draw(mut t: Toast, c: Conn, f: shot.Font) needs { Xlib, std.Unsafe 
     c.present(t.win, u.p.canvas)
 }
 
+/// Something to tell about a version: that it's out, or that it's been installed.
+pub struct News {
+    pub version: str
+    /// It's in place, and runs once this copy has made way.
+    pub installed: bool = false
+    /// Someone asked, so it needn't wait for the editor to close.
+    pub asked: bool = false
+    /// GNOME needs a new session to notice our extension has changed.
+    pub again: bool = false
+}
+
+/// A question in the corner that stays until it's answered. The last button is the one meant for
+/// most people.
+pub struct Notice {
+    pub win: Win
+    priv title: str
+    priv note: str
+    priv installed: bool
+    priv buttons: Vec<(str, Act)>
+    priv hits: Vec<Hit>
+    priv mx: f64
+    priv my: f64
+}
+
+priv const SEE_NEWS: str = "See what's new"
+
+/// `old` is the version there is now, and `installs` says whether Bloodshot can replace it.
+pub fn Notice.open(c: Conn, f: shot.Font, n: News, old: str, installs: bool) -> Notice needs { Xlib, std.Unsafe } {
+    let title = if n.installed { "Bloodshot ${n.version} is installed" } else { "Bloodshot ${n.version} is out" }
+    let note = if !n.installed { "You have $old." }
+        else if n.again { "Log out and in once, so that GNOME notices too." }
+        else { "It starts when this one ends. Save your captures first." }
+    let buttons: Vec<(str, Act)> = if n.installed { [("Later", .Later), ("Restart now", .Restart)] }
+        else if installs { [("Ignore", .SkipUpdate), ("Download", .FetchUpdate), ("Download and install", .InstallUpdate)] }
+        else { [("Ignore", .SkipUpdate), ("Download", .FetchUpdate)] }
+    let row: f64 = 24.0
+    for b in buttons { row += std.f64.ceil(f.width(b.0, 13.0)) + 28.0 }
+    let words = 78.0 + std.f64.max(f.width(title, 14.0), f.width(note, 12.0) + (if n.installed { 0.0 } else { f.width(SEE_NEWS, 12.0) + 8.0 }))
+    let w = std.f64.ceil(std.f64.max(row, words)).to_i32()
+    let m = c.monitor()
+    let win = c.window("Bloodshot update", .Popup, m.x + m.w - w - 16, m.y + (c.bar_on(m) ?? 0) + 16, w.to_u64(), 108, true)
+    c.show(win)
+    Notice { win: move win, title, note, installed: n.installed, buttons: move buttons, hits: [], mx: -1.0, my: -1.0 }
+}
+
+pub fn Notice.draw(mut n: Notice, c: Conn, f: shot.Font) needs { Xlib, std.Unsafe } {
+    n.win.dirty = false
+    let .Some(u) = Ui.new(n.win.w, n.win.h, n.mx, n.my) else { return }
+    let all = shot.Rect { w: n.win.w.to_f64(), h: n.win.h.to_f64() }
+    let q = if n.win.has_alpha() { 14.0 } else { 0.0 }
+    u.p.rect(all, q, INK)
+    u.p.border(all, q, 1.0, LINE)
+    u.mark(14.0, 14.0, 34.0, ACCENT, ACCENT)
+    let _ = u.text(f, n.title, 14.0, 60.0, 28.0, TEXT)
+    let end = u.text(f, n.note, 12.0, 60.0, 47.0, MUTED)
+    if !n.installed {
+        let r = shot.Rect { x: end + 4.0, y: 34.0, w: f.width(SEE_NEWS, 12.0) + 8.0, h: 20.0 }
+        let _ = u.text(f, SEE_NEWS, 12.0, r.x + 4.0, 47.0, if u.over(r) { TEXT } else { ACCENT.mix(TEXT, 0.35) })
+        u.hits.push(Hit { r, act: .OpenReleases })
+    }
+    let x = all.w - 12.0
+    let i = n.buttons.len()
+    while i > 0 {
+        i -= 1
+        let (label, act) = n.buttons[i]
+        let main = i + 1 == n.buttons.len()
+        x -= std.f64.ceil(f.width(label, 13.0)) + 20.0
+        if !main { u.p.rect(shot.Rect { x, y: 66.0, w: std.f64.ceil(f.width(label, 13.0)) + 20.0, h: 30.0 }, 7.0, PANEL) }
+        let _ = u.button(f, label, x, 66.0, 30.0, act, main, "")
+        x -= 8.0
+    }
+    n.hits = std.mem.take(mut u.hits)
+    c.present(n.win, u.p.canvas)
+}
+
+pub fn Notice.on_event(mut n: Notice, ev: Event) -> Act {
+    match ev.kind() {
+        EXPOSE => n.win.dirty = true
+        LEAVE => { n.mx = -1.0; n.win.dirty = true }
+        MOTION => {
+            let x = ev.x().to_f64()
+            let y = ev.y().to_f64()
+            if hit_at(n.hits.view_of(), x, y) != hit_at(n.hits.view_of(), n.mx, n.my) { n.win.dirty = true }
+            n.mx = x
+            n.my = y
+        }
+        BUTTON_PRESS => if ev.detail() == 1 { return act_at(n.hits.view_of(), ev.x().to_f64(), ev.y().to_f64()) }
+        _ => {}
+    }
+    .None
+}
+
+pub fn Notice.pointer(n: Notice) -> u32 { hand(n.hits.view_of(), n.mx, n.my) }
+
 /// What opens from the tray icon: the ways to capture as large buttons, then what can be done with
 /// earlier captures, and the rest once it's asked for.
 pub struct Menu {

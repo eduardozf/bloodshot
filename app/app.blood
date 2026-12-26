@@ -34,6 +34,20 @@ priv const READY: u64 = 8_000_000
 pub struct App {
     pub c: Conn
     pub quit: bool
+    /// Start the program that's in place by then, once this one has ended.
+    pub restart: bool
+    /// The program's own file, and how it got there.
+    pub path: str
+    priv origin: Origin
+    /// The version in place: this one, until a newer one is installed.
+    priv have: str
+    /// When to look for a newer one next, by the clock on the wall: a computer may sleep for days.
+    priv look_at: i64
+    /// What there is to tell about one, and the window that does, unless it has to wait.
+    priv news: Option<News>
+    priv notice: Vec<Notice>
+    /// Where the last download went.
+    priv download: str
     priv f: shot.Font
     priv cfg: Config
     /// The settings as last written, to notice changes.
@@ -107,6 +121,10 @@ pub struct App {
 priv const KEEP: u64 = 12
 priv const SECOND: u64 = 1_000_000_000
 priv const SETTLE: i64 = 80
+/// When to look for a newer version: once the desktop has settled, daily, and sooner if that failed.
+priv const LOOK_FIRST: i64 = 10_000_000_000
+priv const LOOK_AGAIN: i64 = 86_400_000_000_000
+priv const LOOK_RETRY: i64 = 900_000_000_000
 /// How long X may take to hear where the pointer is, once it has a window under it.
 priv const FEEL: u64 = 120_000_000
 
@@ -116,7 +134,9 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let cfg = Config.load()
     let links: Vec<str> = []
     for l in (std.sys.Fs.read_text("${config_dir()}/uploads") ?? "").split("\n") { if !l.is_empty() { links.push(l.clone()) } }
+    let path = own_path()
     let app = App {
+        origin: origin_of(path), path, restart: false, have: VERSION, look_at: std.sys.Clock.wall().ns + LOOK_FIRST, news: .None, notice: [], download: ""
         c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
@@ -147,6 +167,7 @@ priv fn App.own_windows(a: App) -> Vec<u64> {
     for w in a.spare { out.push(w.id) }
     if !a.toast.is_empty() { out.push(a.toast[0].win.id) }
     if !a.thumb.is_empty() { out.push(a.thumb[0].win.id) }
+    if !a.notice.is_empty() { out.push(a.notice[0].win.id) }
     move out
 }
 
@@ -168,6 +189,12 @@ priv fn App.drop_toast(mut a: App) needs { Xlib } {
 priv fn App.drop_thumb(mut a: App) needs { Xlib } {
     if !a.thumb.is_empty() { a.c.close(a.thumb[0].win) }
     a.thumb = []
+}
+
+/// Takes the word of a newer version off the screen. While there's news, it comes back.
+priv fn App.drop_notice(mut a: App) needs { Xlib } {
+    if !a.notice.is_empty() { a.c.close(a.notice[0].win) }
+    a.notice = []
 }
 
 // Commands.
@@ -248,8 +275,9 @@ priv fn App.start(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs
     if grab is .Append && a.docs.is_empty() { a.nothing_yet(); return }
     // Some desktops fade closing windows out. GNOME does that only to real windows.
     let slow = !a.editor.is_empty() || !a.settings.is_empty() || !on_wayland()
-    let busy = !a.editor.is_empty() || !a.toast.is_empty() || !a.thumb.is_empty() || !a.menu.is_empty()
+    let busy = !a.editor.is_empty() || !a.toast.is_empty() || !a.thumb.is_empty() || !a.menu.is_empty() || !a.notice.is_empty()
     a.drop_toast()
+    a.drop_notice()
     a.drop_thumb()
     if !a.menu.is_empty() { a.menu[0].close(a.c) }
     a.menu = []
@@ -384,6 +412,7 @@ priv fn App.deliver_region(mut a: App, s: svg.Canvas, r: shot.Rect, window: bool
 
 priv fn App.pick_area(mut a: App, purpose: Purpose, move then: Vec<shot.After>, pick_window: bool) needs { Desktop } {
     if !a.overlay.is_empty() { return }
+    a.drop_notice()
     if a.park() {
         a.wipe()
         a.hold()
@@ -914,11 +943,79 @@ priv fn App.act(mut a: App, act: Act) needs { Desktop } {
         .Scan => if a.output() is .Some(im) { a.read(im) }
         .PasteImage => a.paste()
         .Dismiss => a.drop_thumb()
-        .OpenReleases => if !a.job(.Browse, "", "xdg-open", [RELEASES], "") { a.say("It's at $RELEASES", "", .None) }
+        .OpenReleases => a.browse(RELEASES)
+        .ShowDownload => a.browse(a.download[0..a.download.rfind("/") ?? 0].clone())
         // GNOME asks before it does.
         .LogOut => if !a.job(.Sound, "", "gnome-session-quit", ["--logout"], "") { a.say("Log out and in again from GNOME's menu", "", .None) }
         _ => {}
     }
+}
+
+priv fn App.browse(mut a: App, what: str) needs { Desktop } {
+    if !a.job(.Browse, what, "xdg-open", [what.clone()], "") { a.say("It's at $what", "", .None) }
+}
+
+// Newer versions.
+
+/// Asks GitHub which version is the newest. `asked` says that someone wants to know, and not just us.
+priv fn App.check_updates(mut a: App, asked: bool) needs { Desktop } {
+    a.look_at = std.sys.Clock.wall().ns + LOOK_AGAIN
+    for i in 0..a.jobs.len() {
+        if a.jobs[i].kind is .Update { if asked { a.jobs[i].about = "asked" }; return }
+        if a.jobs[i].kind is .Fetch | .Install { if asked { a.say("Bloodshot ${a.jobs[i].about} is on its way", "", .None) }; return }
+    }
+    // The address it leads to names the version, so nothing has to be downloaded. Without the
+    // user's own settings for curl, which could send along who they are.
+    let started = a.job(.Update, if asked { "asked" } else { "" }, "curl", ["--disable", "--silent", "--show-error", "--proto", "=https", "--max-time", "15", "--output", "/dev/null", "--write-out", "%{redirect_url}", RELEASES], "")
+    if asked { a.say(if started { "Asking GitHub…" } else { "Install curl to check for updates" }, "", .None) }
+}
+
+priv fn App.heard_version(mut a: App, asked: bool, found: Option<str>, trouble: str) needs { Desktop } {
+    let .Some(v) = found else {
+        if asked { a.say(if trouble.is_empty() { "Couldn't find the newest version" } else { "Couldn't check: ${first_line(trouble)}" }, "", .None) }
+        else { a.look_at = std.sys.Clock.wall().ns + LOOK_RETRY }
+        return
+    }
+    let new = is_newer(v, a.have)
+    if !new && a.have == VERSION { if asked { a.say("This is the newest version", "", .None) }; return }
+    if !asked && (!new || !a.cfg.on(.Updates) || v == a.cfg.skip) { return }
+    a.drop_notice()
+    a.news = .Some(if new { News { version: v.clone(), asked } } else { News { version: a.have.clone(), installed: true, asked } })
+}
+
+/// Downloads a version, and installs it if that's wanted.
+priv fn App.update(mut a: App, version: str, install: bool) needs { Desktop } {
+    let args = update_args(a.origin, version, install, cache_dir())
+    if !find_tool("curl") { a.say("Install curl to download it", "See the release", .OpenReleases); return }
+    if a.job(if install { .Install } else { .Fetch }, version, "sh", args, "") { a.say("Downloading Bloodshot $version…", "", .None) }
+    else { a.say("Couldn't start the download", "See the release", .OpenReleases) }
+}
+
+priv fn App.notice_act(mut a: App, act: Act) needs { Desktop } {
+    if act is .OpenReleases { a.act(act); return }
+    if !(act is .InstallUpdate | .FetchUpdate | .SkipUpdate | .Restart | .Later) { return }
+    a.drop_notice()
+    let .Some(n) = std.mem.take(mut a.news) else { return }
+    match act {
+        .InstallUpdate => a.update(n.version, true)
+        .FetchUpdate => a.update(n.version, false)
+        .SkipUpdate => a.cfg.skip = n.version.clone()
+        .Restart => { a.restart = true; a.quit = true }
+        _ => {}
+    }
+}
+
+/// Shows the news when it isn't in the way of anything, and answers when to come back.
+priv fn App.tend_updates(mut a: App, now: u64) -> u64 needs { Desktop } {
+    let free = a.overlay.is_empty() && a.scroll.is_empty() && a.pending.is_none() && a.menu.is_empty()
+    if free && a.notice.is_empty() && a.news is .Some(n) && (n.asked || a.editor.is_empty()) {
+        a.notice = [Notice.open(a.c, a.f, n, VERSION, a.origin.can_install())]
+    }
+    // Only a copy that was installed looks by itself, and not one that's being worked on.
+    if a.origin is .Loose || !a.cfg.on(.Updates) { return now + SECOND * 60 }
+    let wall = std.sys.Clock.wall().ns
+    if wall >= a.look_at { a.check_updates(false) }
+    now + std.num.clamp(a.look_at - wall, 0, 60_000_000_000).to_u64()
 }
 
 priv fn App.paste(mut a: App) needs { Desktop } {
@@ -994,7 +1091,7 @@ priv fn App.pin(mut a: App, move im: svg.Canvas) needs { Desktop } {
 }
 
 priv fn App.job(mut a: App, move kind: JobKind, about: str, program: str, args: Vec<str>, input: str) -> bool needs { Desktop } {
-    let .Some(child) = start_tool(program, args, input) else { return false }
+    let .Some(child) = start_tool(program, args, input, kind is .Install) else { return false }
     a.jobs.push(Job { child: move child, kind: move kind, about: about.clone() })
     true
 }
@@ -1252,13 +1349,21 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
         }
         .Open => if ok && !said.is_empty() { a.load_file(said) }
         .Sound => {}
-        .Browse => if !ok { a.say("It's at $RELEASES", "", .None) }
+        .Browse => if !ok { a.say("It's at $about", "", .None) }
         .Update => {
-            if release_version(said) is .Some(v) && ok {
-                if is_newer(v, VERSION) { a.say("Bloodshot $v is out", "See what's new", .OpenReleases) }
-                else { a.say("This is the newest version", "", .None) }
-            } else { a.say(if out.stderr.is_empty() { "Couldn't find the newest version" } else { "Couldn't check: ${first_line(out.stderr)}" }, "", .None) }
+            let found: Option<str> = if ok { release_version(said) } else { .None }
+            a.heard_version(!about.is_empty(), found, out.stderr)
         }
+        .Fetch => if ok && !said.is_empty() {
+            // Whoever has it needn't hear of it every day.
+            a.cfg.skip = about.clone()
+            a.download = said.clone()
+            a.say("Saved to $said", "Show", .ShowDownload)
+        } else { a.say("Couldn't download it: ${first_line(out.stderr)}", "See the release", .OpenReleases) }
+        .Install => if ok {
+            a.have = about.clone()
+            a.news = .Some(News { version: about.clone(), installed: true, again: said == "again" })
+        } else { a.say("Couldn't install it: ${first_line(out.stderr)}", "See the release", .OpenReleases) }
         .Print => if ok { a.note("Sent to the printer") } else { a.say("Couldn't print: ${first_line(out.stderr)}", "", .None) }
     }
 }
@@ -1448,6 +1553,11 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
         }
         return
     }
+    if !a.notice.is_empty() && w == a.notice[0].win.id {
+        let act = a.notice[0].on_event(ev)
+        a.notice_act(act)
+        return
+    }
     if !a.thumb.is_empty() && w == a.thumb[0].win.id {
         if a.drag_out.is_some() { a.drag_on(ev); return }
         let act = a.thumb[0].on_event(ev)
@@ -1520,13 +1630,7 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
             a.copy_words(link_of(a.links[i]))
             a.note("Link copied")
         }
-        .CheckUpdates => {
-            for j in a.jobs { if j.kind is .Update { return } }
-            // The address it leads to names the version, so nothing has to be downloaded. Without the
-            // user's own settings for curl, which could send along who they are.
-            if !a.job(.Update, "", "curl", ["--disable", "--silent", "--show-error", "--proto", "=https", "--max-time", "15", "--output", "/dev/null", "--write-out", "%{redirect_url}", RELEASES], "") { a.say("Install curl to check for updates", "", .None); return }
-            a.say("Asking GitHub…", "", .None)
-        }
+        .CheckUpdates => a.check_updates(true)
         .ForgetLink(i) => {
             let at = a.links[i].find("\t") ?? return
             let key: str = a.links[i][at + 1..].clone()
@@ -1656,6 +1760,7 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
         let end = a.thumb[0].born + SECOND * 6
         if now >= end { a.drop_thumb() } else { next = std.num.min(next, end) }
     }
+    next = std.num.min(next, a.tend_updates(now))
     a.wipe()
     if a.look_ahead(now) is .Some(at) { next = std.num.min(next, at) }
     if a.pending is .Some(p) {
@@ -1705,6 +1810,7 @@ pub fn App.draw(mut a: App) -> bool needs { Desktop } {
     for i in 0..a.pins.len() { if a.pins[i].win.dirty { a.pins[i].draw(c); any = true } }
     if !a.settings.is_empty() && a.settings[0].win.dirty { a.settings[0].draw(c, a.f, a.cfg, a.links, a.holds); any = true }
     if !a.thumb.is_empty() && a.thumb[0].win.dirty { a.thumb[0].draw(c, a.f, a.cfg); any = true }
+    if !a.notice.is_empty() && a.notice[0].win.dirty { a.notice[0].draw(c, a.f); any = true }
     if !a.toast.is_empty() && a.toast[0].win.dirty { a.toast[0].draw(c, a.f); any = true }
     if !a.menu.is_empty() && a.menu[0].win.dirty { a.menu[0].draw(c, a.f); any = true }
     if !a.tray.is_empty() && a.tray[0].dirty { draw_tray(mut a.tray[0], c); any = true }
@@ -1735,6 +1841,10 @@ priv fn App.point(mut a: App) needs { Xlib } {
         let k = a.menu[0].pointer()
         c.point(mut a.menu[0].win, k)
     }
+    if !a.notice.is_empty() {
+        let k = a.notice[0].pointer()
+        c.point(mut a.notice[0].win, k)
+    }
     // A message goes away when it's clicked, and some do more.
     if !a.toast.is_empty() { c.point(mut a.toast[0].win, HAND) }
     if !a.tray.is_empty() { c.point(mut a.tray[0], HAND) }
@@ -1761,7 +1871,8 @@ pub fn App.close(move a: App) needs { Desktop } {
     for k in move camera { (move k).close() }
     for j in move jobs {
         let Job { child, kind, about } = move j
-        child.abort()
+        // Half an installation is worse than either version, so that one finishes by itself.
+        if kind is .Install { leave_tool(move child) } else { child.abort() }
         if kind is .Upload { drop_file(upload_path(about)) }
     }
     let _ = Xlib.sync(c.d, 0)
