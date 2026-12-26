@@ -42,6 +42,6 @@ jobs:
       - run: >-
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Bloodshot ${GITHUB_REF_NAME#v}" --notes-file notes.md
           build/bloodshot-linux-x86_64.tar.gz build/bloodshot-linux-x86_64.tar.gz.sha256
-          build/bloodshot_amd64.deb build/PKGBUILD
+          build/bloodshot_amd64.deb build/bloodshot_amd64.deb.sha256 build/PKGBUILD build/PKGBUILD.sha256
         env:
           GH_TOKEN: ${{ github.token }}

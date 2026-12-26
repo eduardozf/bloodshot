@@ -1,0 +1,114 @@
+namespace bloodshot
+
+pub const RELEASES: str = "https://github.com/eduardozf/bloodshot/releases/latest"
+
+/// The version a link to a release is about, such as 0.2.0, or nothing if it's another link.
+pub fn release_version(link: str) -> Option<str> {
+    let start = "https://github.com/eduardozf/bloodshot/releases/tag/v"
+    if !link.starts_with(start) { return .None }
+    let v: str = link[start.len()..].clone()
+    let parts = v.split(".")
+    if parts.len() != 3 { return .None }
+    for p in parts { if p.len() > 6 || (std.num.parse_u64(p) ?? 1_000_000) == 1_000_000 { return .None } }
+    .Some(v)
+}
+
+/// Whether version `a` came out after `b`.
+pub fn is_newer(a: str, b: str) -> bool {
+    let x = [std.num.parse_u64(p) ?? 0 for p in a.split(".")]
+    let y = [std.num.parse_u64(p) ?? 0 for p in b.split(".")]
+    for i in 0..std.num.min(x.len(), y.len()) { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+/// How this copy got here, which decides how a newer one can.
+@derive(Copy, Eq, Show)
+pub enum Origin {
+    /// By `install.sh`, into the user's own folder.
+    Home
+    Deb
+    Arch
+    /// Not at all: it was built or unpacked, and runs from there.
+    Loose
+}
+
+/// The program's own file. Asked for at the start, as another may take its place later.
+pub fn own_path() -> str needs { std.sys.Process } { std.sys.Process.self_path() ?? "" }
+
+pub fn origin_of(path: str) -> Origin needs { std.sys.Env, std.sys.Fs } {
+    if path.is_empty() { return .Loose }
+    if path == (std.sys.Fs.resolve("${std.sys.Env.var("HOME") ?? ""}/.local/bin/bloodshot") ?? "") { return .Home }
+    if path != "/usr/bin/bloodshot" { return .Loose }
+    if std.sys.Fs.exists("/var/lib/dpkg/info/bloodshot.list") ?? false { return .Deb }
+    if std.sys.Fs.exists("/var/lib/pacman/local") ?? false { return .Arch }
+    .Loose
+}
+
+/// Whether Bloodshot can put a newer version in place by itself. On Arch that's for pacman to do.
+pub fn Origin.can_install(o: Origin) -> bool needs { std.sys.Env, std.sys.Fs } {
+    match o { .Home => true, .Deb => find_tool("pkexec") && find_tool("apt-get"), .Arch | .Loose => false }
+}
+
+/// The file of a release that suits this copy, and the ending it gets among other downloads.
+pub fn Origin.file(o: Origin) -> (str, str) {
+    match o { .Deb => ("bloodshot_amd64.deb", "deb"), .Arch => ("PKGBUILD", "PKGBUILD"), .Home | .Loose => ("bloodshot-linux-x86_64.tar.gz", "tar.gz") }
+}
+
+/// What `UPDATE` is told: what to do, which version, which file, its name when it's kept, and a
+/// folder to work in.
+pub fn update_args(o: Origin, version: str, install: bool, dir: str) -> Vec<str> {
+    let (file, ending) = o.file()
+    let what = if !install { "keep" } else if o is .Deb { "deb" } else { "home" }
+    ["-c", UPDATE, "bloodshot-update", what, version.clone(), file, "bloodshot-$version.$ending", dir.clone()]
+}
+
+/// Gets a release from GitHub, and keeps or installs it. Nothing is touched before the download has
+/// proven whole and, if it's to be installed, to be that version and to run here. The user's own
+/// settings for curl are left out, as they could send along who they are. It prints where the file
+/// is, or `again` if GNOME needs a new session, and what went wrong as its last line of errors.
+priv const UPDATE: str = r#"set -eu
+what=$1 version=$2 file=$3 name=$4 cache=$5
+from=https://github.com/eduardozf/bloodshot/releases/download/v$version
+fail() { echo "$1" >&2; exit 1; }
+# Left behind when the computer went off in the middle of it.
+find "$cache" -maxdepth 1 -name 'update-*' -mtime +0 -exec rm -rf {} + 2>/dev/null || true
+dir=$(mktemp -d "$cache/update-XXXXXX"); trap 'rm -rf "$dir"' EXIT; cd "$dir"
+get() { curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --connect-timeout 15 --max-time 600 --output "$1" "$from/$1"; }
+get "$file"; get "$file.sha256"
+want=$(cut -d' ' -f1 "$file.sha256"); got=$(sha256sum "$file"); [ "$want" = "${got%% *}" ] || fail "the download is damaged"
+case $what in
+  keep)
+    to=$(xdg-user-dir DOWNLOAD 2>/dev/null) || to=
+    # It answers the home folder when it doesn't know.
+    [ -d "$to" ] && [ "$to" != "$HOME" ] || { to=$HOME/Downloads; mkdir -p "$to"; }
+    mv -f "$file" "$to/$name"; echo "$to/$name" ;;
+  home)
+    tar -xzf "$file"; cd bloodshot-linux-x86_64
+    [ "$(bin/bloodshot --version)" = "bloodshot $version" ] || fail "the new version doesn't run here"
+    ./install.sh > ../log 2>&1 || fail "$(tail -n 1 ../log)"
+    ! grep -q '^Log out and in once' ../log || echo again ;;
+  deb)
+    [ "$(dpkg-deb -f "$file" Version)" = "$version" ] || fail "the download is another version"
+    code=0; pkexec apt-get -o DPkg::Lock::Timeout=60 install -qy --no-remove "$dir/$file" > log 2>&1 || code=$?
+    case $code in 0) ;; 126 | 127) fail "it wasn't allowed" ;; *) fail "$(tail -n 1 log)" ;; esac ;;
+esac
+"#
+
+test "versions are read from release links and compared as numbers" {
+    assert release_version("https://github.com/eduardozf/bloodshot/releases/tag/v0.12.3") == Option.Some("0.12.3")
+    for other in ["", "https://github.com/eduardozf/bloodshot/releases", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2.x", "https://example.com/eduardozf/bloodshot/releases/tag/v9.9.9", "x https://github.com/eduardozf/bloodshot/releases/tag/v9.9.9"] { assert release_version(other).is_none() }
+    assert is_newer("0.10.0", "0.9.9") && is_newer("1.0.0", "0.99.99") && is_newer("0.1.2", "0.1.1")
+    assert !is_newer("0.1.1", "0.1.1") && !is_newer("0.1.0", "0.1.1") && !is_newer("0.9.9", "0.10.0")
+}
+
+priv fn plan(o: Origin, install: bool) -> str {
+    let a = update_args(o, "1.2.3", install, "/c")
+    "${a[3]} ${a[5]} ${a[6]}"
+}
+
+test "each kind of installation gets its own kind of file" {
+    assert plan(.Home, true) == "home bloodshot-linux-x86_64.tar.gz bloodshot-1.2.3.tar.gz"
+    assert plan(.Deb, true) == "deb bloodshot_amd64.deb bloodshot-1.2.3.deb"
+    assert plan(.Deb, false) == "keep bloodshot_amd64.deb bloodshot-1.2.3.deb"
+    assert plan(.Arch, false) == "keep PKGBUILD bloodshot-1.2.3.PKGBUILD"
+}

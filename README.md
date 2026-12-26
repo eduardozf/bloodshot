@@ -103,6 +103,8 @@ It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that op
 
 `./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
+When a new version is out, Bloodshot tells you, and can download and install it. It asks GitHub once a day, which you can turn off in the settings. Version 0.2.0 and older don't, so run the lines above again to update those.
+
 <details>
 <summary><b>As a package, for everyone on the computer</b></summary>
 
