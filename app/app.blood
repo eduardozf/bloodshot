@@ -38,6 +38,8 @@ pub struct App {
     priv cfg: Config
     /// The settings as last written, to notice changes.
     priv saved: str
+    /// What couldn't be written, so it isn't tried again before it changes or at the end.
+    priv unsaved: str
     /// It couldn't be used, or its password prompt was turned down, so uploads don't try again.
     priv no_keyring: bool
     /// An invisible window that owns selections and receives commands.
@@ -115,7 +117,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let links: Vec<str> = []
     for l in (std.sys.Fs.read_text("${config_dir()}/uploads") ?? "").split("\n") { if !l.is_empty() { links.push(l.clone()) } }
     let app = App {
-        c, quit: false, f: move f, saved: cfg.dump(), no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
+        c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
@@ -1019,11 +1021,16 @@ priv fn App.heed_typed(mut a: App) needs { Desktop } {
     let .Some(secret) = std.mem.take(mut a.cfg.typed) else { return }
     if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
-        // An older one may be there even if the settings have the one that counts.
-        if !forget_secret() && a.cfg.kept { a.say("Couldn't take the secret key out of your keyring", "", .None); return }
+        // An earlier one may be there even if the settings have the one that counts.
+        if forget_secret() { a.cfg.left = false }
+        else if a.cfg.kept || a.cfg.left {
+            a.say("Couldn't take the secret key out of your keyring", "", .None)
+            if a.cfg.kept { return }
+        }
         a.cfg.kept = false
         a.cfg.texts[setting_index(.SecretKey)] = ""
     } else if !a.put_away(secret) {
+        if a.cfg.kept { a.cfg.left = true }
         a.cfg.kept = false
         a.cfg.texts[setting_index(.SecretKey)] = secret
         a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None)
@@ -1035,6 +1042,7 @@ priv fn App.put_away(mut a: App, secret: str) -> bool needs { Desktop } {
     a.no_keyring = !keep_secret(secret)
     if a.no_keyring { return false }
     a.cfg.kept = true
+    a.cfg.left = false
     a.cfg.texts[setting_index(.SecretKey)] = ""
     true
 }
@@ -1602,9 +1610,12 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
     }
     a.heed_typed()
     let dump = a.cfg.dump()
-    if dump != a.saved {
-        if !a.cfg.save() { a.say("Couldn't save the settings", "", .None) }
-        a.saved = move dump
+    if dump != a.saved && dump != a.unsaved {
+        if a.cfg.save() { a.saved = move dump }
+        else {
+            a.say("Couldn't save the settings", "", .None)
+            a.unsaved = move dump
+        }
     }
     ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1
 }
