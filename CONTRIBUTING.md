@@ -51,4 +51,4 @@ Wayland hides other programs' windows, so only X11 windows can be picked, and ke
 
 ## Making a release
 
-Change the version in `app/main.blood`, describe it in `CHANGELOG.md`, and push a tag such as `v0.2.0`. The release workflow builds the package and publishes it.
+Change the version in `app/main.blood`, describe it in `CHANGELOG.md`, and push a tag such as `v0.2.0`. The release workflow runs all of CI on that tag, and only then builds the package and publishes it.
