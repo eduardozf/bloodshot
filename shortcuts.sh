@@ -21,6 +21,8 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 
 if [ "${1:-}" = --remove ]; then
   [ -d "$saved" ] || registered || exit 0
+  # Shortcuts from 0.1.0 have no backup. The folder says there's work left, should this be interrupted.
+  mkdir -p "$saved"
   # gsettings can report success although nothing was stored, so every value is read back before
   # its backup goes.
   stuck() { echo "GNOME didn't take its screenshot shortcuts back. Their backup is still in $saved." >&2; exit 1; }
