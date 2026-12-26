@@ -25,7 +25,10 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 
 if [ "${1:-}" = --remove ]; then
   # Or the Print key would be left doing nothing.
-  if [ -d "$config/bloodshot/gnome-shortcuts" ] || gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
+  if [ -d "$config/bloodshot/gnome-shortcuts" ] || gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then
+    # Someone who has left GNOME still gets rid of the rest.
+    ./shortcuts.sh --remove 2>/dev/null || echo "GNOME's settings aren't there, so its screenshot shortcuts stay as they are. Their backup is in $config/bloodshot/gnome-shortcuts."
+  fi
   rm -f "$bin" "$frame" "$entry" "$icon" "$auto" "$fonts/Inter-Medium.ttf" "$fonts/Inter-LICENSE.txt"
   # Older installers also set an explicit default. Leave any replacement alone.
   if [ -f "$mime" ] && grep -Eq '^x-scheme-handler/bloodshot=bloodshot\.desktop;?$' "$mime"; then
@@ -35,7 +38,7 @@ if [ "${1:-}" = --remove ]; then
   rmdir "$fonts" 2>/dev/null || true
   icons
   if [ -d "$data/gnome-shell/extensions/$ext" ]; then
-    left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}"
+    left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}" 2>/dev/null || true
     rm -f "$data/gnome-shell/extensions/$ext/extension.js" "$data/gnome-shell/extensions/$ext/metadata.json"
     rmdir "$data/gnome-shell/extensions/$ext" 2>/dev/null || true
   fi

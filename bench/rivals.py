@@ -88,15 +88,16 @@ esc = lambda: key(ESC)
 # shows until an area is dragged, so there's no telling when it's ready.
 O = f"{TOOLS}/gnome-screenshot"
 def old(*a): return sh(f"{O}/usr/bin/gnome-screenshot", *a, env=dict(os.environ, GSETTINGS_SCHEMA_DIR=f"{O}/usr/share/glib-2.0/schemas"))
+OURS = subprocess.run([BIN, "--version"], capture_output=True, text=True).stdout.split()[-1]
 tools = [
-    Tool("Bloodshot", "0.1.0", [BIN], lambda: sh(BIN, "area"), lambda p: sh(BIN, "grab/fullscreen?then=save"), lambda p: sh(BIN, "grab/area?then=save"), esc, BIN),
+    Tool("Bloodshot", OURS, [BIN], lambda: sh(BIN, "area"), lambda p: sh(BIN, "grab/fullscreen?then=save"), lambda p: sh(BIN, "grab/area?then=save"), esc, BIN),
     Tool("Flameshot", "15.0.0", [F + "/AppRun"], lambda: sh(F + "/AppRun", "gui"), lambda p: sh(F + "/AppRun", "screen", "-n", "0", "-p", p), lambda p: sh(F + "/AppRun", "gui", "--accept-on-select", "-p", p), esc, F),
     Tool("ksnip", "1.10.1", [K + "/AppRun"], lambda: sh(K + "/AppRun", "-r"), lambda p: sh(K + "/AppRun", "-m", "-p", p), lambda p: sh(K + "/AppRun", "-r", "-p", p), esc, K),
     Tool("gnome-screenshot", "41.0", None, lambda: old("-a"), lambda p: old("-f", p), lambda p: old("-a", "-f", p), esc, O),
     Tool("GNOME built-in", subprocess.run(["gnome-shell", "--version"], capture_output=True, text=True).stdout.split()[-1], None, lambda: key(PRINT), lambda p: (key(SHIFT, PRINT), 0.02)[1], lambda p: key(PRINT), esc, None),
 ]
 # Without OWN_KEYS, Print is Bloodshot's, and its row counts from the key press as GNOME's does.
-if not os.environ.get("OWN_KEYS"): tools = [Tool("Bloodshot by key", "0.1.0", [BIN], lambda: key(PRINT), tools[0].full, tools[0].area, esc, BIN)]
+if not os.environ.get("OWN_KEYS"): tools = [Tool("Bloodshot by key", OURS, [BIN], lambda: key(PRINT), tools[0].full, tools[0].area, esc, BIN)]
 only = os.environ.get("ONLY", "").split(",") if os.environ.get("ONLY") else None
 if only: tools = [t for t in tools if t.name in only]
 def pss(pids):
