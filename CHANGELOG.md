@@ -7,6 +7,11 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 - Bloodshot tells you when a new version is out, and can download and install it, only download it, or ignore it. An installation in `~/.local` is replaced in place, and the `.deb` asks for your password. On Arch it only downloads the new `PKGBUILD`.
 - For that, an installed Bloodshot now asks GitHub for the newest version once a day. **Tell me about new versions** in the settings turns it off, and **Check now** asks right away.
 
+## 0.2.1 – 2026-12-26
+
+- Ctrl+C always copies the picture, even with an annotation selected. To copy just that annotation and paste it in the editor, press Ctrl+Shift+C.
+- With the text tool, dragging while you're still typing a text places the next one right away. A plain click still only finishes the one you're typing.
+
 ## 0.2.0 – 2026-12-26
 
 - `bloodshot --diagnose` describes your computer for a bug report: versions, desktop, screens, and which parts and helpers were found. It names no files, windows or settings.

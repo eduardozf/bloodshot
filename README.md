@@ -103,7 +103,7 @@ It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that op
 
 `./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
-When a new version is out, Bloodshot tells you, and can download and install it. It asks GitHub once a day, which you can turn off in the settings. Version 0.2.0 and older don't, so run the lines above again to update those.
+When a new version is out, Bloodshot tells you, and can download and install it. It asks GitHub once a day, which you can turn off in the settings. Version 0.2.1 and older don't, so run the lines above again to update those.
 
 <details>
 <summary><b>As a package, for everyone on the computer</b></summary>
@@ -150,8 +150,9 @@ cd bloodshot
 | Scroll while measuring | How different a colour has to be to count as an edge |
 | Tab | Copy the colour under the pointer |
 | Drag, then Enter | Crop |
-| Ctrl+C | Copy the edited picture. If an annotation is selected, copy just that annotation within the editor, except for blur and eraser marks. |
-| Ctrl+Shift+C | Copy the picture even with an annotation selected |
+| Ctrl+C | Copy the edited picture |
+| Ctrl+Shift+C | Copy just the selected annotation, to paste it in the editor with Ctrl+V. With none selected, or a blur or eraser mark, copy the picture. |
+| Ctrl+V | Paste that annotation, or the picture on the clipboard |
 | Ctrl+S | Save |
 | Ctrl+O | Read text or a QR code from the selection or the edited picture |
 | Ctrl+Shift+S | Save the current picture as a new file |

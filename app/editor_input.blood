@@ -101,12 +101,12 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
     let slop = 5.0 / e.zoom
     let grip = e.handle_at(f, x, y)
     let under = e.doc.hit(f, ix, iy, slop)
-    if e.typing != 0 {
+    let was_typing = e.typing != 0
+    if was_typing {
         // Pulling at the text itself is no reason to put it away.
         let same = grip.is_some() || under == Option.Some(e.typing)
         e.finish_typing()
         if same && e.picked == 0 { return .None }
-        if !same && e.tool == Option.Some(shot.Kind.Text) { e.picked = 0; return .None }
     }
     match e.probe {
         .Guide { vertical } => {
@@ -163,7 +163,8 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
         return .None
     }
     if e.tool is .Some(k) {
-        e.start_object(k, ix, iy)
+        // A click beside the text being typed only puts it away. A drag begins the next one.
+        e.start_object(k, ix, iy, was_typing && k is .Text)
         return .None
     }
     if ev.mods() & CTRL != 0 {
@@ -191,7 +192,7 @@ pub fn Editor.may_pick(e: Editor, id: u64) -> bool {
     e.doc.now.objects[i].kind == k && !(k is .Pen | .Marker)
 }
 
-priv fn Editor.start_object(mut e: Editor, k: shot.Kind, x: f64, y: f64) {
+priv fn Editor.start_object(mut e: Editor, k: shot.Kind, x: f64, y: f64, pulled: bool) {
     e.sel = .None
     e.doc.checkpoint()
     let st = e.styles[kind_index(k)]
@@ -203,7 +204,7 @@ priv fn Editor.start_object(mut e: Editor, k: shot.Kind, x: f64, y: f64) {
         _ => {}
     }
     let id = e.doc.add(move o)
-    e.drag = .Make { id }
+    e.drag = .Make { id, pulled }
     e.touch()
 }
 
@@ -272,7 +273,7 @@ priv fn Editor.on_motion(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config
             e.drag = .Carry { x: ax, y: ay, moved: true }
             if e.sel is .Some(r) { e.sel = .Some(e.kept_in(shot.Rect { x: std.f64.round(ix - ax), y: std.f64.round(iy - ay), ..r })) }
         }
-        .Make { id } => {
+        .Make { id, .. } => {
             let .Some(i) = e.doc.index_of(id) else { return }
             if e.space { e.doc.now.objects[i].move_by(ix - px, iy - py) }
             else {
@@ -340,11 +341,11 @@ priv fn Editor.on_release(mut e: Editor, ev: Event, f: shot.Font, cfg: Config) {
             e.doc.settle()
             e.touch()
         }
-        .Make { id } => e.finish_object(id, ev.mods() & CTRL != 0, f)
+        .Make { id, pulled } => e.finish_object(id, pulled, ev.mods() & CTRL != 0, f)
     }
 }
 
-priv fn Editor.finish_object(mut e: Editor, id: u64, reversed: bool, f: shot.Font) {
+priv fn Editor.finish_object(mut e: Editor, id: u64, pulled: bool, reversed: bool, f: shot.Font) {
     let .Some(i) = e.doc.index_of(id) else { return }
     let far = std.f64.hypot(e.doc.now.objects[i].x1 - e.doc.now.objects[i].x0, e.doc.now.objects[i].y1 - e.doc.now.objects[i].y0)
     let k = e.doc.now.objects[i].kind
@@ -360,6 +361,12 @@ priv fn Editor.finish_object(mut e: Editor, id: u64, reversed: bool, f: shot.Fon
             e.doc.now.objects[i].y1 += if y0 + by * 1.6 > on.bottom() { -by } else { by }
         }
         .Text => {
+            if far < 6.0 && pulled {
+                e.doc.remove(id)
+                e.doc.settle()
+                e.touch()
+                return
+            }
             if far < 6.0 && e.doc.now.objects[i].style.tail {
                 let size = e.doc.now.objects[i].text_size()
                 e.doc.now.objects[i].x1 += size * 0.3 + 14.0
@@ -690,7 +697,8 @@ priv fn Editor.on_ctrl_key(mut e: Editor, sym: u64, shift: bool, f: shot.Font, m
         'z' => return e.perform(if shift { .Redo } else { .Undo }, f, mut cfg)
         'y' => return e.perform(.Redo, f, mut cfg)
         'c' => {
-            if !shift && e.typing == 0 && e.doc.index_of(e.picked) is .Some(i) {
+            // The picture, whatever is selected. Shift takes just the selected annotation, to paste in the editor.
+            if shift && e.typing == 0 && e.doc.index_of(e.picked) is .Some(i) {
                 // Copying just the mask would leave the unedited picture on the clipboard.
                 if e.doc.now.objects[i].kind is .Blur | .Erase { return .Copy }
                 e.held = .Some(e.doc.now.objects[i].clone())
