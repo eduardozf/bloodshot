@@ -51,8 +51,12 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 add() {
-  printf '%s\n' "$paths" | grep -Fxq "$base/bloodshot-$1/" && return 0
   at="$media.custom-keybinding:$base/bloodshot-$1/"
+  if printf '%s\n' "$paths" | grep -Fxq "$base/bloodshot-$1/"; then
+    # Yours to change, unless the program it runs has gone.
+    now=$(gsettings get "$at" command | tr -d "'\""); command -v "${now%% *}" >/dev/null || gsettings set "$at" command "$bin $3"
+    return 0
+  fi
   gsettings set "$at" name "$2"; gsettings set "$at" command "$bin $3"; gsettings set "$at" binding "$4"
 }
 # Remember each binding once. An empty file means to use GNOME's default.
