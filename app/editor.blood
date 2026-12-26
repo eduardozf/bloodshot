@@ -37,7 +37,8 @@ priv enum Drag {
     /// A slider that begins at `x` and is `w` long.
     Slide { knob: Knob, x: f64, w: f64 }
     Zoom { x: f64, y: f64 }
-    Make { id: u64 }
+    /// Something new. With `pulled`, only a real drag makes it, and a plain click doesn't.
+    Make { id: u64, pulled: bool }
     Move { x: f64, y: f64, part: shot.Part }
     Handle { id: u8 }
 }
@@ -155,7 +156,7 @@ pub fn Editor.scr(e: Editor, x: f64, y: f64) -> (f64, f64) { ((x - e.ox) * e.zoo
 priv fn Editor.margin(e: Editor) -> f64 { if e.doc.now.backdrop is .None { 0.0 } else { std.f64.round(e.doc.now.padding) } }
 
 /// The object that follows the pointer now, or 0.
-priv fn Editor.dragged(e: Editor) -> u64 { match e.drag { .Make { id } => id, .Move { .. } | .Handle { .. } | .Slide { .. } => e.picked, _ => 0 } }
+priv fn Editor.dragged(e: Editor) -> u64 { match e.drag { .Make { id, .. } => id, .Move { .. } | .Handle { .. } | .Slide { .. } => e.picked, _ => 0 } }
 
 /// Renders the document if it changed, and keeps a fitted view fitted.
 pub fn Editor.refresh(mut e: Editor, f: shot.Font, cfg: Config) {

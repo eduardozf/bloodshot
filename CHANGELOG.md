@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## 0.2.1 – 2026-12-26
+
+- Ctrl+C always copies the picture, even with an annotation selected. To copy just that annotation and paste it in the editor, press Ctrl+Shift+C.
+- With the text tool, dragging while you're still typing a text places the next one right away. A plain click still only finishes the one you're typing.
+
 ## 0.2.0 – 2026-12-26
 
 - `bloodshot --diagnose` describes your computer for a bug report: versions, desktop, screens, and which parts and helpers were found. It names no files, windows or settings.

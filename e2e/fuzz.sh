@@ -9,7 +9,7 @@ python3 - ${SEED:-$N} ${ROUNDS:-900} > "$HOME/moves" <<'P'
 import random, sys
 random.seed(int(sys.argv[1])); r = random
 keys = list('atrpbnhoesmvclzqw1234567890') + ['bracketleft','bracketright','braceleft','braceright','Left','Right','Up','Down','shift+Left','shift+Down','ctrl+Right','ctrl+Up','Escape','Return','ctrl+Return','Delete','Tab','shift+Tab','space',
- 'ctrl+z','ctrl+z','ctrl+y','ctrl+shift+z','ctrl+c','ctrl+v','ctrl+d','ctrl+r','ctrl+shift+r','ctrl+0','ctrl+1','ctrl+2','ctrl+equal','ctrl+minus','alt+s','alt+d']
+ 'ctrl+z','ctrl+z','ctrl+y','ctrl+shift+z','ctrl+c','ctrl+shift+c','ctrl+v','ctrl+d','ctrl+r','ctrl+shift+r','ctrl+0','ctrl+1','ctrl+2','ctrl+equal','ctrl+minus','alt+s','alt+d']
 x = y = 400
 for i in range(int(sys.argv[2])):
     k = r.random(); x, y = r.randrange(150, 1130), r.randrange(80, 740)

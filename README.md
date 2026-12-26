@@ -148,8 +148,9 @@ cd bloodshot
 | Scroll while measuring | How different a colour has to be to count as an edge |
 | Tab | Copy the colour under the pointer |
 | Drag, then Enter | Crop |
-| Ctrl+C | Copy the edited picture. If an annotation is selected, copy just that annotation within the editor, except for blur and eraser marks. |
-| Ctrl+Shift+C | Copy the picture even with an annotation selected |
+| Ctrl+C | Copy the edited picture |
+| Ctrl+Shift+C | Copy just the selected annotation, to paste it in the editor with Ctrl+V. With none selected, or a blur or eraser mark, copy the picture. |
+| Ctrl+V | Paste that annotation, or the picture on the clipboard |
 | Ctrl+S | Save |
 | Ctrl+O | Read text or a QR code from the selection or the edited picture |
 | Ctrl+Shift+S | Save the current picture as a new file |
