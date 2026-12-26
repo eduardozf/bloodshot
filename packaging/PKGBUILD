@@ -1,0 +1,16 @@
+# The Arch package. .github/package.sh fills in the version and the checksum.
+pkgname=bloodshot-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Capture, mark up and share screenshots'
+arch=(x86_64)
+url=https://github.com/eduardozf/bloodshot
+license=(MIT OFL-1.1)
+depends=(libx11 libxrandr libxtst dbus pipewire hicolor-icon-theme)
+optdepends=('tesseract: read text' 'zbar: read QR codes' 'curl: upload' 'zenity: file dialogs' 'libpulse: the capture sound' 'grim: capture on Sway and similar')
+provides=(bloodshot)
+conflicts=(bloodshot)
+options=(!strip !debug)
+source=("bloodshot-$pkgver.tar.gz::$url/releases/download/v$pkgver/bloodshot-linux-x86_64.tar.gz")
+sha256sums=(@SHA256@)
+package() { bloodshot-linux-x86_64/packaging/tree.sh "$pkgdir"; }

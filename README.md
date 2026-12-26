@@ -104,6 +104,20 @@ It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that op
 `./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
 <details>
+<summary><b>As a package, for everyone on the computer</b></summary>
+
+From version 0.2.0 on, [releases](https://github.com/eduardozf/bloodshot/releases) also have a package for Debian and Ubuntu. Take out an installation in `~/.local` first, with `./install.sh --remove`.
+
+```sh
+sudo apt install ./bloodshot_amd64.deb
+bloodshot-setup --autostart     # GNOME's Print key and extension, and starting at login
+```
+
+Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes. For Arch, releases have a `PKGBUILD`: run `makepkg -si` next to it.
+
+</details>
+
+<details>
 <summary><b>Build it yourself</b></summary>
 
 With [Blood 0.0.22](https://github.com/anomalyco/blood/releases) on your `PATH`:

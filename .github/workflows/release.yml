@@ -34,9 +34,14 @@ jobs:
           awk -v v="$v" '/^## /{on=($2==v);next} on' CHANGELOG.md > notes.md
           grep -q . notes.md
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with: { subject-path: build/bloodshot-linux-x86_64.tar.gz }
+        with:
+          subject-path: |
+            build/bloodshot-linux-x86_64.tar.gz
+            build/bloodshot_amd64.deb
+            build/PKGBUILD
       - run: >-
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Bloodshot ${GITHUB_REF_NAME#v}" --notes-file notes.md
           build/bloodshot-linux-x86_64.tar.gz build/bloodshot-linux-x86_64.tar.gz.sha256
+          build/bloodshot_amd64.deb build/PKGBUILD
         env:
           GH_TOKEN: ${{ github.token }}
