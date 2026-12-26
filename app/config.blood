@@ -130,6 +130,25 @@ pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
     move c
 }
 
+/// Takes over the upload secret from the file, if another copy of the program, on another display,
+/// has changed it since `was` was read or written and this one hasn't. If both have, this one's
+/// counts, and the other is to be taken out of the keyring.
+pub fn Config.heed_file(mut c: Config, was: str, text: str) {
+    let old = Config.defaults("")
+    old.apply(was)
+    let now = Config.defaults("")
+    now.apply(text)
+    let at = setting_index(.SecretKey)
+    if now.kept == old.kept && now.texts[at] == old.texts[at] { return }
+    if c.kept == old.kept && c.texts[at] == old.texts[at] {
+        c.kept = now.kept.clone()
+        c.left = now.left.clone()
+        c.texts[at] = now.texts[at].clone()
+    } else if !now.kept.is_empty() && now.kept != old.kept && now.kept != c.kept && !" ${c.left} ".contains(" ${now.kept} ") {
+        c.left = "${c.left} ${now.kept}".trim().clone()
+    }
+}
+
 /// Writes a file only its owner can read: the config holds upload keys.
 pub fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let tmp = "$path.new"
@@ -176,6 +195,24 @@ test "a secret in the keyring is enough to upload, and one being typed isn't use
     let b = Config.defaults("/home/x")
     b.apply(a.dump())
     assert b.kept == "abc" && b.left == "d ef" && b.can_upload() && b.shown(.SecretKey).is_empty()
+}
+
+test "a secret another copy of the program has changed isn't undone" {
+    let was = Config.defaults("")
+    was.kept = "old"
+    let file = Config.defaults("")
+    file.kept = "new"
+    let mine = Config.defaults("")
+    mine.apply(was.dump())
+    mine.count = 7
+    mine.heed_file(was.dump(), file.dump())
+    assert mine.kept == "new" && mine.left == "" && mine.count == 7
+    mine.kept = "mine"
+    mine.heed_file(was.dump(), file.dump())
+    mine.heed_file(was.dump(), file.dump())
+    assert mine.kept == "mine" && mine.left == "new"
+    mine.heed_file(was.dump(), was.dump())
+    assert mine.kept == "mine"
 }
 
 test "copying closes the capture unless told otherwise" {

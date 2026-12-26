@@ -1019,6 +1019,7 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
 priv fn App.heed_typed(mut a: App) needs { Desktop } {
     if !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey) { return }
     let .Some(secret) = std.mem.take(mut a.cfg.typed) else { return }
+    a.heed_file()
     if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
         let names = split_names(a.cfg.left)
@@ -1069,6 +1070,7 @@ priv fn join_names(names: Vec<str>) -> str {
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
 priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
+    a.heed_file()
     if !a.cfg.can_upload() { a.say("Fill in the bucket and its keys first", "", .None); return .None }
     if !a.cfg.kept.is_empty() {
         let found = kept_secret(a.cfg.kept)
@@ -1592,12 +1594,20 @@ priv fn App.dropped(mut a: App, ev: Event) -> bool needs { Desktop } {
     true
 }
 
+/// Another copy of the program may run on another display, with the same settings.
+priv fn App.heed_file(mut a: App) needs { Desktop } {
+    let text = std.sys.Fs.read_text("${config_dir()}/config") ?? ""
+    if !text.is_empty() { a.cfg.heed_file(a.saved, text) }
+}
+
 /// Writes the settings if they've changed, and answers whether the file has them.
 priv fn App.write_settings(mut a: App) -> bool needs { Desktop } {
     let dump = a.cfg.dump()
     if dump == a.unsaved { return false }
     a.unsaved = ""
     if dump == a.saved { return true }
+    a.heed_file()
+    dump = a.cfg.dump()
     if a.cfg.save() { a.saved = move dump; return true }
     a.say("Couldn't save the settings", "", .None)
     a.unsaved = move dump
@@ -1705,7 +1715,8 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 pub fn App.close(move a: App) needs { Desktop } {
     a.settings = []
     a.heed_typed()
-    if a.cfg.dump() != a.saved { let _ = a.cfg.save() }
+    a.unsaved = ""
+    let _ = a.write_settings()
     a.close_editor()
     while !a.overlay.is_empty() {
         let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => break }

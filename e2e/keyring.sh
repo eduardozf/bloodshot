@@ -77,6 +77,13 @@ stop; export XDG_CONFIG_HOME="$HOME/bin/..//.config/"; start; upload; check "how
 chmod 500 "$(dirname "$conf")"; settings; xdotool type three; xdotool key Escape; sleep 0.5
 kill -9 "$app"; wait "$app" 2>/dev/null; chmod 700 "$(dirname "$conf")"
 start; upload; check "a crash before the settings are written loses no key" wait_for used one
+# Another copy, on another display, that read the settings before this one replaces the key.
+Xvfb :31 -screen 0 1280x800x24 -noreset >/dev/null 2>&1 & X31=$!
+wait_for env DISPLAY=:31 xdpyinfo >/dev/null 2>&1; DISPLAY=:31 "$BIN" & second=$!; sleep 0.7
+before=$(cat "$conf"); settings; xdotool type four; xdotool key Escape; wait_for test "$before" != "$(cat "$conf")"; sleep 0.3
+(export DISPLAY=:31; settings; click $((X+400)) $((Y+314)); xdotool type pics.example; xdotool key Escape; sleep 0.5; "$BIN" quit); wait "$second"
+says "s3-public-url = pics.example" || bad "the other copy's own change: $(grep s3 "$conf")"
+stop; kill $X31; start; upload; check "another copy that saves its settings doesn't bring back the earlier key" wait_for used four
 stop; kill $K; wait $K 2>/dev/null
 
 # From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.
