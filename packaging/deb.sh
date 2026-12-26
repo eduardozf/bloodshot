@@ -10,7 +10,7 @@ cat > "$root/DEBIAN/control" <<C
 Package: bloodshot
 Version: $2
 Architecture: amd64
-Maintainer: Bloodshot <https://github.com/eduardozf/bloodshot/issues>
+Maintainer: eduardozf <42107537+eduardozf@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= 2.35), libx11-6, libxrandr2, libxtst6, libdbus-1-3
 Recommends: libpipewire-0.3-0t64 | libpipewire-0.3-0, tesseract-ocr, zbar-tools, curl, zenity, pulseaudio-utils

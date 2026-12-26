@@ -21,7 +21,9 @@ else
   files=$(pacman -Qlq bloodshot-bin); remove="pacman -R --noconfirm bloodshot-bin"
 fi
 ok "it installs, and says its version"
-code=0; bloodshot-frame || code=$?; [ $code = 2 ] || [ $code = 127 ]
+# The package only recommends PipeWire on Debian, whose newer versions have another name for it.
+if command -v apt-get >/dev/null; then apt-get install -qy --no-install-recommends libpipewire-0.3-0t64 || apt-get install -qy --no-install-recommends libpipewire-0.3-0; fi
+code=0; bloodshot-frame || code=$?; [ $code = 2 ]
 desktop-file-validate /usr/share/applications/bloodshot.desktop
 code=0; runuser -u tester -- xvfb-run -a timeout 3 bloodshot || code=$?; [ $code = 124 ]
 ok "it starts"
@@ -31,21 +33,55 @@ printf '#!/bin/sh\necho GNOME Shell 48.1\n' > /usr/local/bin/gnome-shell; chmod 
 cat > /in/user.sh <<'U'
 set -eux
 export GSETTINGS_BACKEND=keyfile
-shell=org.gnome.shell; keys=org.gnome.settings-daemon.plugins.media-keys
-state() { gsettings get $shell enabled-extensions; gsettings get $keys custom-keybindings; gsettings get $shell.keybindings screenshot; gsettings get $shell.keybindings show-screenshot-ui; }
-gsettings set $shell enabled-extensions "['mine@me']"
+shell=org.gnome.shell; media=org.gnome.settings-daemon.plugins.media-keys; auto=~/.config/autostart/bloodshot.desktop
+at=/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings
+state() { gsettings get $shell enabled-extensions; gsettings get $media custom-keybindings; gsettings get $shell.keybindings screenshot; gsettings get $shell.keybindings show-screenshot-ui; cat $auto 2>/dev/null || true; }
+same() { [ "$(state)" = "$before" ]; }
+refuses() { if PATH="$1" bloodshot-setup "$2"; then exit 1; fi; same; }
+
+# Someone's own shortcut and extensions, which all of this has to leave alone.
+gsettings set $shell enabled-extensions "['mine@me', 'other@me']"
+gsettings set $media custom-keybindings "['$at/mine/']"
+gsettings set $media.custom-keybinding:$at/mine/ command 'my program'
 before=$(state)
+bloodshot-setup --remove; same
 bloodshot-setup --autostart; bloodshot-setup
-[ "$(gsettings get $shell enabled-extensions)" = "['mine@me', 'bloodshot@bloodshot']" ]
-[ "$(gsettings get $keys.custom-keybinding:/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/bloodshot-area/ command)" = "'/usr/bin/bloodshot area'" ]
+[ "$(gsettings get $shell enabled-extensions)" = "['mine@me', 'other@me', 'bloodshot@bloodshot']" ]
+[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '$at/bloodshot-area/', '$at/bloodshot-screen/']" ]
+[ "$(gsettings get $media.custom-keybinding:$at/bloodshot-area/ command)" = "'/usr/bin/bloodshot area'" ]
 [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
-grep -x 'Exec=bloodshot' ~/.config/autostart/bloodshot.desktop
+grep -x 'Exec=bloodshot' $auto; desktop-file-validate $auto
+
+# With gsettings gone or failing, nothing changes.
+mkdir ~/bin; real=$(command -v gsettings); before=$(state)
+fake() { printf '#!/bin/sh\ncase "$*" in %s) exit 1 ;; esac\nexec %s "$@"\n' "$1" "$real" > ~/bin/gsettings; chmod +x ~/bin/gsettings; }
+for broken in '"get org.gnome.shell enabled-extensions"' '"list-schemas"' '"get "*custom-keybindings'; do
+  fake "$broken"; refuses ~/bin:$PATH --remove; refuses ~/bin:$PATH --autostart
+done
+mkdir ~/none; for t in /usr/bin/*; do ln -s "$t" ~/none/; done; rm ~/none/gsettings
+refuses ~/none --remove
 bloodshot-setup --remove; bloodshot-setup --remove
-[ "$(state)" = "$before" ]; [ ! -e ~/.config/autostart/bloodshot.desktop ]
+gsettings get $shell enabled-extensions | grep -Fx "['mine@me', 'other@me']"; [ ! -e $auto ]
+
+# Shortcuts that don't work out leave no autostart behind, and one that was there stays.
+before=$(state); fake '"set "*bloodshot-area*'
+PATH=~/bin:$PATH bloodshot-setup --autostart && exit 1; [ ! -e $auto ]; bloodshot-setup --remove; same
+printf '[Desktop Entry]\nType=Application\nName=Mine\nExec=bloodshot area\n' > $auto; before=$(state)
+bloodshot-setup --autostart; grep -x Name=Mine $auto; bloodshot-setup --remove; same
+
+# An installation in ~/.local keeps its settings. Its shortcuts are taken over once it has gone.
+mkdir -p ~/.local/bin; install -m 755 /usr/bin/bloodshot ~/.local/bin/; /usr/share/bloodshot/shortcuts.sh; before=$(state)
+refuses "$PATH" --remove; refuses "$PATH" --autostart
+gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'$HOME/.local/bin/bloodshot area'"
+rm ~/.local/bin/bloodshot; bloodshot-setup
+gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'/usr/bin/bloodshot area'"
+bloodshot-setup --remove
+[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/']" ]; [ "$(gsettings get $media.custom-keybinding:$at/mine/ command)" = "'my program'" ]
 if bloodshot-setup --nonsense; then exit 1; fi
+echo "user done"
 U
-runuser -u tester -- env HOME=/home/tester dbus-run-session -- sh /in/user.sh
-ok "bloodshot-setup sets up GNOME, and undoes it"
+runuser -u tester -- env HOME=/home/tester dbus-run-session -- sh /in/user.sh | tee /in/user.log; grep -qx "user done" /in/user.log
+ok "bloodshot-setup sets up GNOME and undoes it, and leaves alone what isn't its own"
 $remove
 for f in $files; do case $f in */) ;; *bloodshot*) [ ! -e "$f" ] || { echo "left behind: $f"; exit 1; } ;; esac; done
 ok "and nothing is left when it's removed"
