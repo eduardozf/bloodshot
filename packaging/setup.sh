@@ -53,8 +53,7 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 if [ -n "$gnome" ]; then
-  BIN=/usr/bin/bloodshot ./shortcuts.sh >/dev/null
-  echo "Print captures an area and Shift+Print the screen. Undo with: bloodshot-setup --remove"
+  BIN=/usr/bin/bloodshot UNDO=bloodshot-setup ./shortcuts.sh
   # The extension only loads on the versions it knows.
   version=$(gnome-shell --version 2>/dev/null | sed 's/[^0-9]*\([0-9]*\).*/\1/')
   if [ -n "$version" ] && grep -q "\"shell-version\".*\"$version\"" "../gnome-shell/extensions/$ext/metadata.json"; then

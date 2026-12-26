@@ -92,8 +92,21 @@ done
 # On another key it isn't in the way of GNOME's. Other options for Bloodshot are still ours.
 gsettings set $area binding '<Super>p'; bloodshot-setup --remove
 [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ "$(gsettings get $area command)" = "$before" ]
-gsettings set $area binding Print; gsettings set $area command '/usr/bin/bloodshot grab/area?then=copy'; bloodshot-setup --remove
+gsettings set $area binding Print; gsettings set $area command "'\"/usr/bin/bloodshot\" \"grab/area?then=copy\"'"; bloodshot-setup --remove
 [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/']" ]
+# What was switched off before stays off, however often it's removed.
+gsettings set $shell.keybindings show-screenshot-ui '[]'; bloodshot-setup
+gsettings set $area command firefox; gsettings set $area binding '<Super>p'; bloodshot-setup | grep -x 'Super+p runs a command of yours, and stays that way.'
+bloodshot-setup --remove; bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
+# A key is GNOME's again unless a shortcut that stays is on that very key.
+gsettings reset $shell.keybindings show-screenshot-ui; gsettings reset $shell.keybindings screenshot; bloodshot-setup
+gsettings set $shell.keybindings show-screenshot-ui '[]'; printf '' > ~/.config/bloodshot/gnome-shortcuts/show-screenshot-ui
+gsettings set $area binding '<Shift>Print'; bloodshot-setup --remove
+[ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ "$(gsettings get $shell.keybindings screenshot)" = "@as []" ]
+# A setup that fails only takes back its own part. The other shortcut and its options stay.
+gsettings set $area binding '<Super>w'; gsettings set $area command '/usr/bin/bloodshot window'; before=$(state)
+fake '"set "*bloodshot-screen*'; refuses ~/bin:$PATH --autostart; [ "$(gsettings get $area command)" = "'/usr/bin/bloodshot window'" ]
+bloodshot-setup --remove; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
 # Our shortcuts taken out by hand, and a new one for GNOME's: that's the one to give back.
 gsettings reset $shell.keybindings screenshot; bloodshot-setup
 gsettings set $media custom-keybindings "['$at/mine/', '/org/my shortcut/']"; gsettings set $shell.keybindings screenshot "['<Super>m']"
