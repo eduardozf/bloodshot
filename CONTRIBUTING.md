@@ -29,7 +29,7 @@ STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot sh e2e/gnome.sh  
 
 CI runs the unit tests, `e2e/run.sh` and the main GNOME checks on every pull request. There are more of those, `e2e/gnome_*.py`, so run the ones that cover what you change. `e2e/gnome_container.sh` runs them in Docker, for example `e2e/gnome_container.sh ubuntu:24.04 text ruler`. `freeze`, `live`, `quick` and `tools` count on a quicker screen than a container has, so run those with `e2e/gnome.sh` on a desktop.
 
-Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container.
+Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container. `e2e/packages.sh` installs, sets up and removes the `.deb` on Ubuntu and the Arch package, in Docker too. What goes where in a package is in `packaging/tree.sh`.
 
 Blood is a young language and this pins version 0.0.22. Expect to adjust the code for newer ones.
 
@@ -51,4 +51,6 @@ Wayland hides other programs' windows, so only X11 windows can be picked, and ke
 
 ## Making a release
 
-Change `VERSION` in `app/main.blood`, describe it in `CHANGELOG.md`, and push a tag such as `v0.2.0`. The release workflow runs all of CI on that tag, and only then builds the package and publishes it.
+Change `VERSION` in `app/main.blood`, describe it in `CHANGELOG.md`, and push a tag such as `v0.2.0`. The release workflow runs all of CI on that tag, and only then builds the packages and publishes them.
+
+For the [AUR](https://aur.archlinux.org), take the `PKGBUILD` from the release, run `makepkg --printsrcinfo > .SRCINFO` next to it, and push both to the `bloodshot-bin` repository there.

@@ -34,6 +34,8 @@ jobs:
         run: e2e/install.sh
       - name: Run the packaged binaries on Ubuntu 22.04
         run: e2e/ubuntu.sh
+      - name: Install, set up and remove the packages on Ubuntu and Arch
+        run: e2e/packages.sh
 
   desktop:
     name: The real program on X11 and Sway

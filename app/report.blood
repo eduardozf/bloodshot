@@ -24,7 +24,7 @@ pub fn report() needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
     row("frame helper", if frame_helper() is .Some(_) { "installed" } else { "not installed" })
     if desktop.contains("GNOME") {
         row("GNOME Shell", version_in(output_of("gnome-shell", "--version")))
-        row("extension", if can_hold() { "on" } else if has_extension() { "installed, but doesn't answer" } else { "not installed" })
+        row("extension", if can_hold() { "on" } else if has_extension() || (std.sys.Fs.exists("/usr/share/gnome-shell/extensions/bloodshot@bloodshot/extension.js") ?? false) { "installed, but doesn't answer" } else { "not installed" })
     }
     row("portal", match portal_offers() { .Some(true) => "offers screenshots", .Some(false) => "offers no screenshots", .None => "doesn't answer" })
     let .Some(d) = Xlib.open_display(.None) else { row("screens", "can't be reached"); return }

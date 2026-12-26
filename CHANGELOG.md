@@ -8,6 +8,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 - Open menus and panels can be captured on GNOME 47 to 51 too, not just 46. Run `install.sh` again, then log out and in once.
 - Capturing the active window no longer fails on GNOME 47 and newer when that's a Wayland window. It lets you pick, as on GNOME 46.
 - The secret key for uploads is kept in your desktop's keyring instead of the settings file. One that's in the file already moves at your next upload. If there is no keyring, or you turn down its password prompt, the key stays in the settings file. If you go back to an older version, type the key again.
+- Packages: `bloodshot_amd64.deb` for Debian 12, Ubuntu 22.04 and newer, and a `PKGBUILD` for Arch. After installing one, `bloodshot-setup` puts Bloodshot on GNOME's Print key.
+- Setting up the GNOME shortcuts leaves Print or Shift+Print alone when another shortcut of yours is on it.
 - `install.sh --remove` keeps Bloodshot if it can't give your GNOME shortcuts back. Where `gsettings` is missing altogether, `--remove --force` removes it anyway.
 
 ## 0.1.1 – 2026-12-25
