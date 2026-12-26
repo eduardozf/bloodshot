@@ -137,7 +137,7 @@ export default class Bloodshot extends Extension {
         // A program's open menu takes the next click for itself, wherever that lands. Submenus close
         // one by one.
         for (let i = 0; i < 6 && this._menuOpen(); i++) {
-            this._keyboard ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+            this._keyboard ??= (Clutter.get_default_backend?.() ?? global.stage.get_context().get_backend()).get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
             this._keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
             this._keyboard.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
             for (let ms = 0; ms < 60 && this._menuOpen(); ms += 5)

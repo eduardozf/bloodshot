@@ -10,7 +10,7 @@ self=$(cd "$(dirname "$0")" && pwd)/gnome_container.sh; cd "$(dirname "$self")/.
 
 # One of them, in a container of its own.
 if [ "$1" = --part ]; then
-  image=$2; part=$3; log=build/gnome-$part.log; name=bloodshot-gnome-$$
+  image=$2; part=$3; log=build/gnome-$part-${image##*:}.log; name=bloodshot-gnome-$$
   still=${STILL:-}; [ "$part" != still ] || still=1
   # Everything goes in through a pipe, since not every Docker can see every folder. It takes a
   # privileged container for bwrap and the portal's FUSE mount to work in it.
