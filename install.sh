@@ -106,7 +106,8 @@ fi
 
 # Lets GNOME freeze the screen for a capture, and pass on the shortcuts while a menu is open.
 new=
-if command -v gnome-shell >/dev/null && gnome-shell --version | grep -q "Shell 46"; then
+version=$(gnome-shell --version 2>/dev/null | sed 's/[^0-9]*\([0-9]*\).*/\1/')
+if [ -n "$version" ] && grep -q "\"shell-version\".*\"$version\"" gnome/metadata.json; then
   at=$data/gnome-shell/extensions/$ext
   [ -d "$at" ] && cmp -s gnome/extension.js "$at/extension.js" || new=1
   mkdir -p "$at"; install -m 644 gnome/extension.js gnome/metadata.json "$at/"

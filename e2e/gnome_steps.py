@@ -16,8 +16,10 @@ V = 47
 move(600, 400); button(True); button(False); time.sleep(0.3)
 key(X); time.sleep(0.5)  # the first key only makes GNOME notice the keyboard
 for n, cmd, want in ((1, "grab/fullscreen?then=copy", "picture 1920 1080"),):
-    run(cmd); time.sleep(1.5); key(X); key(V)
-    ok(until(lambda: want in heard("bs.red"), 4), "a native app can paste a capture", heard("bs.red"))
+    run(cmd); time.sleep(1.5)
+    # GNOME 51 only gives a window its first keyboard with a click.
+    def paste(): button(True); button(False); key(X); key(V); time.sleep(0.3); return want in heard("bs.red")
+    ok(until(paste, 4), "a native app can paste a capture", heard("bs.red"))
 before = heard("bs.red")
 run("grab/area?then=save"); time.sleep(1.2); look("g2")
 key(X); key(ESC); time.sleep(0.4)
@@ -42,7 +44,7 @@ for x, y in ((400, 950), (2500, 950)):  # the empty desktop, on either screen
 
 ok("bloodshot" in get(MEDIA, "custom-keybindings") and "/org/mine/" in get(MEDIA, "custom-keybindings"), "other custom shortcuts are kept", get(MEDIA, "custom-keybindings"))
 before = shots(); key(PRINT); time.sleep(1.5); look("g10")
-drag(2100, 100, 300, 200); time.sleep(1.2); a = look("g11"); ok(a and pixel(a, 2150, 150) == pixel(base, 2150, 150), "Print, drag: done")
+drag(2100, 100, 300, 200); time.sleep(1.2); a = look("g11"); ok(a and same(pixel(a, 2150, 150), pixel(base, 2150, 150)), "Print, drag: done", (pixel(a, 2150, 150), pixel(base, 2150, 150)))
 move(2900, 500); key(SHIFT, PRINT); time.sleep(1.8); look("g12")
 subprocess.run([KEYS, "--remove"], check=True)
 ok(get(MEDIA, "custom-keybindings") == "['/org/mine/']" and "Print" in get("org.gnome.shell.keybindings", "show-screenshot-ui") and "Print" in get("org.gnome.shell.keybindings", "screenshot"), "--remove puts GNOME's keys back", get(MEDIA, "custom-keybindings"))
