@@ -5,6 +5,8 @@ pub struct Config {
     pub flags: Vec<bool>
     pub texts: Vec<str>
     pub keys: Vec<str>
+    /// The upload secret is in the keyring, and not among `texts`.
+    pub kept: bool = false
     pub to_thumb: bool = false
     pub esc: u8 = 0
     /// 0 picks PNG or JPEG by content, 1 is PNG, 2 is JPEG, 3 is WebP.
@@ -48,7 +50,13 @@ pub fn setting_index(s: Setting) -> u64 {
 
 pub fn Config.on(c: Config, f: Flag) -> bool { c.flags[flag_index(f)] }
 pub fn Config.text(c: Config, s: Setting) -> view str from { c } { c.texts[setting_index(s)] }
-pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && !c.text(.SecretKey).is_empty() }
+pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && (c.kept || !c.text(.SecretKey).is_empty()) }
+
+/// Changes a text as it's typed. A new secret takes the place of the one in the keyring.
+pub fn Config.set(mut c: Config, s: Setting, v: str) {
+    if s is .SecretKey { c.kept = false }
+    c.texts[setting_index(s)] = v.clone()
+}
 
 pub fn Config.defaults(home: str) -> Config {
     Config {
@@ -71,6 +79,7 @@ pub fn Config.apply(mut c: Config, text: str) {
         for i in 0..9u64 { if SETTINGS[i].key() == k { c.texts[i] = v.clone() } }
         for i in 0..11u64 { if k == "key-${BINDABLE[i].key()}" { c.keys[i] = v.clone() } }
         match k {
+            "s3-secret-in-keyring" => c.kept = v == "yes"
             "after-area" => c.to_thumb = v == "thumbnail"
             "escape" => c.esc = small(v, 3)
             "format" => c.format = small(v, 3)
@@ -91,6 +100,7 @@ pub fn Config.dump(c: Config) -> str {
     for i in 0..14u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
     for i in 0..9u64 { out.push("${SETTINGS[i].key()} = ${c.texts[i].replace("\n", " ")}\n") }
     for i in 0..11u64 { out.push("key-${BINDABLE[i].key()} = ${c.keys[i]}\n") }
+    out.push("s3-secret-in-keyring = ${if c.kept { "yes" } else { "no" }}\n")
     out.push("after-area = ${if c.to_thumb { "thumbnail" } else { "editor" }}\n")
     out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
     out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")
@@ -142,6 +152,19 @@ test "settings survive a round trip" {
     b.apply(a.dump())
     assert b.dump() == a.dump()
     assert b.text(.Template) == "Shot {n} = {w}"
+}
+
+test "a secret in the keyring is enough to upload, until another is typed" {
+    let a = Config.defaults("/home/x")
+    a.set(.Bucket, "pics")
+    a.set(.AccessKey, "AK")
+    assert !a.can_upload()
+    a.kept = true
+    let b = Config.defaults("/home/x")
+    b.apply(a.dump())
+    assert b.kept && b.can_upload()
+    b.set(.SecretKey, "")
+    assert !b.kept && !b.can_upload()
 }
 
 test "copying closes the capture unless told otherwise" {

@@ -1,0 +1,117 @@
+#!/bin/sh
+# The upload key in the keyring: with GNOME's own daemon, with a stand-in that's locked, and with none.
+if [ "${1:-}" != --bus ]; then
+  # A bus, a home and a runtime folder of its own keep this away from the real keyring.
+  T=$(mktemp -d /tmp/bs-keyring.XXXXXX); mkdir -m 700 "$T/run"
+  XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" dbus-run-session -- sh "$0" --bus; code=$?
+  rm -rf "$T"; exit $code
+fi
+N=30; OWN_BUS=$DBUS_SESSION_BUS_ADDRESS; . "$(dirname "$0")/desktop.sh"
+conf="$HOME/.config/bloodshot/config"; mkdir -p "$(dirname "$conf")" "$HOME/bin"
+# Stands in for curl, and notes the key it was given.
+cat > "$HOME/bin/curl" <<'SH'
+#!/bin/sh
+sed -n 's/^user = "AK:\(.*\)"$/\1/p' > "$HOME/used.new"; mv "$HOME/used.new" "$HOME/used"
+SH
+chmod +x "$HOME/bin/curl"
+convert -size 320x200 xc:orange "$HOME/a.png"
+# Prints the secret the keyring has, asked the way any other program would.
+cat > "$HOME/peek.py" <<'P'
+import dbus
+bus = dbus.SessionBus(); at = lambda p, i: dbus.Interface(bus.get_object('org.freedesktop.secrets', p), 'org.freedesktop.Secret.' + i)
+service = at('/org/freedesktop/secrets', 'Service')
+session = service.OpenSession('plain', '')[1]
+for item in service.SearchItems({'application': 'bloodshot'})[0]:
+    print(bytes(at(item, 'Item').GetSecret(session)[2]).decode())
+P
+start() { rm -f "$HOME/used"; PATH="$HOME/bin:$PATH" "$BIN" "$HOME/a.png" & app=$!; W=$(window Bloodshot) || bad "opening a picture"; }
+stop() { "$BIN" quit; wait "$app"; }
+used() { [ "$(cat "$HOME/used" 2>/dev/null)" = "$1" ]; }
+upload() { rm -f "$HOME/used"; xdotool windowfocus "$W" key F2; }
+says() { grep -qx "$1" "$conf"; }
+holds() { [ "$(python3 "$HOME/peek.py")" = "$1" ]; }
+absent() { ! grep -q "$1" "$conf"; }
+settings() { "$BIN" uploads; S=$(window "Bloodshot settings"); place "$S"; xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); }
+fresh() { printf 's3-bucket = pics\ns3-access-key = AK\ns3-secret-key = %s\n' "$1" > "$conf"; }
+
+printf 'pass' | gnome-keyring-daemon --foreground --unlock --components=secrets >/dev/null 2>&1 & K=$!
+wait_for holds "" 2>/dev/null || bad "the keyring didn't start"
+fresh 'old/key "é"'
+start; sleep 0.5
+says 's3-secret-key = old/key "é"' && ok "starting up leaves the keyring alone" || bad "moved without being asked"
+upload; check "an upload works" wait_for used 'old/key \"é\"'
+check "and moves the key out of the settings" wait_for absent old/key
+check "into the keyring" holds 'old/key "é"'
+stop; start; upload; check "the next start finds it there" wait_for used 'old/key \"é\"'
+
+settings; xdotool type newkey; sleep 0.3
+absent new && holds 'old/key "é"' && ok "a half-typed key goes nowhere" || bad "half-typed key"
+snap keyring-typing; xdotool key Escape
+check "a new key replaces it" wait_for holds newkey
+snap keyring-kept; check "and stays out of the settings" absent newkey
+check "which say where it is" says 's3-secret-in-keyring = yes'
+xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); xdotool type last
+"$BIN" quit; wait "$app"; check "quitting while typing keeps the key" holds last
+start; settings; xdotool key ctrl+a Escape
+check "clearing it takes it out of the keyring" wait_for holds ""
+says 's3-secret-in-keyring = no' && says 's3-secret-key = ' && ok "and out of the settings" || bad "settings after clearing: $(grep secret "$conf")"
+stop; kill $K; wait $K 2>/dev/null
+
+# From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.
+cat > "$HOME/locked.py" <<'P'
+import os, sys, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True); bus = dbus.SessionBus()
+S = 'org.freedesktop.Secret.'; ROOT = '/org/freedesktop/secrets'; NONE = dbus.ObjectPath('/')
+name = dbus.service.BusName('org.freedesktop.secrets', bus, replace_existing=True, do_not_queue=True)
+kept, locked = [], True
+class Item(dbus.service.Object):
+    @dbus.service.method(S + 'Item', in_signature='o', out_signature='(oayays)')
+    def GetSecret(self, session): return (session, b'', kept[0], 'text/plain')
+class Prompt(dbus.service.Object):
+    @dbus.service.method(S + 'Prompt', in_signature='s')
+    def Prompt(self, window): GLib.timeout_add(300, self.answer)
+    def answer(self):
+        global locked
+        no = os.path.exists(os.environ['HOME'] + '/refuse'); locked = no
+        open(os.environ['HOME'] + '/asked', 'a').write('x'); self.Completed(no, dbus.Array([], signature='o', variant_level=1))
+    @dbus.service.signal(S + 'Prompt', signature='bv')
+    def Completed(self, dismissed, result): pass
+class Shelf(dbus.service.Object):
+    @dbus.service.method(S + 'Collection', in_signature='a{sv}(oayays)b', out_signature='oo')
+    def CreateItem(self, props, secret, replace):
+        if locked: raise dbus.DBusException('locked', name=S + 'Error.IsLocked')
+        kept[:] = [dbus.ByteArray(bytes(secret[2]))]; return (dbus.ObjectPath(ROOT + '/item'), NONE)
+class Service(dbus.service.Object):
+    @dbus.service.method(S + 'Service', in_signature='sv', out_signature='vo')
+    def OpenSession(self, how, x): return ('', dbus.ObjectPath(ROOT + '/session'))
+    @dbus.service.method(S + 'Service', in_signature='s', out_signature='o')
+    def ReadAlias(self, name): return dbus.ObjectPath(ROOT + '/shelf')
+    @dbus.service.method(S + 'Service', in_signature='ao', out_signature='aoo')
+    def Unlock(self, what): return ([], dbus.ObjectPath(ROOT + '/prompt')) if locked else (what, NONE)
+    @dbus.service.method(S + 'Service', in_signature='a{ss}', out_signature='aoao')
+    def SearchItems(self, about):
+        it = [dbus.ObjectPath(ROOT + '/item')] if kept else []
+        return ([], it) if locked else (it, [])
+for c, p in (Service, ''), (Shelf, '/shelf'), (Item, '/item'), (Prompt, '/prompt'): c(bus, ROOT + p)
+print('ready', flush=True); GLib.MainLoop().run()
+P
+locked() { : > "$HOME/ready"; python3 "$HOME/locked.py" > "$HOME/ready" 2> "$HOME/locked.log" & K=$!; wait_for grep -q ready "$HOME/ready" || bad "the stand-in: $(cat "$HOME/locked.log")"; }
+locked; fresh first; start; upload
+check "a locked keyring asks, and then takes the key" wait_for absent first
+used first && ok "and the upload goes on" || wait_for used first || bad "upload after unlocking"
+[ "$(cat "$HOME/asked")" = x ] && ok "it asks once" || bad "asked $(cat "$HOME/asked")"
+stop; kill $K; wait $K 2>/dev/null
+rm -f "$HOME/asked"; touch "$HOME/refuse"; locked; fresh second; start; upload
+check "an upload works though the prompt is turned down" wait_for used second
+check "and the key stays in the settings" says "s3-secret-key = second"
+upload; wait_for used second; [ "$(cat "$HOME/asked")" = x ] && ok "without asking at every upload" || bad "asked $(cat "$HOME/asked")"
+stop; kill $K; wait $K 2>/dev/null
+
+# No keyring at all.
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
+fresh ""; start; settings; xdotool type plain; xdotool key Escape
+check "without a keyring the key goes to the settings" wait_for says "s3-secret-key = plain"
+snap keyring-none; [ "$(stat -c %a "$conf")" = 600 ] && ok "which only you can read" || bad "settings mode"
+upload; check "and uploads work" wait_for used plain
+stop; exit $FAILS

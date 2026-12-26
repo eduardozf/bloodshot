@@ -1,0 +1,300 @@
+namespace bloodshot
+
+// The upload key's place in the desktop's keyring: GNOME Keyring, KWallet, KeePassXC and others
+// all answer to org.freedesktop.secrets.
+
+shareable extern service Vault {
+    fn open(kind: i32, error: u64) -> Option<BusConn> = "dbus_bus_get_private";
+    fn hang_up(c: BusConn) = "dbus_connection_close";
+    fn unref(c: BusConn) = "dbus_connection_unref";
+    fn ask(c: BusConn, m: BusMessage, ms: i32, error: u64) -> Option<BusMessage> = "dbus_connection_send_with_reply_and_block";
+    fn append_number(@ptr mut it: [u8], kind: i32, mut value: u32) -> u32 = "dbus_message_iter_append_basic";
+}
+
+priv const SECRETS: str = "org.freedesktop.secrets"
+priv const SERVICE: str = "org.freedesktop.Secret.Service"
+priv const HOME: str = "/org/freedesktop/secrets"
+/// What our one item is found by.
+priv const MARKS: Vec<(str, str)> = [("xdg:schema", "io.bloodshot.Upload"), ("application", "bloodshot")]
+/// How long the desktop may show its own password prompt.
+priv const PATIENCE: u64 = 60_000_000_000
+
+/// A connection of its own, since waiting for a prompt drops every other message on it. The
+/// keyring forgets the session once it's closed.
+priv struct Keyring { c: BusConn, session: str }
+
+/// Keeps the secret, in place of an earlier one, and answers whether it can be read back.
+pub fn keep_secret(secret: str) -> bool needs { Bus, Vault, std.sys.Clock } {
+    let .Some(k) = Keyring.open() else { return false }
+    defer k.close()
+    provide { std.mem.Arena } {
+        try {
+            let shelf = k.shelf()?
+            if shelf.is_empty() || !k.unlock(shelf)? { return false }
+            if !k.create(shelf, secret)? { return false }
+            k.find()? == Option.Some(secret.clone())
+        } catch { std.Malformed { .. } => false }
+    }
+}
+
+/// The secret kept earlier. The desktop may ask for the keyring's password first.
+pub fn kept_secret() -> Option<str> needs { Bus, Vault, std.sys.Clock } {
+    let .Some(k) = Keyring.open() else { return .None }
+    defer k.close()
+    provide { std.mem.Arena } { try { k.find()? } catch { std.Malformed { .. } => .None } }
+}
+
+pub fn forget_secret() -> bool needs { Bus, Vault, std.sys.Clock } {
+    let .Some(k) = Keyring.open() else { return false }
+    defer k.close()
+    provide { std.mem.Arena } {
+        try {
+            for item in k.items()? {
+                if !k.unlock(item)? { return false }
+                let .Some(r) = k.call(item, "org.freedesktop.Secret.Item", "Delete", .None)? else { return false }
+                let it = It.read(r)
+                let prompt = it.word()
+                Bus.unref(r)
+                if !k.settle(prompt)? { return false }
+            }
+            k.items()?.is_empty()
+        } catch { std.Malformed { .. } => false }
+    }
+}
+
+/// A place in a message that's being read or written.
+priv struct It { b: Vec<u8> }
+
+priv fn It.new() -> It { It { b: Vec.filled<u8>(ITER, 0) } }
+priv fn It.write(m: BusMessage) -> It needs { Bus } {
+    let i = It.new()
+    Bus.append_to(m, mut i.b.items.slice_mut(0, ITER))
+    move i
+}
+/// An empty message leaves it at the end, where every kind is 0.
+priv fn It.read(m: BusMessage) -> It needs { Bus } {
+    let i = It.new()
+    let _ = Bus.read_from(m, mut i.b.items.slice_mut(0, ITER))
+    move i
+}
+priv fn It.kind(mut i: It) -> i32 needs { Bus } { Bus.kind(mut i.b.items.slice_mut(0, ITER)) }
+priv fn It.step(mut i: It) -> bool needs { Bus } { Bus.step(mut i.b.items.slice_mut(0, ITER)) != 0 }
+priv fn It.inside(mut i: It) -> It needs { Bus } {
+    let sub = It.new()
+    Bus.enter(mut i.b.items.slice_mut(0, ITER), mut sub.b.items.slice_mut(0, ITER))
+    move sub
+}
+priv fn It.open(mut i: It, kind: i32, of: str) -> It needs { Bus, std.mem.Arena } fails { std.Malformed } {
+    let sub = It.new()
+    let sign = if of.is_empty() { Option.None<std.ffi.CStr> } else { Option.Some(std.ffi.CStr.from_str(of)?) }
+    let _ = Bus.open(mut i.b.items.slice_mut(0, ITER), kind, sign, mut sub.b.items.slice_mut(0, ITER))
+    move sub
+}
+priv fn It.close(mut i: It, mut sub: It) needs { Bus } { let _ = Bus.close(mut i.b.items.slice_mut(0, ITER), mut sub.b.items.slice_mut(0, ITER)) }
+priv fn It.put(mut i: It, kind: i32, word: str) needs { Bus, std.mem.Arena } fails { std.Malformed } {
+    let p = std.ffi.CStr.from_str(word)?.as_ptr()
+    let _ = Bus.append_text(mut i.b.items.slice_mut(0, ITER), kind, mut p)
+}
+priv fn It.put_number(mut i: It, kind: i32, n: u32) needs { Bus, Vault } {
+    let v = n
+    let _ = Vault.append_number(mut i.b.items.slice_mut(0, ITER), kind, mut v)
+}
+
+/// A text or an object path, or nothing if something else is there.
+priv fn It.word(mut i: It) -> str needs { Bus } {
+    let k = i.kind()
+    if k != 's' && k != 'o' { return "" }
+    let v: Option<std.ffi.CStr> = .None
+    Bus.text(mut i.b.items.slice_mut(0, ITER), mut v)
+    if v is .Some(s) { s.to_str() ?? "" } else { "" }
+}
+
+priv fn It.words(mut i: It) -> Vec<str> needs { Bus } {
+    let out: Vec<str> = []
+    if i.kind() != 'a' { return move out }
+    let list = i.inside()
+    while list.kind() == 'o' {
+        out.push(list.word())
+        if !list.step() { break }
+    }
+    move out
+}
+
+priv fn It.number(mut i: It) -> u32 needs { Bus } {
+    let n: u32 = 0
+    Bus.number(mut i.b.items.slice_mut(0, ITER), mut n)
+    n
+}
+
+/// Writes `a{ss}`.
+priv fn It.put_marks(mut i: It) needs { Bus, std.mem.Arena } fails { std.Malformed } {
+    let list = i.open('a', "{ss}")?
+    for m in MARKS {
+        let pair = list.open('e', "")?
+        pair.put('s', m.0)?
+        pair.put('s', m.1)?
+        list.close(mut pair)
+    }
+    i.close(mut list)
+}
+
+/// What a call passes along.
+priv enum With { None, Hello, Name(str), Marks, These(str), Session(str), Item(str, str) }
+
+priv fn Keyring.open() -> Option<Keyring> needs { Bus, Vault } {
+    let .Some(c) = Vault.open(0, 0) else { return .None }
+    Bus.keep_running(c, 0)
+    let k = Keyring { c, session: "" }
+    provide { std.mem.Arena } {
+        try {
+            if k.call(HOME, SERVICE, "OpenSession", .Hello)? is .Some(r) {
+                let it = It.read(r)
+                if it.step() { k.session = it.word() }
+                Bus.unref(r)
+            }
+        } catch { std.Malformed { .. } => {} }
+    }
+    if k.session.is_empty() { k.close(); return .None }
+    .Some(k)
+}
+
+priv fn Keyring.close(k: Keyring) needs { Vault } {
+    Vault.hang_up(k.c)
+    Vault.unref(k.c)
+}
+
+priv fn Keyring.call(k: Keyring, path: str, face: str, name: str, with: With) -> Option<BusMessage> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    let .Some(m) = Bus.method(std.ffi.CStr.from_str(SECRETS)?, std.ffi.CStr.from_str(path)?, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str(name)?) else { return .None }
+    let it = It.write(m)
+    match with {
+        .None => {}
+        // The secret passes the bus as it is. Whoever can listen there can ask for it, too.
+        .Hello => {
+            it.put('s', "plain")?
+            let v = it.open('v', "s")?
+            v.put('s', "")?
+            it.close(mut v)
+        }
+        .Name(s) => it.put('s', s)?
+        .Session(s) => it.put('o', s)?
+        .Marks => it.put_marks()?
+        .These(o) => {
+            let list = it.open('a', "o")?
+            list.put('o', o)?
+            it.close(mut list)
+        }
+        .Item(session, secret) => {
+            let props = it.open('a', "{sv}")?
+            let label = props.open('e', "")?
+            label.put('s', "org.freedesktop.Secret.Item.Label")?
+            let text = label.open('v', "s")?
+            text.put('s', "Bloodshot upload key")?
+            label.close(mut text)
+            props.close(mut label)
+            let about = props.open('e', "")?
+            about.put('s', "org.freedesktop.Secret.Item.Attributes")?
+            let marks = about.open('v', "a{ss}")?
+            marks.put_marks()?
+            about.close(mut marks)
+            props.close(mut about)
+            it.close(mut props)
+            let s = it.open('r', "")?
+            s.put('o', session)?
+            let none = s.open('a', "y")?
+            s.close(mut none)
+            let bytes = s.open('a', "y")?
+            for b in std.bytes.of_str(secret).view_of() { bytes.put_number('y', b.to_u32()) }
+            s.close(mut bytes)
+            s.put('s', "text/plain; charset=utf8")?
+            it.close(mut s)
+            it.put_number('b', 1)
+        }
+    }
+    let r = Vault.ask(k.c, m, 5000, 0)
+    Bus.unref(m)
+    r
+}
+
+/// The collection new secrets go to, or nothing if there is none.
+priv fn Keyring.shelf(k: Keyring) -> str needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    let .Some(r) = k.call(HOME, SERVICE, "ReadAlias", .Name("default"))? else { return "" }
+    let it = It.read(r)
+    let path = it.word()
+    Bus.unref(r)
+    if path == "/" { "" } else { path }
+}
+
+/// Opens a collection or an item, after the desktop's own prompt if it's locked.
+priv fn Keyring.unlock(k: Keyring, what: str) -> bool needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
+    let .Some(r) = k.call(HOME, SERVICE, "Unlock", .These(what.clone()))? else { return false }
+    let it = It.read(r)
+    let _ = it.step()
+    let prompt = it.word()
+    Bus.unref(r)
+    k.settle(prompt)?
+}
+
+priv fn Keyring.create(k: Keyring, shelf: str, secret: str) -> bool needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
+    let .Some(r) = k.call(shelf, "org.freedesktop.Secret.Collection", "CreateItem", .Item(k.session.clone(), secret.clone()))? else { return false }
+    let it = It.read(r)
+    let _ = it.step()
+    let prompt = it.word()
+    Bus.unref(r)
+    k.settle(prompt)?
+}
+
+/// Every item with our marks, open ones first.
+priv fn Keyring.items(k: Keyring) -> Vec<str> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    let .Some(r) = k.call(HOME, SERVICE, "SearchItems", .Marks)? else { return [] }
+    let it = It.read(r)
+    let out = it.words()
+    if it.step() { for w in it.words() { out.push(w.clone()) } }
+    Bus.unref(r)
+    move out
+}
+
+priv fn Keyring.find(k: Keyring) -> Option<str> needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
+    for item in k.items()? {
+        if !k.unlock(item)? { continue }
+        let .Some(r) = k.call(item, "org.freedesktop.Secret.Item", "GetSecret", .Session(k.session.clone()))? else { continue }
+        let it = It.read(r)
+        let raw: Vec<u8> = []
+        if it.kind() == 'r' {
+            let s = it.inside()
+            if s.step() && s.step() && s.kind() == 'a' {
+                let bytes = s.inside()
+                while bytes.kind() == 'y' {
+                    raw.push(bytes.number().to_u8())
+                    if !bytes.step() { break }
+                }
+            }
+        }
+        Bus.unref(r)
+        if !raw.is_empty() { return .Some(std.text.from_utf8(raw)?) }
+    }
+    .None
+}
+
+/// Shows a prompt the keyring asks for, if any, and answers whether the way is clear.
+priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
+    if prompt == "/" { return true }
+    if prompt.is_empty() { return false }
+    let face = "org.freedesktop.Secret.Prompt"
+    Bus.add_match(k.c, std.ffi.CStr.from_str("type='signal',interface='$face',member='Completed'")?, 0)
+    let .Some(r) = k.call(prompt, face, "Prompt", .Name(""))? else { return false }
+    Bus.unref(r)
+    let until = std.sys.Clock.now() + PATIENCE
+    while std.sys.Clock.now() < until {
+        // What came in with the last reply is read first.
+        while Bus.next(k.c) is .Some(m) {
+            let ours = Bus.is_signal(m, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str("Completed")?) != 0 && Bus.path(m) is .Some(p) && (p.to_str() ?? "") == prompt
+            let it = It.read(m)
+            let dismissed = ours && it.number() != 0
+            Bus.unref(m)
+            if ours { return !dismissed }
+        }
+        if Bus.pump(k.c, 200) == 0 { return false }
+    }
+    let _ = k.call(prompt, face, "Dismiss", .None)?
+    false
+}

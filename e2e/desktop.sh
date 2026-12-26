@@ -2,6 +2,8 @@
 # Starts a throwaway X desktop for the end-to-end checks. Usage: N=20; . e2e/desktop.sh
 N=${N:-9}
 export DISPLAY=:$N HOME=/tmp/bs-home-$N XDG_CONFIG_HOME= XDG_CACHE_HOME= WAYLAND_DISPLAY=
+# No session bus, so that nothing here can reach the real desktop's keyring or portal.
+export DBUS_SESSION_BUS_ADDRESS=${OWN_BUS-unix:path=/nonexistent}
 rm -rf "/tmp/bs-home-$N"; mkdir -p "$HOME"; export BLOODSHOT_FONT="${BLOODSHOT_FONT-$PWD/assets/fonts/Inter-Medium.ttf}"
 if ! xdpyinfo >/dev/null 2>&1; then
   Xvfb ":$N" -screen 0 1280x800x24 >/dev/null 2>&1 &

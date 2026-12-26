@@ -1,7 +1,7 @@
 namespace bloodshot
 
 /// What the program as a whole touches: the X server, files, helpers, time.
-pub bundle Desktop = { Xlib, Polling, Memory, Bus, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+pub bundle Desktop = { Xlib, Polling, Memory, Bus, Vault, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
 
 /// A capture waiting for its moment: the countdown, or our own windows leaving the screen.
 priv struct Pending { due: u64, grab: shot.Grab, then: Vec<shot.After> }
@@ -38,6 +38,12 @@ pub struct App {
     priv cfg: Config
     /// The settings as last written, to notice changes.
     priv saved: str
+    /// The upload secret is being typed, and in no state to be kept yet.
+    priv typing_secret: bool
+    /// The keyring holds a secret of ours, of now or of before.
+    priv in_keyring: bool
+    /// It couldn't be used, or its password prompt was turned down, so uploads don't try again.
+    priv no_keyring: bool
     /// An invisible window that owns selections and receives commands.
     priv home: Win
     priv offer: Offer
@@ -113,7 +119,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let links: Vec<str> = []
     for l in (std.sys.Fs.read_text("${config_dir()}/uploads") ?? "").split("\n") { if !l.is_empty() { links.push(l.clone()) } }
     let app = App {
-        c, quit: false, f: move f, saved: cfg.dump(), cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
+        c, quit: false, f: move f, saved: cfg.dump(), typing_secret: false, in_keyring: cfg.kept, no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
@@ -1007,12 +1013,42 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
     if !a.job(.Words, base, "tesseract", [path.clone(), base.clone(), "-l", if a.cfg.text(.OcrLanguage).is_empty() { "eng" } else { a.cfg.text(.OcrLanguage).to_owned() }, "--dpi", "192"], "") { a.say("Couldn't start tesseract", "", .None) }
 }
 
+/// Moves the upload secret from the settings to the keyring. Without one it stays where it is.
+priv fn App.put_away(mut a: App, typed: bool) needs { Desktop } {
+    if a.cfg.kept || a.no_keyring && !typed { return }
+    let secret: str = a.cfg.text(.SecretKey).to_owned()
+    if secret.is_empty() {
+        if a.in_keyring { a.in_keyring = !forget_secret() }
+        return
+    }
+    if keep_secret(secret) {
+        a.cfg.set(.SecretKey, "")
+        a.cfg.kept = true
+        a.in_keyring = true
+        a.no_keyring = false
+        if !a.settings.is_empty() { a.settings[0].win.dirty = true }
+        return
+    }
+    a.no_keyring = true
+    if typed { a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None) }
+}
+
+/// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
+priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
+    if !a.typing_secret { a.put_away(false) }
+    if !a.cfg.kept { return .Some(a.cfg.text(.SecretKey).to_owned()) }
+    let found = kept_secret()
+    if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
+    found
+}
+
 /// Each curl process must keep its own picture until it finishes.
 priv fn upload_path(key: str) -> str needs { std.sys.Env, std.sys.Fs } { "${cache_dir()}/upload-$key" }
 
 priv fn App.upload(mut a: App) needs { Desktop } {
     if !a.cfg.can_upload() { a.open_settings(4); return }
     if !find_tool("curl") { a.say("Install curl to upload", "", .None); return }
+    let .Some(secret) = a.secret() else { return }
     let .Some(im) = a.output() else { return }
     let .Some(p) = shot.encode(im, a.cfg.format) else { return }
     // A name nobody can guess, since anyone with the link can open it.
@@ -1026,7 +1062,7 @@ priv fn App.upload(mut a: App) needs { Desktop } {
     try { write_exclusive(path, p.0.view_of(), 0o600)? }
     catch { std.sys.IoError { .. } => { a.say("Couldn't prepare the upload", "", .None); return } }
     let mime = match p.1 { "jpg" => "image/jpeg", "webp" => "image/webp", _ => "image/png" }
-    if !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .Some(path.clone()), mime)) {
+    if !a.job(.Upload, key, "curl", ["--config", "-"], s3_request(a.cfg, secret, key, .Some(path.clone()), mime)) {
         drop_file(path)
         a.say("Couldn't start the upload", "", .None)
         return
@@ -1404,7 +1440,7 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .Flip(.Sound) => a.click()
         .PasteImage => {
             let s = first_line(a.paste_words())
-            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.texts[setting_index(f)].push(s) }
+            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.text(f)}$s") }
         }
         .CopyLink(i) => {
             a.copy_words(link_of(a.links[i]))
@@ -1413,7 +1449,8 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .ForgetLink(i) => {
             let at = a.links[i].find("\t") ?? return
             let key: str = a.links[i][at + 1..].clone()
-            if !a.job(.Remove, key, "curl", ["--config", "-"], s3_request(a.cfg, key, .None, "")) { a.say("Install curl to delete uploads", "", .None) }
+            let .Some(secret) = a.secret() else { return }
+            if !a.job(.Remove, key, "curl", ["--config", "-"], s3_request(a.cfg, secret, key, .None, "")) { a.say("Install curl to delete uploads", "", .None) }
         }
         _ => {}
     }
@@ -1550,8 +1587,11 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
             break
         }
     }
+    let typing = !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey)
+    if a.typing_secret && !typing { a.put_away(true) }
+    a.typing_secret = typing
     let dump = a.cfg.dump()
-    if dump != a.saved {
+    if dump != a.saved && !typing {
         if !a.cfg.save() { a.say("Couldn't save the settings", "", .None) }
         a.saved = move dump
     }
@@ -1610,6 +1650,10 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 
 /// Stops helpers and gives every window back.
 pub fn App.close(move a: App) needs { Desktop } {
+    if a.typing_secret {
+        a.put_away(true)
+        let _ = a.cfg.save()
+    }
     a.close_editor()
     while !a.overlay.is_empty() {
         let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => break }

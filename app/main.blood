@@ -25,7 +25,7 @@ Every command also works as a link, such as bloodshot://grab/area
 priv const FRAME: u64 = 8_000_000
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } { provide { Xlib, XCallbacks, Polling, Memory, Patience, Bus, std.Unsafe } { run() } }
+    provide { std.sys.Host } { provide { Xlib, XCallbacks, Polling, Memory, Patience, Bus, Vault, std.Unsafe } { run() } }
 }
 
 priv fn run() -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {

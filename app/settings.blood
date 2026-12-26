@@ -145,7 +145,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             s.text_row(mut u, f, cfg, mut y, .Region, "Region", "us-east-1")
             s.text_row(mut u, f, cfg, mut y, .Bucket, "Bucket", "my-captures")
             s.text_row(mut u, f, cfg, mut y, .AccessKey, "Access key", "")
-            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", "")
+            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if cfg.kept { "Kept in your keyring" } else { "" })
             s.text_row(mut u, f, cfg, mut y, .PublicUrl, "Link starts with", "Same as the S3 address")
             if links.is_empty() {
                 let _ = u.text(f, if cfg.can_upload() { "Ready. Upload from the editor with F2." } else { "Fill in a bucket and its keys to turn on uploads." }, 12.0, 32.0, y + 8.0, MUTED)
@@ -227,12 +227,12 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
             if s.field is .Some(w) {
                 let i = setting_index(w)
                 if ctrl && lower(sym) == 'v' { return .PasteImage }
-                if ctrl && lower(sym) == 'a' || ctrl && lower(sym) == 'u' { cfg.texts[i] = ""; return .None }
+                if ctrl && lower(sym) == 'a' || ctrl && lower(sym) == 'u' { cfg.set(w, ""); return .None }
                 match sym {
                     K_ESC | K_RETURN | K_ENTER => s.field = .None
                     K_TAB => s.field = .Some(SETTINGS[(i + 1) % 9])
-                    K_BACK => cfg.texts[i] = drop_last(cfg.texts[i])
-                    _ => if !ctrl { cfg.texts[i].push(typed) }
+                    K_BACK => if !cfg.text(w).is_empty() { cfg.set(w, drop_last(cfg.text(w))) }
+                    _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.text(w)}$typed") }
                 }
                 return .None
             }
