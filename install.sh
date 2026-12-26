@@ -20,12 +20,24 @@ shell=org.gnome.shell
 # A list of icons made before this one was there hides it, and programs then show a blank one.
 icons() { [ ! -f "$data/icons/hicolor/icon-theme.cache" ] || gtk-update-icon-cache -f -t -q "$data/icons/hicolor" 2>/dev/null || true; }
 # GNOME's list of extensions that are switched on, without ours. Anyone else's stay, in order.
-others() { gsettings get $shell enabled-extensions | tr -d "[]' " | sed 's/^@as//' | tr ',' '\n' | grep -vx "$ext" | grep . || true; }
+others() { printf '%s\n' "$enabled" | tr -d "[]' " | sed 's/^@as//' | tr ',' '\n' | grep -vx "$ext" | grep . || true; }
 list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.*/[&]/'; }
 
 if [ "${1:-}" = --remove ]; then
-  # Or the Print key would be left doing nothing.
-  if [ -d "$config/bloodshot/gnome-shortcuts" ] || gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
+  # The shortcuts go first, and any trouble with them stops here: with the program gone, the Print
+  # key would do nothing. Only someone who has left GNOME, settings and all, can do without.
+  saved=$config/bloodshot/gnome-shortcuts; gnome=; enabled=
+  if schemas=$(gsettings list-schemas 2>/dev/null); then
+    if printf '%s\n' "$schemas" | grep -qx org.gnome.settings-daemon.plugins.media-keys; then
+      keys=$(gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings)
+      if [ -d "$saved" ] || printf '%s' "$keys" | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
+    elif [ -d "$saved" ]; then echo "GNOME isn't here any more. The backup of its screenshot shortcuts stays in $saved."; fi
+    if printf '%s\n' "$schemas" | grep -qx $shell; then gnome=1; enabled=$(gsettings get $shell enabled-extensions); fi
+  elif [ -d "$saved" ]; then
+    echo "The Print key can't be given back to GNOME without gsettings. Nothing was removed." >&2
+    echo "Install it (libglib2.0-bin on Debian or Ubuntu), or delete $saved to go on without." >&2
+    exit 1
+  fi
   rm -f "$bin" "$frame" "$entry" "$icon" "$auto" "$fonts/Inter-Medium.ttf" "$fonts/Inter-LICENSE.txt"
   # Older installers also set an explicit default. Leave any replacement alone.
   if [ -f "$mime" ] && grep -Eq '^x-scheme-handler/bloodshot=bloodshot\.desktop;?$' "$mime"; then
@@ -35,7 +47,7 @@ if [ "${1:-}" = --remove ]; then
   rmdir "$fonts" 2>/dev/null || true
   icons
   if [ -d "$data/gnome-shell/extensions/$ext" ]; then
-    left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}"
+    if [ -n "$gnome" ]; then left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}"; fi
     rm -f "$data/gnome-shell/extensions/$ext/extension.js" "$data/gnome-shell/extensions/$ext/metadata.json"
     rmdir "$data/gnome-shell/extensions/$ext" 2>/dev/null || true
   fi
@@ -94,6 +106,7 @@ if command -v gnome-shell >/dev/null && gnome-shell --version | grep -q "Shell 4
   at=$data/gnome-shell/extensions/$ext
   [ -d "$at" ] && cmp -s gnome/extension.js "$at/extension.js" || new=1
   mkdir -p "$at"; install -m 644 gnome/extension.js gnome/metadata.json "$at/"
+  enabled=$(gsettings get $shell enabled-extensions)
   gsettings set $shell enabled-extensions "$(list $(others) $ext)"
 fi
 

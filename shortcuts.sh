@@ -25,7 +25,8 @@ if [ "${1:-}" = --remove ]; then
   for n in area screen; do gsettings reset-recursively "$media.custom-keybinding:$base/bloodshot-$n/"; done
   # A new binding set after installation belongs to the user.
   for key in show-screenshot-ui screenshot; do
-    if [ "$(gsettings get $shell "$key")" = '@as []' ]; then
+    now=$(gsettings get $shell "$key")
+    if [ "$now" = '@as []' ]; then
       if [ -s "$saved/$key" ]; then
         gsettings set $shell "$key" "$(cat "$saved/$key")"
       else
