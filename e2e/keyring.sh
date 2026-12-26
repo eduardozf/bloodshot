@@ -32,6 +32,10 @@ used() { [ "$(cat "$HOME/used" 2>/dev/null)" = "$1" ]; }
 upload() { rm -f "$HOME/used"; xdotool windowfocus "$W" key F2; }
 says() { grep -qx "$1" "$conf"; }
 holds() { found=$(python3 "$HOME/peek.py") && [ "$found" = "$1" ]; }
+# The settings name the key that's in the keyring, and any that are still to be taken out.
+kept() { says 's3-secret-in-keyring = [a-z0-9]\{12\}'; }
+left() { says 's3-secrets-to-remove = [a-z0-9]\{12\}'; }
+clean() { says 's3-secrets-to-remove = '; }
 absent() { ! grep -q "$1" "$conf"; }
 settings() { "$BIN" uploads; S=$(window "Bloodshot settings"); place "$S"; xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); }
 fresh() { printf 's3-bucket = pics\ns3-access-key = AK\ns3-secret-key = %s\n' "$1" > "$conf"; }
@@ -52,11 +56,13 @@ upload; check "and uploads go on with the old one" wait_for used 'old/key \"é\"
 snap keyring-typing; xdotool key Escape
 check "a new key replaces it" wait_for holds newkey
 snap keyring-kept; check "and stays out of the settings" absent newkey
-check "which say where it is" says 's3-secret-in-keyring = yes'
+check "which say where it is" kept
 xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); xdotool type last
 "$BIN" quit; wait "$app"; check "quitting while typing keeps the key" holds last
 start; settings; printf '' | xclip -selection clipboard; xdotool key ctrl+v Escape; sleep 0.5
 check "pasting nothing leaves the key alone" holds last
+click $((X+400)) $((Y+274)); xdotool type x; xdotool key BackSpace Escape; sleep 0.5
+check "and so does taking back what was typed" holds last
 click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
 check "clearing it takes it out of the keyring" wait_for holds ""
 says 's3-secret-in-keyring = no' && says 's3-secret-key = ' && ok "and out of the settings" || bad "settings after clearing: $(grep secret "$conf")"
@@ -66,21 +72,36 @@ stop; fresh one; start; upload; wait_for used one; stop
 one=$conf; export XDG_CONFIG_HOME="$HOME/other"; conf="$XDG_CONFIG_HOME/bloodshot/config"; mkdir -p "$(dirname "$conf")"
 fresh two; start; upload; wait_for used two; stop; export XDG_CONFIG_HOME=; conf=$one
 start; upload; check "each folder of settings has a key of its own" wait_for used one
+stop; export XDG_CONFIG_HOME="$HOME/bin/..//.config/"; start; upload; check "however its path is written" wait_for used one; export XDG_CONFIG_HOME=
+# The earlier key has to be there for as long as the settings on disk count on it.
+chmod 500 "$(dirname "$conf")"; settings; xdotool type three; xdotool key Escape; sleep 0.5
+kill -9 "$app"; wait "$app" 2>/dev/null; chmod 700 "$(dirname "$conf")"
+start; upload; check "a crash before the settings are written loses no key" wait_for used one
+# Another copy, on another display, that read the settings before this one replaces the key.
+Xvfb :31 -screen 0 1280x800x24 -noreset >/dev/null 2>&1 & X31=$!
+wait_for env DISPLAY=:31 xdpyinfo >/dev/null 2>&1; DISPLAY=:31 "$BIN" & second=$!; sleep 0.7
+before=$(cat "$conf"); settings; xdotool type four; xdotool key Escape; wait_for test "$before" != "$(cat "$conf")"; sleep 0.3
+(export DISPLAY=:31; settings; click $((X+400)) $((Y+314)); xdotool type pics.example; xdotool key Escape; sleep 0.5; "$BIN" quit); wait "$second"
+says "s3-public-url = pics.example" || bad "the other copy's own change: $(grep s3 "$conf")"
+stop; kill $X31; start; upload; check "another copy that saves its settings doesn't bring back the earlier key" wait_for used four
 stop; kill $K; wait $K 2>/dev/null
 
 # From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.
 cat > "$HOME/locked.py" <<'P'
-import os, sys, dbus, dbus.service, dbus.mainloop.glib
+import json, os, sys, dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True); bus = dbus.SessionBus(); other = dbus.SessionBus(private=True)
 S = 'org.freedesktop.Secret.'; ROOT = '/org/freedesktop/secrets'; NONE = dbus.ObjectPath('/')
 name = dbus.service.BusName('org.freedesktop.secrets', bus, replace_existing=True, do_not_queue=True)
-stored = os.environ['HOME'] + '/stored'; kept, locked = [open(stored, 'rb').read()] if os.path.exists(stored) else [], True
-class Item(dbus.service.Object):
-    @dbus.service.method(S + 'Item', in_signature='o', out_signature='(oayays)')
-    def GetSecret(self, session): return (session, b'', dbus.ByteArray(kept[0]), 'text/plain')
-    @dbus.service.method(S + 'Item', out_signature='o')
-    def Delete(self): kept.clear(); os.remove(stored); return NONE
+stored = os.environ['HOME'] + '/stored'; kept, locked = json.load(open(stored)) if os.path.exists(stored) else {}, True
+def store():
+    if kept: json.dump(kept, open(stored, 'w'))
+    else: os.remove(stored)
+class Item(dbus.service.FallbackObject):
+    @dbus.service.method(S + 'Item', in_signature='o', out_signature='(oayays)', rel_path_keyword='at')
+    def GetSecret(self, session, at=None): return (session, b'', dbus.ByteArray(b'' if os.path.exists(os.environ['HOME'] + '/garble') else kept[at[1:]].encode()), 'text/plain')
+    @dbus.service.method(S + 'Item', out_signature='o', rel_path_keyword='at')
+    def Delete(self, at=None): del kept[at[1:]]; store(); return NONE
 class Prompt(dbus.service.Object):
     @dbus.service.method(S + 'Prompt', in_signature='s')
     def Prompt(self, window): GLib.timeout_add(100, self.meddle); GLib.timeout_add(300, self.answer)
@@ -100,7 +121,7 @@ class Shelf(dbus.service.Object):
     @dbus.service.method(S + 'Collection', in_signature='a{sv}(oayays)b', out_signature='oo')
     def CreateItem(self, props, secret, replace):
         if locked: raise dbus.DBusException('locked', name=S + 'Error.IsLocked')
-        kept[:] = [bytes(secret[2])]; open(stored, 'wb').write(kept[0]); return (dbus.ObjectPath(ROOT + '/item'), NONE)
+        name = str(props[S + 'Item.Attributes']['name']); kept[name] = bytes(secret[2]).decode(); store(); return (dbus.ObjectPath(ROOT + '/item/' + name), NONE)
 class Service(dbus.service.Object):
     @dbus.service.method(S + 'Service', in_signature='sv', out_signature='vo')
     def OpenSession(self, how, x): open(os.environ['HOME'] + '/called', 'a').write('x'); return ('', dbus.ObjectPath(ROOT + '/session'))
@@ -110,7 +131,7 @@ class Service(dbus.service.Object):
     def Unlock(self, what): return ([], dbus.ObjectPath(ROOT + '/prompt')) if locked else (what, NONE)
     @dbus.service.method(S + 'Service', in_signature='a{ss}', out_signature='aoao')
     def SearchItems(self, about):
-        it = [dbus.ObjectPath(ROOT + '/item')] if kept else []
+        it = [dbus.ObjectPath(ROOT + '/item/' + name) for name in kept if name == about['name']]
         return ([], it) if locked else (it, [])
 for c, p in (Service, ''), (Shelf, '/shelf'), (Item, '/item'), (Prompt, '/prompt'): c(bus, ROOT + p)
 print('ready', flush=True); GLib.MainLoop().run()
@@ -123,7 +144,7 @@ used first && ok "and the upload goes on" || wait_for used first || bad "upload 
 [ "$(cat "$HOME/asked")" = x ] && ok "it asks once" || bad "asked $(cat "$HOME/asked")"
 stop; kill $K; wait $K 2>/dev/null
 touch "$HOME/refuse"; locked; start; settings; xdotool key ctrl+a Escape; sleep 0.8
-says 's3-secret-in-keyring = yes' && [ -e "$HOME/stored" ] && ok "a key that can't be taken out isn't forgotten about" || bad "clearing a locked key: $(grep secret "$conf")"
+kept && [ -e "$HOME/stored" ] && ok "a key that can't be taken out isn't forgotten about" || bad "clearing a locked key: $(grep secret "$conf")"
 rm "$HOME/refuse"; click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
 check "and can be taken out later" wait_for says 's3-secret-in-keyring = no'; [ ! -e "$HOME/stored" ] || bad "it's still there"
 stop; kill $K; wait $K 2>/dev/null
@@ -138,10 +159,13 @@ rm "$HOME/refuse"; fresh stays; start; upload; check "and it goes into the keyri
 stop; kill $K; wait $K 2>/dev/null; touch "$HOME/refuse"; locked
 start; settings; xdotool type instead; xdotool key Escape; check "a locked keyring leaves a new key in the settings" wait_for says "s3-secret-key = instead"
 click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape; wait_for absent instead
-says 's3-secret-in-keyring = earlier' && [ -e "$HOME/stored" ] && ok "and the earlier one isn't forgotten about" || bad "the earlier one: $(grep secret "$conf")"
+left && [ -e "$HOME/stored" ] && ok "and the earlier one isn't forgotten about" || bad "the earlier one: $(grep secret "$conf")"
 rm "$HOME/refuse"; click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
-wait_for says 's3-secret-in-keyring = no'; [ ! -e "$HOME/stored" ] && ok "until it's gone" || bad "the earlier one is still there"
+wait_for clean; [ ! -e "$HOME/stored" ] && ok "until it's gone" || bad "the earlier one is still there"
 stop; kill $K; wait $K 2>/dev/null
+touch "$HOME/garble"; locked; fresh odd; start; upload; wait_for used odd
+wait_for left && says 's3-secret-key = odd' && [ -e "$HOME/stored" ] && ok "one the keyring doesn't give back isn't forgotten about" || bad "a key that can't be read back: $(grep secret "$conf")"
+stop; kill $K; wait $K 2>/dev/null; rm "$HOME/garble" "$HOME/stored"
 touch "$HOME/vanish"; locked; fresh ""; start; settings; xdotool type orphan; xdotool key Return; sleep 0.1; t=$(date +%s); "$BIN" quit; wait "$app"
 says "s3-secret-key = orphan" && [ $(($(date +%s) - t)) -lt 5 ] && ok "a keyring that goes away while it asks isn't waited for" || bad "waited $(($(date +%s) - t)) s, $(grep secret "$conf")"
 wait $K 2>/dev/null

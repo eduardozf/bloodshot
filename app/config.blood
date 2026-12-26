@@ -5,10 +5,10 @@ pub struct Config {
     pub flags: Vec<bool>
     pub texts: Vec<str>
     pub keys: Vec<str>
-    /// The upload secret is in the keyring, and not among `texts`.
-    pub kept: bool = false
-    /// The keyring still has an earlier one, which couldn't be taken out.
-    pub left: bool = false
+    /// The name the keyring has the upload secret under. It's among `texts` if this is empty.
+    pub kept: str = ""
+    /// The names of earlier ones that are still to be taken out of the keyring.
+    pub left: str = ""
     /// The upload secret as it's being typed, which counts once its field is left.
     pub typed: Option<str> = .None
     pub to_thumb: bool = false
@@ -54,7 +54,7 @@ pub fn setting_index(s: Setting) -> u64 {
 
 pub fn Config.on(c: Config, f: Flag) -> bool { c.flags[flag_index(f)] }
 pub fn Config.text(c: Config, s: Setting) -> view str from { c } { c.texts[setting_index(s)] }
-pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && (c.kept || !c.text(.SecretKey).is_empty()) }
+pub fn Config.can_upload(c: Config) -> bool { !c.text(.Bucket).is_empty() && !c.text(.AccessKey).is_empty() && (!c.kept.is_empty() || !c.text(.SecretKey).is_empty()) }
 
 /// A text as its field shows it.
 pub fn Config.shown(c: Config, s: Setting) -> str {
@@ -88,7 +88,8 @@ pub fn Config.apply(mut c: Config, text: str) {
         for i in 0..9u64 { if SETTINGS[i].key() == k { c.texts[i] = v.clone() } }
         for i in 0..11u64 { if k == "key-${BINDABLE[i].key()}" { c.keys[i] = v.clone() } }
         match k {
-            "s3-secret-in-keyring" => { c.kept = v == "yes"; c.left = v == "earlier" }
+            "s3-secret-in-keyring" => c.kept = if v == "no" { "" } else { v.clone() }
+            "s3-secrets-to-remove" => c.left = v.clone()
             "after-area" => c.to_thumb = v == "thumbnail"
             "escape" => c.esc = small(v, 3)
             "format" => c.format = small(v, 3)
@@ -109,7 +110,7 @@ pub fn Config.dump(c: Config) -> str {
     for i in 0..14u64 { out.push("${FLAGS[i].key()} = ${if c.flags[i] { "yes" } else { "no" }}\n") }
     for i in 0..9u64 { out.push("${SETTINGS[i].key()} = ${c.texts[i].replace("\n", " ")}\n") }
     for i in 0..11u64 { out.push("key-${BINDABLE[i].key()} = ${c.keys[i]}\n") }
-    out.push("s3-secret-in-keyring = ${if c.kept { "yes" } else if c.left { "earlier" } else { "no" }}\n")
+    out.push("s3-secret-in-keyring = ${if c.kept.is_empty() { "no" } else { c.kept }}\ns3-secrets-to-remove = ${c.left}\n")
     out.push("after-area = ${if c.to_thumb { "thumbnail" } else { "editor" }}\n")
     out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
     out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")
@@ -127,6 +128,25 @@ pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
     let c = Config.defaults(std.sys.Env.var("HOME") ?? "/tmp")
     c.apply(std.sys.Fs.read_text("${config_dir()}/config") ?? "")
     move c
+}
+
+/// Takes over the upload secret from the file, if another copy of the program, on another display,
+/// has changed it since `was` was read or written and this one hasn't. If both have, this one's
+/// counts, and the other is to be taken out of the keyring.
+pub fn Config.heed_file(mut c: Config, was: str, text: str) {
+    let old = Config.defaults("")
+    old.apply(was)
+    let now = Config.defaults("")
+    now.apply(text)
+    let at = setting_index(.SecretKey)
+    if now.kept == old.kept && now.texts[at] == old.texts[at] { return }
+    if c.kept == old.kept && c.texts[at] == old.texts[at] {
+        c.kept = now.kept.clone()
+        c.left = now.left.clone()
+        c.texts[at] = now.texts[at].clone()
+    } else if !now.kept.is_empty() && now.kept != old.kept && now.kept != c.kept && !" ${c.left} ".contains(" ${now.kept} ") {
+        c.left = "${c.left} ${now.kept}".trim().clone()
+    }
 }
 
 /// Writes a file only its owner can read: the config holds upload keys.
@@ -170,10 +190,29 @@ test "a secret in the keyring is enough to upload, and one being typed isn't use
     a.set(.SecretKey, "unfinished")
     assert !a.can_upload() && !a.dump().contains("unfinished")
     assert a.shown(.SecretKey) == "unfinished" && a.shown(.Bucket) == "pics"
-    a.kept = true
+    a.kept = "abc"
+    a.left = "d ef"
     let b = Config.defaults("/home/x")
     b.apply(a.dump())
-    assert b.kept && b.can_upload() && b.shown(.SecretKey).is_empty()
+    assert b.kept == "abc" && b.left == "d ef" && b.can_upload() && b.shown(.SecretKey).is_empty()
+}
+
+test "a secret another copy of the program has changed isn't undone" {
+    let was = Config.defaults("")
+    was.kept = "old"
+    let file = Config.defaults("")
+    file.kept = "new"
+    let mine = Config.defaults("")
+    mine.apply(was.dump())
+    mine.count = 7
+    mine.heed_file(was.dump(), file.dump())
+    assert mine.kept == "new" && mine.left == "" && mine.count == 7
+    mine.kept = "mine"
+    mine.heed_file(was.dump(), file.dump())
+    mine.heed_file(was.dump(), file.dump())
+    assert mine.kept == "mine" && mine.left == "new"
+    mine.heed_file(was.dump(), was.dump())
+    assert mine.kept == "mine"
 }
 
 test "copying closes the capture unless told otherwise" {

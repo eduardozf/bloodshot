@@ -1019,39 +1019,61 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
 priv fn App.heed_typed(mut a: App) needs { Desktop } {
     if !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey) { return }
     let .Some(secret) = std.mem.take(mut a.cfg.typed) else { return }
+    a.heed_file()
     if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
-        // An earlier one may be there even if the settings have the one that counts.
-        if forget_secret() { a.cfg.left = false }
-        else if a.cfg.kept || a.cfg.left {
-            a.say("Couldn't take the secret key out of your keyring", "", .None)
-            if a.cfg.kept { return }
-        }
-        a.cfg.kept = false
+        let names = split_names(a.cfg.left)
+        if !a.cfg.kept.is_empty() { names.push(a.cfg.kept.clone()) }
+        let rest = forget_secrets(names, false)
+        if !rest.is_empty() { a.say("Couldn't take the secret key out of your keyring", "", .None) }
+        let stays = false
+        a.cfg.left = ""
+        for name in rest { if name == a.cfg.kept { stays = true } else { a.leave(name) } }
+        if !stays { a.cfg.kept = "" }
         a.cfg.texts[setting_index(.SecretKey)] = ""
     } else if !a.put_away(secret) {
-        if a.cfg.kept { a.cfg.left = true }
-        a.cfg.kept = false
+        if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
         a.cfg.texts[setting_index(.SecretKey)] = secret
         a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None)
     }
 }
 
-/// Puts the upload secret into the keyring, and takes it out of the settings once it's there.
+priv fn split_names(s: str) -> Vec<str> { [n.clone() for n in s.split(" ") if !n.is_empty()] }
+
+/// Notes a secret that's to be taken out of the keyring.
+priv fn App.leave(mut a: App, name: str) { a.cfg.left = if a.cfg.left.is_empty() { name.clone() } else { "${a.cfg.left} $name" } }
+
+/// Puts the upload secret into the keyring, and takes it out of the settings once it's there. Each
+/// one has a name of its own, so that an earlier one is never taken for it, wherever that is.
 priv fn App.put_away(mut a: App, secret: str) -> bool needs { Desktop } {
-    a.no_keyring = !keep_secret(secret)
-    if a.no_keyring { return false }
-    a.cfg.kept = true
-    a.cfg.left = false
+    a.no_keyring = true
+    let .Some(name) = random_name() else { return false }
+    match keep_secret(name, secret) {
+        .No => return false
+        .Perhaps => { a.leave(name); return false }
+        .Yes => {}
+    }
+    a.no_keyring = false
+    if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
+    a.cfg.kept = name
     a.cfg.texts[setting_index(.SecretKey)] = ""
+    // The settings on disk still count on the earlier one until they're written.
+    if a.write_settings() { a.cfg.left = join_names(forget_secrets(split_names(a.cfg.left), true)) }
     true
+}
+
+priv fn join_names(names: Vec<str>) -> str {
+    let out = ""
+    for n in names { out = if out.is_empty() { n.clone() } else { "$out $n" } }
+    out
 }
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
 priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
+    a.heed_file()
     if !a.cfg.can_upload() { a.say("Fill in the bucket and its keys first", "", .None); return .None }
-    if a.cfg.kept {
-        let found = kept_secret()
+    if !a.cfg.kept.is_empty() {
+        let found = kept_secret(a.cfg.kept)
         if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
         return found
     }
@@ -1059,6 +1081,16 @@ priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
     let secret: str = a.cfg.text(.SecretKey).to_owned()
     if !a.no_keyring { let _ = a.put_away(secret) }
     .Some(secret)
+}
+
+/// Twelve letters and digits nobody can guess.
+priv fn random_name() -> Option<str> needs { std.sys.Random } {
+    let name = ""
+    let raw = std.sys.Random.bytes(12) ?? []
+    if raw.len() != 12 { return .None }
+    let letters = "abcdefghijkmnpqrstuvwxyz23456789"
+    for b in raw { name.push(letters[(b % 32).to_u64()..(b % 32).to_u64() + 1]) }
+    .Some(name)
 }
 
 /// Each curl process must keep its own picture until it finishes.
@@ -1071,11 +1103,7 @@ priv fn App.upload(mut a: App) needs { Desktop } {
     let .Some(im) = a.output() else { return }
     let .Some(p) = shot.encode(im, a.cfg.format) else { return }
     // A name nobody can guess, since anyone with the link can open it.
-    let id = ""
-    let raw = std.sys.Random.bytes(12) ?? []
-    if raw.len() != 12 { a.say("Couldn't make a link name", "", .None); return }
-    let letters = "abcdefghijkmnpqrstuvwxyz23456789"
-    for b in raw { id.push(letters[(b % 32).to_u64()..(b % 32).to_u64() + 1]) }
+    let .Some(id) = random_name() else { a.say("Couldn't make a link name", "", .None); return }
     let key = "$id.${p.1}"
     let path = upload_path(key)
     try { write_exclusive(path, p.0.view_of(), 0o600)? }
@@ -1566,6 +1594,26 @@ priv fn App.dropped(mut a: App, ev: Event) -> bool needs { Desktop } {
     true
 }
 
+/// Another copy of the program may run on another display, with the same settings.
+priv fn App.heed_file(mut a: App) needs { Desktop } {
+    let text = std.sys.Fs.read_text("${config_dir()}/config") ?? ""
+    if !text.is_empty() { a.cfg.heed_file(a.saved, text) }
+}
+
+/// Writes the settings if they've changed, and answers whether the file has them.
+priv fn App.write_settings(mut a: App) -> bool needs { Desktop } {
+    let dump = a.cfg.dump()
+    if dump == a.unsaved { return false }
+    a.unsaved = ""
+    if dump == a.saved { return true }
+    a.heed_file()
+    dump = a.cfg.dump()
+    if a.cfg.save() { a.saved = move dump; return true }
+    a.say("Couldn't save the settings", "", .None)
+    a.unsaved = move dump
+    false
+}
+
 /// Timers, helpers and settings: whatever isn't an event. Answers how long the loop may sleep.
 pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
     let now = std.sys.Clock.now()
@@ -1609,14 +1657,7 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
         }
     }
     a.heed_typed()
-    let dump = a.cfg.dump()
-    if dump != a.saved && dump != a.unsaved {
-        if a.cfg.save() { a.saved = move dump }
-        else {
-            a.say("Couldn't save the settings", "", .None)
-            a.unsaved = move dump
-        }
-    }
+    let _ = a.write_settings()
     ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1
 }
 
@@ -1674,7 +1715,8 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 pub fn App.close(move a: App) needs { Desktop } {
     a.settings = []
     a.heed_typed()
-    if a.cfg.dump() != a.saved { let _ = a.cfg.save() }
+    a.unsaved = ""
+    let _ = a.write_settings()
     a.close_editor()
     while !a.overlay.is_empty() {
         let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => break }
