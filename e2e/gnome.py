@@ -38,6 +38,8 @@ def gset(schema, key, value): subprocess.run(["gsettings", "set", schema, key, v
 gset("org.gnome.shell", "welcome-dialog-last-shown-version", "'99'")
 gset("org.gnome.desktop.interface", "enable-animations", "false")
 gset("org.gnome.desktop.interface", "enable-hot-corners", "false")
+gset("org.gnome.mutter", "center-new-windows", "false")  # as GNOME 46 does; the checks count on it
+gset("org.gnome.desktop.background", "picture-options", "none")  # one colour everywhere, or GNOME's own wallpaper differs
 gset("org.gnome.shell", "disable-user-extensions", "false" if os.environ.get("STILL") else "true")
 if os.environ.get("STILL"):  # with Bloodshot's own extension
     shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../gnome"), f"{HOME}/.local/share/gnome-shell/extensions/bloodshot@bloodshot")
@@ -84,8 +86,9 @@ def glide(dx, dy):
     for _ in range(n): rd("NotifyPointerMotionRelative", "(dd)", dx / n, dy / n)
 def move(x, y):
     # Small steps from the bottom left: GNOME has pointer barriers along the top panel, and a
-    # move into the bottom edge sticks where two screens meet.
-    glide(0, 1300); glide(0, -400); glide(-4200, 0); glide(0, 1300); time.sleep(0.03); glide(x, y - 1079); time.sleep(0.08)
+    # move into the bottom edge sticks where two screens meet. The steps add up to a little less
+    # than a whole pixel, which newer versions don't round.
+    glide(0, 1300); glide(0, -400); glide(-4200, 0); glide(0, 1300); time.sleep(0.03); glide(x + 0.3, y - 1079 + 0.3); time.sleep(0.08)
 def nudge(x, y): rd("NotifyPointerMotionRelative", "(dd)", float(x), float(y)); time.sleep(0.03)
 def button(down): rd("NotifyPointerButton", "(ib)", 0x110, down); time.sleep(0.05)
 def key(*codes):
@@ -151,6 +154,10 @@ def taken(do, s=6):
 def same(p, want): return p is not None and all(abs(a - b) < 3 for a, b in zip(p, want))
 def size(p): return p and (p.get_width(), p.get_height())
 def run(cmd): subprocess.run([BIN, cmd], timeout=5)
+def picker(): return "+0+0" in subprocess.run("xwininfo -root -tree | grep 'Bloodshot capture'", shell=True, capture_output=True, text=True).stdout
+def open_picker(cmd):
+    """Opens the picker, however long this computer takes for it, and gives it a moment to settle."""
+    run(cmd); until(picker, 10); time.sleep(0.5)
 
 if os.environ.get("STILL"): key(ESC); key(ESC); time.sleep(0.4)  # GNOME may begin with the overview
 try:

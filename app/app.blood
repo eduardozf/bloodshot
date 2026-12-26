@@ -294,6 +294,10 @@ priv fn App.take(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs 
         }
         .Window => {
             let r: Option<Area> = if a.c.active_window() is .Some(w) { a.c.outer_area(w) } else { .None }
+            // With a Wayland window in front, GNOME 47 and newer may name one of its own, a dot
+            // outside the screen.
+            let (w, h) = a.c.size()
+            if r is .Some(q) && (q.x + q.w <= 0 || q.y + q.h <= 0 || q.x >= w || q.y >= h) { r = .None }
             match r {
                 .Some(q) => a.take_region(shot.Rect { x: q.x.to_f64(), y: q.y.to_f64(), w: q.w.to_f64(), h: q.h.to_f64() }, true, move then)
                 .None => a.pick_area(.Take, move then, true)

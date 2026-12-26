@@ -2,5 +2,5 @@
   "uuid": "bloodshot@bloodshot",
   "name": "Bloodshot",
   "description": "Holds the screen still while Bloodshot captures, and lets its shortcuts work while a menu of the desktop is open.",
-  "shell-version": ["46"]
+  "shell-version": ["46", "47", "48", "49", "50", "51"]
 }
