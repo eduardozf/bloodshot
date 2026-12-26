@@ -118,6 +118,13 @@ gsettings reset $shell.keybindings screenshot
 fake '"set "*bloodshot-screen*'; sed -i 's/ exit 1 ;; esac/ exit 1 ;; "reset "*show-screenshot-ui) exit 0 ;; esac/' ~/bin/gsettings
 if PATH=~/bin:$PATH bloodshot-setup; then exit 1; fi; [ -e ~/.config/bloodshot/gnome-shortcuts/show-screenshot-ui ]
 bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
+# Nor does it go when GNOME's settings can't be read any more, and you're told how to go on.
+for part in "get $shell.keybindings show-screenshot-ui" "get $media custom-keybindings"; do
+  printf '#!/bin/sh\ncase "$*" in "set "*custom-keybindings*) touch ~/late; exit 1 ;; "reset "*) exit 0 ;; "%s") [ ! -e ~/late ] || exit 1 ;; esac\nexec %s "$@"\n' "$part" "$real" > ~/bin/gsettings
+  if PATH=~/bin:$PATH bloodshot-setup 2> ~/said; then exit 1; fi; grep 'To give them back: bloodshot-setup --remove' ~/said
+  rm ~/late; [ -e ~/.config/bloodshot/gnome-shortcuts/show-screenshot-ui ]
+  bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
+done
 # A key that runs another program is left to it, and so is what GNOME has there.
 mine=$media.custom-keybinding:$at/mine/; gsettings set $mine binding '<shift>Print'; before=$(gsettings get $shell.keybindings screenshot)
 bloodshot-setup | grep '^Shift+Print is on another shortcut of yours'; bloodshot-setup

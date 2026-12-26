@@ -133,7 +133,11 @@ undo() {
   echo "The shortcuts couldn't be set up, so what was changed is changed back." >&2
   for n in $moved; do put "$(at $n)" command "$from $(does $n)" || true; done
   [ -n "$new" ] || return 0
-  now=$(gsettings get $media custom-keybindings); left=$(entries "$now")
+  now=$(gsettings get $media custom-keybindings) || {
+    echo "GNOME's shortcuts can't be read, so its own for screenshots may still be off. Their backup is in $saved. To give them back: ${UNDO:-$0} --remove" >&2
+    return 0
+  }
+  left=$(entries "$now")
   for n in $new; do left=$(without "$left" $n); done
   put $media custom-keybindings "$(list "$left")" || true
   for n in $new; do
@@ -142,8 +146,8 @@ undo() {
     case $was in
       kept) ;;
       default)
-        gsettings reset $shell "$key"; default=$(GSETTINGS_BACKEND=memory gsettings get $shell "$key")
-        [ "$(gsettings get $shell "$key")" = "$default" ] && rm -f "${saved:?}/${key:?}" ;;
+        gsettings reset $shell "$key"; default=$(GSETTINGS_BACKEND=memory gsettings get $shell "$key") &&
+        now=$(gsettings get $shell "$key") && [ "$now" = "$default" ] && rm -f "${saved:?}/${key:?}" ;;
       *) put $shell "$key" "$was" && rm -f "${saved:?}/${key:?}" ;;
     esac || echo "GNOME didn't take $key back. Its backup is in $saved." >&2
   done
