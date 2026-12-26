@@ -82,25 +82,4 @@ rm -r "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts"
 expect "$shell" show-screenshot-ui "$ui"
 expect "$shell" screenshot "$screen"
 echo "ok   upgrades from 0.1.0 return the keys to GNOME"
-
-# Without GNOME's schemas, as after moving to another desktop.
-gsettings set "$shell" screenshot "['<Super>j']"
-./install.sh
-./shortcuts.sh
-XDG_DATA_DIRS=/nowhere ./install.sh --remove
-test ! -e "$HOME/.local/bin/bloodshot"
-test ! -e "$HOME/.local/share/gnome-shell/extensions/bloodshot@bloodshot/extension.js"
-grep -qF '<Super>j' "$XDG_CONFIG_HOME/bloodshot/gnome-shortcuts/screenshot"
-echo "ok   it can be removed after GNOME is gone, and keeps the backup"
-
-# Any other trouble with the shortcuts must stop the removal: the Print key would do nothing.
-./install.sh
-mkdir "$HOME/broken"
-printf '#!/bin/sh\n[ "$1" != set ] || { echo "The key is not writable" >&2; exit 1; }\nexec /usr/bin/gsettings "$@"\n' > "$HOME/broken/gsettings"
-chmod +x "$HOME/broken/gsettings"
-if PATH="$HOME/broken:$PATH" ./install.sh --remove; then echo "FAIL removal hid a failure" >&2; exit 1; fi
-test -x "$HOME/.local/bin/bloodshot"
-./install.sh --remove
-test ! -e "$HOME/.local/bin/bloodshot"
-echo "ok   removal stops if the shortcuts can't be given back"
 TEST

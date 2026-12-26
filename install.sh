@@ -21,16 +21,11 @@ shell=org.gnome.shell
 icons() { [ ! -f "$data/icons/hicolor/icon-theme.cache" ] || gtk-update-icon-cache -f -t -q "$data/icons/hicolor" 2>/dev/null || true; }
 # GNOME's list of extensions that are switched on, without ours. Anyone else's stay, in order.
 others() { gsettings get $shell enabled-extensions | tr -d "[]' " | sed 's/^@as//' | tr ',' '\n' | grep -vx "$ext" | grep . || true; }
-# Whether GNOME's settings exist at all. Someone who has left GNOME can still remove the rest.
-gnome() { gsettings writable $shell enabled-extensions >/dev/null 2>&1; }
 list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.*/[&]/'; }
 
 if [ "${1:-}" = --remove ]; then
   # Or the Print key would be left doing nothing.
-  if [ -d "$config/bloodshot/gnome-shortcuts" ] || gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then
-    if gnome; then ./shortcuts.sh --remove
-    else echo "GNOME isn't installed any more. The backup of its screenshot shortcuts stays in $config/bloodshot/gnome-shortcuts."; fi
-  fi
+  if [ -d "$config/bloodshot/gnome-shortcuts" ] || gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings 2>/dev/null | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
   rm -f "$bin" "$frame" "$entry" "$icon" "$auto" "$fonts/Inter-Medium.ttf" "$fonts/Inter-LICENSE.txt"
   # Older installers also set an explicit default. Leave any replacement alone.
   if [ -f "$mime" ] && grep -Eq '^x-scheme-handler/bloodshot=bloodshot\.desktop;?$' "$mime"; then
@@ -40,7 +35,7 @@ if [ "${1:-}" = --remove ]; then
   rmdir "$fonts" 2>/dev/null || true
   icons
   if [ -d "$data/gnome-shell/extensions/$ext" ]; then
-    if gnome; then left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}"; fi
+    left=$(list $(others)); gsettings set $shell enabled-extensions "${left:-[]}"
     rm -f "$data/gnome-shell/extensions/$ext/extension.js" "$data/gnome-shell/extensions/$ext/metadata.json"
     rmdir "$data/gnome-shell/extensions/$ext" 2>/dev/null || true
   fi

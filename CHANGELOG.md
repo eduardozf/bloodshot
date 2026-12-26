@@ -10,7 +10,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 - Copying text or QR codes in the editor now reads the same picture as Ctrl+Shift+C, including the crop and annotations.
 - Save As keeps the picture you started saving even if you open another one before choosing a file.
 - Both programs in the Linux download now start on Ubuntu 22.04.
-- Removing Bloodshot restores your previous GNOME screenshot shortcuts and leaves later changes alone. It also works after GNOME itself is gone.
+- Removing Bloodshot restores your previous GNOME screenshot shortcuts and leaves later changes alone.
 
 ## 0.1.0 – 2026-12-25
 
