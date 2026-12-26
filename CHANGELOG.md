@@ -10,6 +10,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 - The secret key for uploads is kept in your desktop's keyring instead of the settings file. One that's in the file already moves at your next upload. If there is no keyring, or you turn down its password prompt, the key stays in the settings file. If you go back to an older version, type the key again.
 - Packages: `bloodshot_amd64.deb` for Debian 12, Ubuntu 22.04 and newer, and a `PKGBUILD` for Arch. After installing one, `bloodshot-setup` puts Bloodshot on GNOME's Print key.
 - **Check for updates** in the settings asks GitHub whether there's a newer version. Bloodshot still never does that by itself.
+- Setting up the GNOME shortcuts leaves Print or Shift+Print alone when another shortcut of yours is on it.
 - `install.sh --remove` keeps Bloodshot if it can't give your GNOME shortcuts back. Where `gsettings` is missing altogether, `--remove --force` removes it anyway.
 
 ## 0.1.1 – 2026-12-25

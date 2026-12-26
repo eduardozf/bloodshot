@@ -96,7 +96,7 @@ gsettings set $area binding Print; gsettings set $area command "'\"/usr/bin/bloo
 [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/']" ]
 # What was switched off before stays off, however often it's removed.
 gsettings set $shell.keybindings show-screenshot-ui '[]'; bloodshot-setup
-gsettings set $area command firefox; gsettings set $area binding '<Super>p'; bloodshot-setup | grep -x 'Super+p runs a command of yours, and stays that way.'
+gsettings set $area command firefox; gsettings set $area binding '<Super>p'; bloodshot-setup | grep -x 'Super+p still runs firefox'
 bloodshot-setup --remove; bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
 # A key is GNOME's again unless a shortcut that stays is on that very key.
 gsettings reset $shell.keybindings show-screenshot-ui; gsettings reset $shell.keybindings screenshot; bloodshot-setup
@@ -106,6 +106,7 @@ gsettings set $area binding '<Shift>Print'; bloodshot-setup --remove
 # A setup that fails only takes back its own part. The other shortcut and its options stay.
 gsettings set $area binding '<Super>w'; gsettings set $area command '/usr/bin/bloodshot window'; before=$(state)
 fake '"set "*bloodshot-screen*'; refuses ~/bin:$PATH --autostart; [ "$(gsettings get $area command)" = "'/usr/bin/bloodshot window'" ]
+bloodshot-setup | grep -x 'Super+w still runs /usr/bin/bloodshot window'
 bloodshot-setup --remove; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
 # Our shortcuts taken out by hand, and a new one for GNOME's: that's the one to give back.
 gsettings reset $shell.keybindings screenshot; bloodshot-setup
@@ -113,6 +114,28 @@ gsettings set $media custom-keybindings "['$at/mine/', '/org/my shortcut/']"; gs
 bloodshot-setup; bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings screenshot)" = "['<Super>m']" ]
 [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
 gsettings reset $shell.keybindings screenshot
+# Without a way back to GNOME's own keys, their backup stays.
+fake '"set "*bloodshot-screen*'; sed -i 's/ exit 1 ;; esac/ exit 1 ;; "reset "*show-screenshot-ui) exit 0 ;; esac/' ~/bin/gsettings
+if PATH=~/bin:$PATH bloodshot-setup; then exit 1; fi; [ -e ~/.config/bloodshot/gnome-shortcuts/show-screenshot-ui ]
+bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
+# Nor does it go when GNOME's settings can't be read any more, and you're told how to go on.
+for part in "get $shell.keybindings show-screenshot-ui" "get $media custom-keybindings"; do
+  printf '#!/bin/sh\ncase "$*" in "set "*custom-keybindings*) touch ~/late; exit 1 ;; "reset "*) exit 0 ;; "%s") [ ! -e ~/late ] || exit 1 ;; esac\nexec %s "$@"\n' "$part" "$real" > ~/bin/gsettings
+  if PATH=~/bin:$PATH bloodshot-setup 2> ~/said; then exit 1; fi; grep 'To give them back: bloodshot-setup --remove' ~/said
+  rm ~/late; [ -e ~/.config/bloodshot/gnome-shortcuts/show-screenshot-ui ]
+  bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
+done
+# A key that runs another program is left to it, and so is what GNOME has there.
+mine=$media.custom-keybinding:$at/mine/; gsettings set $mine binding '<shift>Print'; before=$(gsettings get $shell.keybindings screenshot)
+bloodshot-setup | grep '^Shift+Print is on another shortcut of yours'; bloodshot-setup
+[ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/']" ]
+[ "$(gsettings get $shell.keybindings screenshot)" = "$before" ]; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "@as []" ]
+bloodshot-setup --remove; [ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]
+gsettings set $mine binding Print; bloodshot-setup; [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-screen/']" ]
+[ "$(gsettings get $shell.keybindings show-screenshot-ui)" = "['Print']" ]; bloodshot-setup --remove; gsettings reset $mine binding
+# Even if that's our other shortcut.
+bloodshot-setup; gsettings set $area binding '<Shift>Print'; gsettings set $media custom-keybindings "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/']"
+bloodshot-setup | grep '^Shift+Print is on another'; [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/']" ]; bloodshot-setup --remove
 
 # An autostart entry of your own stays, and so does ours once you've changed it.
 bloodshot-setup --autostart; bloodshot-setup --autostart; sed -i 's/^Exec=.*/Exec=bloodshot area/' $auto; before=$(cat $auto)
@@ -125,6 +148,8 @@ mkdir -p ~/.local/bin; install -m 755 /usr/bin/bloodshot ~/.local/bin/; /usr/sha
 refuses "$PATH" --remove; refuses "$PATH" --autostart
 gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'$HOME/.local/bin/bloodshot area'"
 rm ~/.local/bin/bloodshot; fake '"set "*command*'; sed -i 's/exit 1 ;;/exit 0 ;;/' ~/bin/gsettings; refuses ~/bin:$PATH --autostart
+fake '"set "*bloodshot-screen*'; refuses ~/bin:$PATH --autostart
+gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'$HOME/.local/bin/bloodshot area'"
 bloodshot-setup
 # A command that's stored without its space isn't the same command.
 bloodshot-setup --remove; before=$(state)
