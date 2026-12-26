@@ -5,7 +5,8 @@ def cancelled():
 
 window("bs.red", "#d02020"); time.sleep(1.5)
 app = start([BIN], "bloodshot.log"); time.sleep(1.5)
-key(ESC); key(ESC); time.sleep(0.5)  # out of the overview, where X programs can't see the pointer
+key(ESC); key(ESC)  # out of the overview, where X programs can't see the pointer
+until(lambda: "active True" in heard("bs.red"), 10); time.sleep(0.5)
 move(2900, 500); time.sleep(0.2)
 base = look("g0"); ok(size(base) == (3840, 1080), "two screens", size(base))
 ok(pixel(base, 700, 400) != pixel(base, 2620, 400), "with the red window on the left one")
@@ -23,18 +24,18 @@ for n, cmd, want in ((1, "grab/fullscreen?then=copy", "picture 1920 1080"),):
     def paste(): button(True); button(False); key(X); key(V); time.sleep(0.3); return want in heard("bs.red")
     ok(until(paste, 4), "a native app can paste a capture", heard("bs.red"))
 before = heard("bs.red")
-run("grab/area?then=save"); time.sleep(1.2); look("g2")
+open_picker("grab/area?then=save"); look("g2")
 key(X); key(ESC); time.sleep(0.4)
 ok(cancelled(), "Escape cancels the picker")
 ok("key" not in heard("bs.red")[len(before):], "keys don't reach the app underneath", heard("bs.red")[len(before):])
 ok(until(lambda: heard("bs.red").strip().endswith("active True"), 2), "the app gets the keyboard back", heard("bs.red")[-60:])
 key(X); ok(until(lambda: heard("bs.red").endswith("key x\n"), 2), "and hears keys again", heard("bs.red")[-60:])
-run("grab/area?then=save"); time.sleep(1.2)
+open_picker("grab/area?then=save")
 p = taken(lambda: drag(2000, 100, 300, 200)); ok(size(p) == (300, 200), "an area can be dragged", size(p))
-run("grab/window?then=save"); time.sleep(1.2); look("g4")
+open_picker("grab/window?then=save"); look("g4")
 p = taken(lambda: drag(300, 150, 200, 120)); ok(size(p) == (200, 120), "without a window to find, an area is drawn", size(p))
 
-run("grab/area?then=edit"); time.sleep(1.2); drag(300, 150, 500, 300); time.sleep(1.5); look("g5")
+open_picker("grab/area?then=edit"); drag(300, 150, 500, 300); time.sleep(1.5); look("g5")
 key(CTRL, 17); time.sleep(0.5)
 subprocess.run([BIN], timeout=5); time.sleep(0.8); look("g6"); key(ESC); time.sleep(0.4); look("g7")
 ink = lambda p, x, y: sum(pixel(p, x, y)) < 130

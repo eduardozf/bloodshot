@@ -154,6 +154,10 @@ def taken(do, s=6):
 def same(p, want): return p is not None and all(abs(a - b) < 3 for a, b in zip(p, want))
 def size(p): return p and (p.get_width(), p.get_height())
 def run(cmd): subprocess.run([BIN, cmd], timeout=5)
+def picker(): return "+0+0" in subprocess.run("xwininfo -root -tree | grep 'Bloodshot capture'", shell=True, capture_output=True, text=True).stdout
+def open_picker(cmd):
+    """Opens the picker, however long this computer takes for it, and gives it a moment to settle."""
+    run(cmd); until(picker, 10); time.sleep(0.5)
 
 if os.environ.get("STILL"): key(ESC); key(ESC); time.sleep(0.4)  # GNOME may begin with the overview
 try:
