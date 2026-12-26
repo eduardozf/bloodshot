@@ -4,6 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 blood pkg fetch
 mkdir -p build
+# Ubuntu 22.04's loader cannot read packed relative relocations.
+export BLOOD_NO_RELR=1
 blood build bloodshot.main --release -o build/bloodshot
 sh frames/build.sh
 name=bloodshot-linux-x86_64

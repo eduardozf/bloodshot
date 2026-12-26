@@ -20,14 +20,16 @@ You need [Blood 0.0.22](https://github.com/anomalyco/blood/releases) and the pac
 ```sh
 blood test --all-reaching                          # unit and property tests
 blood build bloodshot.main --release -o build/bloodshot
-frames/build.sh                                    # build/bloodshot-frame, next to it
+sh frames/build.sh                                 # build/bloodshot-frame, next to it
 e2e/run.sh                                         # the real program on hidden X11 and Sway displays
-STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot e2e/gnome.sh   # and in a hidden GNOME
+STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot sh e2e/gnome.sh   # and in a hidden GNOME
 ```
 
 `STILL=1` runs the hidden GNOME with the extension, and leaving it out runs it without. Both must work. Neither these nor `e2e/run.sh` touch your own desktop. What `e2e/run.sh` needs installed is in its first lines.
 
-CI runs the unit tests and `e2e/run.sh` on every pull request. It has no GNOME, so run `e2e/gnome.sh` yourself when you change how captures work there.
+CI runs the unit tests and `e2e/run.sh` on every pull request. It has no GNOME session, so run `sh e2e/gnome.sh` yourself when you change how captures work there.
+
+Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container.
 
 Blood is a young language and this pins version 0.0.22. Expect to adjust the code for newer ones.
 

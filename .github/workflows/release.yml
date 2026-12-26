@@ -16,6 +16,8 @@ jobs:
         with: { persist-credentials: false }
       - run: .github/setup.sh
       - run: .github/package.sh
+      - name: Run the packaged binaries on Ubuntu 22.04
+        run: e2e/ubuntu.sh
       - name: The tag, the program and the changelog have to agree
         run: |
           v=${GITHUB_REF_NAME#v}

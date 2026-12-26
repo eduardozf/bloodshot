@@ -8,8 +8,11 @@ pub struct Job {
     pub about: str
 }
 
-@derive(Copy, Eq)
-pub enum JobKind { Codes, Words, Upload, Remove, SaveAs, Open, Print, Sound }
+pub enum JobKind {
+    Codes, Words, Upload, Remove, Open, Print, Sound
+    /// Keep the picture the dialog opened for, even if the editor moves on.
+    SaveAs(svg.Canvas)
+}
 
 /// Where a program named on PATH lives.
 pub fn find_tool(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {

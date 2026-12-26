@@ -20,21 +20,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: .github/setup.sh
+      - run: >-
+          .github/setup.sh gnome-shell-common gnome-settings-daemon-common libglib2.0-bin
+          dbus-daemon desktop-file-utils xdg-utils
       - run: blood pkg fetch
       - run: blood check
       - run: blood test --all-reaching
       - name: Build the release package
         run: .github/package.sh
-      - name: Install it without Blood, and remove it
-        run: |
-          export HOME=$RUNNER_TEMP/home PATH=/usr/bin:/bin
-          mkdir -p "$HOME"
-          cd build/bloodshot-linux-x86_64
-          ./install.sh --autostart
-          "$HOME/.local/bin/bloodshot" --version
-          ./install.sh --remove
-          test ! -e "$HOME/.local/bin/bloodshot"
+      - name: Install, reinstall and remove it without Blood
+        run: e2e/install.sh
+      - name: Run the packaged binaries on Ubuntu 22.04
+        run: e2e/ubuntu.sh
 
   desktop:
     name: The real program on X11 and Sway
@@ -44,9 +41,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: >-
-          .github/setup.sh xvfb openbox xdotool xclip imagemagick xterm tesseract-ocr zbar-tools qrencode
+          .github/setup.sh xvfb xauth openbox xdotool xclip imagemagick xterm tesseract-ocr zbar-tools qrencode
           picom stalonetray zenity sway xwayland grim foot dbus-x11 x11-utils python3-xlib python3-dbus python3-gi
       - run: .github/package.sh
-      - run: e2e/run.sh capture read share editor windows
+      - run: e2e/run.sh capture read share editor export windows
       - if: always()
         run: e2e/run.sh drag wayland keys fuzz
