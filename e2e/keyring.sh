@@ -113,6 +113,8 @@ class Prompt(dbus.service.Object):
     def answer(self):
         if os.path.exists(os.environ['HOME'] + '/vanish'): os._exit(0)
         global locked
+        slow = os.environ['HOME'] + '/slow'
+        if os.path.exists(slow): os.remove(slow); GLib.timeout_add(1500, self.answer); return
         no = os.path.exists(os.environ['HOME'] + '/refuse'); locked = no
         open(os.environ['HOME'] + '/asked', 'a').write('x'); self.Completed(no, dbus.Array([], signature='o', variant_level=1))
     @dbus.service.signal(S + 'Prompt', signature='bv')
@@ -143,6 +145,11 @@ check "a locked keyring asks, and then takes the key" wait_for absent first
 used first && ok "and the upload goes on" || wait_for used first || bad "upload after unlocking"
 [ "$(cat "$HOME/asked")" = x ] && ok "it asks once" || bad "asked $(cat "$HOME/asked")"
 stop; kill $K; wait $K 2>/dev/null
+# While the keyring asks, another copy gets a new key: that's the one to go on with.
+rm "$HOME/stored"; touch "$HOME/slow"; locked; fresh first; start; upload; sleep 0.8; fresh newer
+check "a key another copy got meanwhile isn't replaced by the earlier one" wait_for used newer
+stop; start; upload; check "nor is it after a restart" wait_for used newer
+stop; kill $K; wait $K 2>/dev/null
 touch "$HOME/refuse"; locked; start; settings; xdotool key ctrl+a Escape; sleep 0.8
 kept && [ -e "$HOME/stored" ] && ok "a key that can't be taken out isn't forgotten about" || bad "clearing a locked key: $(grep secret "$conf")"
 rm "$HOME/refuse"; click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
@@ -172,6 +179,8 @@ wait $K 2>/dev/null
 
 # No keyring at all.
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
+fresh ""; start; fresh other; upload; check "a key from another copy is used" wait_for used other
+settings; xdotool key ctrl+a Escape; check "and one of its keys can be cleared" wait_for absent other; stop
 fresh ""; start; settings; xdotool type plain; xdotool key Escape
 check "without a keyring the key goes to the settings" wait_for says "s3-secret-key = plain"
 snap keyring-none; [ "$(stat -c %a "$conf")" = 600 ] && ok "which only you can read" || bad "settings mode"

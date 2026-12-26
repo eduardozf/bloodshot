@@ -1022,50 +1022,51 @@ priv fn App.heed_typed(mut a: App) needs { Desktop } {
     a.heed_file()
     if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
-        let names = split_names(a.cfg.left)
+        let was: str = a.cfg.kept.clone()
+        let text: str = a.cfg.text(.SecretKey).to_owned()
+        let names = names_in(a.cfg.left)
         if !a.cfg.kept.is_empty() { names.push(a.cfg.kept.clone()) }
         let rest = forget_secrets(names, false)
         if !rest.is_empty() { a.say("Couldn't take the secret key out of your keyring", "", .None) }
         let stays = false
         a.cfg.left = ""
         for name in rest { if name == a.cfg.kept { stays = true } else { a.leave(name) } }
+        // Another copy may have a new one by now, which isn't the one that was cleared.
+        a.heed_file()
+        if a.cfg.kept != was || a.cfg.text(.SecretKey) != text { return }
         if !stays { a.cfg.kept = "" }
         a.cfg.texts[setting_index(.SecretKey)] = ""
-    } else if !a.put_away(secret) {
+    } else if !a.put_away(secret, true) {
         if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
         a.cfg.texts[setting_index(.SecretKey)] = secret
         a.say("Couldn't use a keyring, so the secret key is in the settings file", "", .None)
     }
 }
 
-priv fn split_names(s: str) -> Vec<str> { [n.clone() for n in s.split(" ") if !n.is_empty()] }
-
 /// Notes a secret that's to be taken out of the keyring.
 priv fn App.leave(mut a: App, name: str) { a.cfg.left = if a.cfg.left.is_empty() { name.clone() } else { "${a.cfg.left} $name" } }
 
 /// Puts the upload secret into the keyring, and takes it out of the settings once it's there. Each
-/// one has a name of its own, so that an earlier one is never taken for it, wherever that is.
-priv fn App.put_away(mut a: App, secret: str) -> bool needs { Desktop } {
+/// one has a name of its own, so that an earlier one is never taken for it, wherever that is. One
+/// that wasn't just typed gives way if another copy has changed it while the keyring asked.
+priv fn App.put_away(mut a: App, secret: str, typed: bool) -> bool needs { Desktop } {
     a.no_keyring = true
     let .Some(name) = random_name() else { return false }
-    match keep_secret(name, secret) {
+    let taken = keep_secret(name, secret)
+    a.heed_file()
+    match taken {
         .No => return false
         .Perhaps => { a.leave(name); return false }
         .Yes => {}
     }
     a.no_keyring = false
+    if !typed && (!a.cfg.kept.is_empty() || a.cfg.text(.SecretKey) != secret) { a.leave(name); return false }
     if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
     a.cfg.kept = name
     a.cfg.texts[setting_index(.SecretKey)] = ""
     // The settings on disk still count on the earlier one until they're written.
-    if a.write_settings() { a.cfg.left = join_names(forget_secrets(split_names(a.cfg.left), true)) }
+    if a.write_settings() { a.cfg.left = names_of(forget_secrets(names_in(a.cfg.left), true)) }
     true
-}
-
-priv fn join_names(names: Vec<str>) -> str {
-    let out = ""
-    for n in names { out = if out.is_empty() { n.clone() } else { "$out $n" } }
-    out
 }
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
@@ -1079,7 +1080,7 @@ priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
     }
     // One from before there was a keyring, or from while it couldn't be used.
     let secret: str = a.cfg.text(.SecretKey).to_owned()
-    if !a.no_keyring { let _ = a.put_away(secret) }
+    if !a.no_keyring && !a.put_away(secret, false) && (!a.cfg.kept.is_empty() || a.cfg.text(.SecretKey) != secret) { return a.secret() }
     .Some(secret)
 }
 
@@ -1097,6 +1098,7 @@ priv fn random_name() -> Option<str> needs { std.sys.Random } {
 priv fn upload_path(key: str) -> str needs { std.sys.Env, std.sys.Fs } { "${cache_dir()}/upload-$key" }
 
 priv fn App.upload(mut a: App) needs { Desktop } {
+    a.heed_file()
     if !a.cfg.can_upload() { a.open_settings(4); return }
     if !find_tool("curl") { a.say("Install curl to upload", "", .None); return }
     let .Some(secret) = a.secret() else { return }
@@ -1597,7 +1599,7 @@ priv fn App.dropped(mut a: App, ev: Event) -> bool needs { Desktop } {
 /// Another copy of the program may run on another display, with the same settings.
 priv fn App.heed_file(mut a: App) needs { Desktop } {
     let text = std.sys.Fs.read_text("${config_dir()}/config") ?? ""
-    if !text.is_empty() { a.cfg.heed_file(a.saved, text) }
+    if !text.is_empty() { a.saved = a.cfg.heed_file(a.saved, text) }
 }
 
 /// Writes the settings if they've changed, and answers whether the file has them.
