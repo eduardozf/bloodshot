@@ -13,11 +13,13 @@ command -v gsettings >/dev/null && gsettings writable $shell screenshot >/dev/nu
 
 # Our entries leave the list; anyone else's stay, in order.
 keys=$(gsettings get $media custom-keybindings)
-ours="^$base/bloodshot-(area|screen)/$"
-paths=$(printf '%s\n' "$keys" | tr -d "[]' " | sed 's/^@as//' | tr ',' '\n')
-others=$(printf '%s\n' "$paths" | grep -Ev "$ours" | grep . || true)
+ours="^'$base/bloodshot-(area|screen)/'$"
+# A list as gsettings prints it, one entry a line and just as it was written, and back again.
+entries() { printf '%s\n' "$1" | sed "s/^@as //; s/^\[//; s/\]\$//; s/\(['\"]\), \(['\"]\)/\1\n\2/g"; }
+list() { printf '[%s]\n' "$(printf '%s\n' "$@" | grep . | sed ':a; N; $!ba; s/\n/, /g')"; }
+paths=$(entries "$keys")
+others=$(printf '%s\n' "$paths" | grep -Ev "$ours" || true)
 registered() { printf '%s\n' "$paths" | grep -Eq "$ours"; }
-list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.*/[&]/'; }
 
 if [ "${1:-}" = --remove ]; then
   [ -d "$saved" ] || registered || exit 0
@@ -29,7 +31,7 @@ if [ "${1:-}" = --remove ]; then
   # its backup goes.
   stuck() { echo "GNOME didn't take its screenshot shortcuts back. Their backup is still in $saved." >&2; exit 1; }
   if registered; then
-    left=$(list $others); gsettings set $media custom-keybindings "${left:-[]}"
+    gsettings set $media custom-keybindings "$(list "$others")"
     now=$(gsettings get $media custom-keybindings)
     case $now in *"$base/bloodshot-area/"* | *"$base/bloodshot-screen/"*) stuck ;; esac
   fi
@@ -59,13 +61,13 @@ put() {
   now=$(gsettings get "$1" "$2")
   case $now in
     \'* | \"*) now=${now#?}; now=${now%?} ;;
-    *) now=$(printf '%s\n' "$now" | sed "s/^@as //; s/', '/','/g") ;;
+    *) now=${now#@as } ;;
   esac
   [ "$now" = "$3" ] || { echo "GNOME didn't store $2." >&2; return 1; }
 }
 add() {
   at="$media.custom-keybinding:$base/bloodshot-$1/"
-  if printf '%s\n' "$paths" | grep -Fxq "$base/bloodshot-$1/"; then
+  if printf '%s\n' "$paths" | grep -Fxq "'$base/bloodshot-$1/'"; then
     # Yours to change, unless it's still for an installation of ours that has gone.
     now=$(gsettings get "$at" command)
     for old in "$HOME/.local/bin/bloodshot" /usr/bin/bloodshot; do
@@ -91,5 +93,5 @@ if ! registered; then
 fi
 add area "Bloodshot: capture area" area Print
 add screen "Bloodshot: capture screen" fullscreen "<Shift>Print"
-put $media custom-keybindings "$(list $others $base/bloodshot-area/ $base/bloodshot-screen/)"
+put $media custom-keybindings "$(list "$others" "'$base/bloodshot-area/'" "'$base/bloodshot-screen/'")"
 echo "Print captures an area and Shift+Print the screen. Undo with: $0 --remove"
