@@ -62,6 +62,10 @@ check "clearing it takes it out of the keyring" wait_for holds ""
 says 's3-secret-in-keyring = no' && says 's3-secret-key = ' && ok "and out of the settings" || bad "settings after clearing: $(grep secret "$conf")"
 rm -f "$HOME/used"; click $((X+530)) $((Y+393)); sleep 0.5
 [ ! -e "$HOME/used" ] && holds "" && ok "without a key nothing is asked of the bucket" || bad "deleting an upload without a key"
+stop; fresh one; start; upload; wait_for used one; stop
+one=$conf; export XDG_CONFIG_HOME="$HOME/other"; conf="$XDG_CONFIG_HOME/bloodshot/config"; mkdir -p "$(dirname "$conf")"
+fresh two; start; upload; wait_for used two; stop; export XDG_CONFIG_HOME=; conf=$one
+start; upload; check "each folder of settings has a key of its own" wait_for used one
 stop; kill $K; wait $K 2>/dev/null
 
 # From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.
@@ -86,6 +90,7 @@ class Prompt(dbus.service.Object):
             m = dbus.lowlevel.SignalMessage(ROOT + '/prompt', S + 'Prompt', 'Completed'); m.append(*what, signature=sign); other.send_message(m)
         other.flush()
     def answer(self):
+        if os.path.exists(os.environ['HOME'] + '/vanish'): os._exit(0)
         global locked
         no = os.path.exists(os.environ['HOME'] + '/refuse'); locked = no
         open(os.environ['HOME'] + '/asked', 'a').write('x'); self.Completed(no, dbus.Array([], signature='o', variant_level=1))
@@ -127,8 +132,19 @@ check "an upload works though the prompt is turned down" wait_for used second
 check "and the key stays in the settings" says "s3-secret-key = second"
 upload; wait_for used second; [ "$(cat "$HOME/asked")" = x ] && ok "without asking at every upload" || bad "asked $(cat "$HOME/asked")"
 settings; xdotool key ctrl+a; xdotool type hurried; xdotool key Return; sleep 0.1; "$BIN" quit; wait "$app"
-check "quitting while the keyring asks keeps the key" says "s3-secret-key = hurried"; start
+check "quitting while the keyring asks keeps the key" says "s3-secret-key = hurried"
+# One the keyring has already is replaced while it's locked, and then cleared.
+rm "$HOME/refuse"; fresh stays; start; upload; check "and it goes into the keyring next time" wait_for absent stays
+stop; kill $K; wait $K 2>/dev/null; touch "$HOME/refuse"; locked
+start; settings; xdotool type instead; xdotool key Escape; check "a locked keyring leaves a new key in the settings" wait_for says "s3-secret-key = instead"
+click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape; wait_for absent instead
+says 's3-secret-in-keyring = earlier' && [ -e "$HOME/stored" ] && ok "and the earlier one isn't forgotten about" || bad "the earlier one: $(grep secret "$conf")"
+rm "$HOME/refuse"; click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
+wait_for says 's3-secret-in-keyring = no'; [ ! -e "$HOME/stored" ] && ok "until it's gone" || bad "the earlier one is still there"
 stop; kill $K; wait $K 2>/dev/null
+touch "$HOME/vanish"; locked; fresh ""; start; settings; xdotool type orphan; xdotool key Return; sleep 0.1; t=$(date +%s); "$BIN" quit; wait "$app"
+says "s3-secret-key = orphan" && [ $(($(date +%s) - t)) -lt 5 ] && ok "a keyring that goes away while it asks isn't waited for" || bad "waited $(($(date +%s) - t)) s, $(grep secret "$conf")"
+wait $K 2>/dev/null
 
 # No keyring at all.
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
@@ -136,4 +152,6 @@ fresh ""; start; settings; xdotool type plain; xdotool key Escape
 check "without a keyring the key goes to the settings" wait_for says "s3-secret-key = plain"
 snap keyring-none; [ "$(stat -c %a "$conf")" = 600 ] && ok "which only you can read" || bad "settings mode"
 upload; check "and uploads work" wait_for used plain
-stop; exit $FAILS
+chmod 500 "$(dirname "$conf")"; settings; xdotool key ctrl+a; xdotool type later; xdotool key Escape; sleep 0.5; says "s3-secret-key = plain" || bad "the settings could be written"
+chmod 700 "$(dirname "$conf")"; stop; check "settings that couldn't be written are tried again when quitting" says "s3-secret-key = later"
+exit $FAILS
