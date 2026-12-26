@@ -30,8 +30,8 @@ if [ "${1:-}" = --remove ]; then
     left=$(list $others); gsettings set $media custom-keybindings "${left:-[]}"
     now=$(gsettings get $media custom-keybindings)
     case $now in *"$base/bloodshot-area/"* | *"$base/bloodshot-screen/"*) stuck ;; esac
-    for n in area screen; do gsettings reset-recursively "$media.custom-keybinding:$base/bloodshot-$n/"; done
   fi
+  for n in area screen; do gsettings reset-recursively "$media.custom-keybinding:$base/bloodshot-$n/"; done
   # A new binding set after installation belongs to the user.
   for key in show-screenshot-ui screenshot; do
     now=$(gsettings get $shell "$key")
@@ -50,28 +50,38 @@ if [ "${1:-}" = --remove ]; then
   exit 0
 fi
 
+# Every value is read back here too. A failure on the way ends the script.
+plain() { printf '%s\n' "$1" | tr -d "'\" " | sed 's/^@as//'; }
+put() {
+  gsettings set "$1" "$2" "$3"
+  now=$(gsettings get "$1" "$2")
+  [ "$(plain "$now")" = "$(plain "$3")" ] || { echo "GNOME didn't store $2." >&2; return 1; }
+}
 add() {
   at="$media.custom-keybinding:$base/bloodshot-$1/"
   if printf '%s\n' "$paths" | grep -Fxq "$base/bloodshot-$1/"; then
     # Yours to change, unless the program it runs has gone.
-    now=$(gsettings get "$at" command | tr -d "'\""); command -v "${now%% *}" >/dev/null || gsettings set "$at" command "$bin $3"
+    now=$(gsettings get "$at" command); now=$(printf '%s\n' "$now" | tr -d "'\"")
+    if ! command -v "${now%% *}" >/dev/null; then put "$at" command "$bin $3"; fi
     return 0
   fi
-  gsettings set "$at" name "$2"; gsettings set "$at" command "$bin $3"; gsettings set "$at" binding "$4"
+  put "$at" name "$2"; put "$at" command "$bin $3"; put "$at" binding "$4"
 }
 # Remember each binding once. An empty file means to use GNOME's default.
 # On upgrades from versions without backups, the original values are gone.
 if ! registered; then
+  # With only half of this done, Print would do nothing.
+  trap 'code=$?; trap - EXIT; if [ $code != 0 ]; then "$0" --remove || true; fi; exit $code' EXIT
   mkdir -p "$saved"
   for key in show-screenshot-ui screenshot; do
     [ ! -f "$saved/$key" ] || continue
     value=$(gsettings get $shell "$key")
     if [ "$value" = "$(GSETTINGS_BACKEND=memory gsettings get $shell "$key")" ]; then value=; fi
     printf '%s' "$value" > "$saved/$key"
-    gsettings set $shell "$key" "[]"
+    put $shell "$key" "[]"
   done
 fi
 add area "Bloodshot: capture area" area Print
 add screen "Bloodshot: capture screen" fullscreen "<Shift>Print"
-gsettings set $media custom-keybindings "$(list $others $base/bloodshot-area/ $base/bloodshot-screen/)"
+put $media custom-keybindings "$(list $others $base/bloodshot-area/ $base/bloodshot-screen/)"
 echo "Print captures an area and Shift+Print the screen. Undo with: $0 --remove"
