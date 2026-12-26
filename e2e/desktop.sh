@@ -8,9 +8,10 @@ rm -rf "/tmp/bs-home-$N"; mkdir -p "$HOME"; export BLOODSHOT_FONT="${BLOODSHOT_F
 if ! xdpyinfo >/dev/null 2>&1; then
   Xvfb ":$N" -screen 0 1280x800x24 -noreset >/dev/null 2>&1 &
   i=0; while ! xdpyinfo >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
-  openbox >/dev/null 2>&1 & sleep 0.3
-  # One desktop, or the wheel over the background would switch to an empty one.
-  xdotool set_num_desktops 1
+  openbox >/dev/null 2>&1 &
+  # One desktop, or the wheel over the background would switch to an empty one. Openbox can lose a
+  # window that opens while it's starting, so nothing goes on until it has done this.
+  i=0; until [ "$(xdotool set_num_desktops 1 get_num_desktops 2>/dev/null)" = 1 ] || [ $i = 100 ]; do sleep 0.1; i=$((i+1)); done
 fi
 BIN=${BIN:-/tmp/bloodshot}
 OUT=${OUT:-/tmp/bs-out}; mkdir -p "$OUT"

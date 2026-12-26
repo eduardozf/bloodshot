@@ -3,7 +3,7 @@
 if [ "${1:-}" != --bus ]; then
   # A bus, a home and a runtime folder of its own keep this away from the real keyring.
   T=$(mktemp -d /tmp/bs-keyring.XXXXXX); mkdir -m 700 "$T/run"
-  XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" dbus-run-session -- sh "$0" --bus; code=$?
+  DISPLAY= WAYLAND_DISPLAY= XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" dbus-run-session -- sh "$0" --bus; code=$?
   rm -rf "$T"; exit $code
 fi
 N=30; OWN_BUS=$DBUS_SESSION_BUS_ADDRESS; . "$(dirname "$0")/desktop.sh"

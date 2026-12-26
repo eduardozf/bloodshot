@@ -5,6 +5,9 @@ rm -rf "$HOME" "$XDG_RUNTIME_DIR"; mkdir -p "$HOME"; mkdir -m 700 "$XDG_RUNTIME_
 BIN=${BIN:-/tmp/bloodshot}; OUT=${OUT:-/tmp/bs-out}; mkdir -p "$OUT"; FAILS=0
 ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; FAILS=$((FAILS+1)); }
 printf 'output HEADLESS-1 resolution 1280x800 bg #2B3A4A solid_color\nxwayland force\nfor_window [app_id="foot"] floating enable, move position 100 100\nexec env > %s/env\n' "$HOME" > "$HOME/sway"
+# Never the real desktop's bus: its portal would hand over a picture of the real screen.
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DISPLAY= WAYLAND_DISPLAY=
+for t in sway grim foot xclip xdotool dbus-launch; do command -v $t >/dev/null || { bad "$t is missing"; exit 1; }; done
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$HOME/sway" > "$HOME/sway.log" 2>&1 & SWAY=$!
 i=0; while [ ! -s "$HOME/env" ] && [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.5
 export DISPLAY=$(sed -n 's/^DISPLAY=//p' "$HOME/env") WAYLAND_DISPLAY=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$HOME/env")
