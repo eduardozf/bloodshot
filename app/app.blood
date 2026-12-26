@@ -1199,7 +1199,8 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
             } catch { std.sys.IoError { .. } => a.say("Couldn't save to $about", "", .None) }
         }
         .Open => if ok && !said.is_empty() { a.load_file(said) }
-        .Sound | .Browse => {}
+        .Sound => {}
+        .Browse => if !ok { a.say("It's at $RELEASES", "", .None) }
         .Update => {
             if release_version(said) is .Some(v) && ok {
                 if is_newer(v, VERSION) { a.say("Bloodshot $v is out", "See what's new", .OpenReleases) }
@@ -1468,8 +1469,9 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         }
         .CheckUpdates => {
             for j in a.jobs { if j.kind is .Update { return } }
-            // The address it leads to names the version, so nothing has to be downloaded.
-            if !a.job(.Update, "", "curl", ["--silent", "--show-error", "--proto", "=https", "--max-time", "15", "--output", "/dev/null", "--write-out", "%{redirect_url}", RELEASES], "") { a.say("Install curl to check for updates", "", .None); return }
+            // The address it leads to names the version, so nothing has to be downloaded. Without the
+            // user's own settings for curl, which could send along who they are.
+            if !a.job(.Update, "", "curl", ["--disable", "--silent", "--show-error", "--proto", "=https", "--max-time", "15", "--output", "/dev/null", "--write-out", "%{redirect_url}", RELEASES], "") { a.say("Install curl to check for updates", "", .None); return }
             a.say("Asking GitHub…", "", .None)
         }
         .ForgetLink(i) => {

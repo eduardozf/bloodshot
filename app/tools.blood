@@ -20,9 +20,9 @@ pub const RELEASES: str = "https://github.com/eduardozf/bloodshot/releases/lates
 
 /// The version a link to a release is about, such as 0.2.0, or nothing if it's another link.
 pub fn release_version(link: str) -> Option<str> {
-    let mark = "/eduardozf/bloodshot/releases/tag/v"
-    let at = link.find(mark) ?? return .None
-    let v: str = link[at + mark.len()..].clone()
+    let start = "https://github.com/eduardozf/bloodshot/releases/tag/v"
+    if !link.starts_with(start) { return .None }
+    let v: str = link[start.len()..].clone()
     let parts = v.split(".")
     if parts.len() != 3 { return .None }
     for p in parts { if p.len() > 6 || (std.num.parse_u64(p) ?? 1_000_000) == 1_000_000 { return .None } }
@@ -231,7 +231,7 @@ pub fn join_lines(s: str) -> str {
 
 test "versions are read from release links and compared as numbers" {
     assert release_version("https://github.com/eduardozf/bloodshot/releases/tag/v0.12.3") == Option.Some("0.12.3")
-    for other in ["", "https://github.com/eduardozf/bloodshot/releases", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2.x", "https://example.com/releases/tag/v9.9.9"] { assert release_version(other).is_none() }
+    for other in ["", "https://github.com/eduardozf/bloodshot/releases", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2", "https://github.com/eduardozf/bloodshot/releases/tag/v1.2.x", "https://example.com/eduardozf/bloodshot/releases/tag/v9.9.9", "x https://github.com/eduardozf/bloodshot/releases/tag/v9.9.9"] { assert release_version(other).is_none() }
     assert is_newer("0.10.0", "0.9.9") && is_newer("1.0.0", "0.99.99") && is_newer("0.1.2", "0.1.1")
     assert !is_newer("0.1.1", "0.1.1") && !is_newer("0.1.0", "0.1.1") && !is_newer("0.9.9", "0.10.0")
 }
