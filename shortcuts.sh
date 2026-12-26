@@ -21,8 +21,10 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 
 if [ "${1:-}" = --remove ]; then
   [ -d "$saved" ] || registered || exit 0
-  # Shortcuts from 0.1.0 have no backup. The folder says there's work left, should this be interrupted.
   mkdir -p "$saved"
+  # Shortcuts from 0.1.0 have no backup, so theirs is GNOME's default. The files say there's work
+  # left, should this be interrupted.
+  for key in show-screenshot-ui screenshot; do if registered && [ ! -f "$saved/$key" ]; then : > "$saved/$key"; fi; done
   # gsettings can report success although nothing was stored, so every value is read back before
   # its backup goes.
   stuck() { echo "GNOME didn't take its screenshot shortcuts back. Their backup is still in $saved." >&2; exit 1; }
@@ -32,8 +34,9 @@ if [ "${1:-}" = --remove ]; then
     case $now in *"$base/bloodshot-area/"* | *"$base/bloodshot-screen/"*) stuck ;; esac
   fi
   for n in area screen; do gsettings reset-recursively "$media.custom-keybinding:$base/bloodshot-$n/"; done
-  # A new binding set after installation belongs to the user.
+  # A new binding set after installation belongs to the user, and so does one that has no backup.
   for key in show-screenshot-ui screenshot; do
+    [ -f "$saved/$key" ] || continue
     now=$(gsettings get $shell "$key")
     [ "$now" = '@as []' ] || continue
     if [ -s "$saved/$key" ]; then
@@ -51,18 +54,23 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 # Every value is read back here too. A failure on the way ends the script.
-plain() { printf '%s\n' "$1" | tr -d "'\" " | sed 's/^@as//'; }
 put() {
   gsettings set "$1" "$2" "$3"
   now=$(gsettings get "$1" "$2")
-  [ "$(plain "$now")" = "$(plain "$3")" ] || { echo "GNOME didn't store $2." >&2; return 1; }
+  case $now in
+    \'* | \"*) now=${now#?}; now=${now%?} ;;
+    *) now=$(printf '%s\n' "$now" | sed "s/^@as //; s/', '/','/g") ;;
+  esac
+  [ "$now" = "$3" ] || { echo "GNOME didn't store $2." >&2; return 1; }
 }
 add() {
   at="$media.custom-keybinding:$base/bloodshot-$1/"
   if printf '%s\n' "$paths" | grep -Fxq "$base/bloodshot-$1/"; then
-    # Yours to change, unless the program it runs has gone.
-    now=$(gsettings get "$at" command); now=$(printf '%s\n' "$now" | tr -d "'\"")
-    if ! command -v "${now%% *}" >/dev/null; then put "$at" command "$bin $3"; fi
+    # Yours to change, unless it's still for an installation of ours that has gone.
+    now=$(gsettings get "$at" command)
+    for old in "$HOME/.local/bin/bloodshot" /usr/bin/bloodshot; do
+      if [ "$now" = "'$old $3'" ] && [ ! -e "$old" ]; then put "$at" command "$bin $3"; fi
+    done
     return 0
   fi
   put "$at" name "$2"; put "$at" command "$bin $3"; put "$at" binding "$4"
@@ -78,8 +86,8 @@ if ! registered; then
     value=$(gsettings get $shell "$key")
     if [ "$value" = "$(GSETTINGS_BACKEND=memory gsettings get $shell "$key")" ]; then value=; fi
     printf '%s' "$value" > "$saved/$key"
-    put $shell "$key" "[]"
   done
+  for key in show-screenshot-ui screenshot; do put $shell "$key" "[]"; done
 fi
 add area "Bloodshot: capture area" area Print
 add screen "Bloodshot: capture screen" fullscreen "<Shift>Print"

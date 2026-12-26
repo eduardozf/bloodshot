@@ -13,20 +13,19 @@ shareable extern service Vault {
     fn append_number(@ptr mut it: [u8], kind: i32, mut value: u32) -> u32 = "dbus_message_iter_append_basic";
 }
 
+priv const DAEMON: str = "org.freedesktop.DBus"
 priv const SECRETS: str = "org.freedesktop.secrets"
 priv const SERVICE: str = "org.freedesktop.Secret.Service"
 priv const HOME: str = "/org/freedesktop/secrets"
-/// What our one item is found by.
-priv const MARKS: Vec<(str, str)> = [("xdg:schema", "io.bloodshot.Upload"), ("application", "bloodshot")]
 /// How long the desktop may show its own password prompt.
 priv const PATIENCE: u64 = 60_000_000_000
 
 /// A connection of its own, since waiting for a prompt drops every other message on it. The
 /// keyring forgets the session once it's closed.
-priv struct Keyring { c: BusConn, session: str }
+priv struct Keyring { c: BusConn, session: str, marks: Vec<(str, str)> }
 
 /// Keeps the secret, in place of an earlier one, and answers whether it can be read back.
-pub fn keep_secret(secret: str) -> bool needs { Bus, Vault, std.sys.Clock } {
+pub fn keep_secret(secret: str) -> bool needs { Bus, Vault, std.sys.Clock, std.sys.Env } {
     let .Some(k) = Keyring.open() else { return false }
     defer k.close()
     provide { std.mem.Arena } {
@@ -40,14 +39,14 @@ pub fn keep_secret(secret: str) -> bool needs { Bus, Vault, std.sys.Clock } {
 }
 
 /// The secret kept earlier. The desktop may ask for the keyring's password first.
-pub fn kept_secret() -> Option<str> needs { Bus, Vault, std.sys.Clock } {
+pub fn kept_secret() -> Option<str> needs { Bus, Vault, std.sys.Clock, std.sys.Env } {
     let .Some(k) = Keyring.open() else { return .None }
     defer k.close()
     provide { std.mem.Arena } { try { k.find()? } catch { std.Malformed { .. } => .None } }
 }
 
 /// Whether the keyring has no secret of ours any more.
-pub fn forget_secret() -> bool needs { Bus, Vault, std.sys.Clock } {
+pub fn forget_secret() -> bool needs { Bus, Vault, std.sys.Clock, std.sys.Env } {
     let .Some(k) = Keyring.open() else { return false }
     defer k.close()
     provide { std.mem.Arena } {
@@ -132,9 +131,9 @@ priv fn It.number(mut i: It) -> u32 needs { Bus } {
 }
 
 /// Writes `a{ss}`.
-priv fn It.put_marks(mut i: It) needs { Bus, std.mem.Arena } fails { std.Malformed } {
+priv fn It.put_marks(mut i: It, marks: Vec<(str, str)>) needs { Bus, std.mem.Arena } fails { std.Malformed } {
     let list = i.open('a', "{ss}")?
-    for m in MARKS {
+    for m in marks {
         let pair = list.open('e', "")?
         pair.put('s', m.0)?
         pair.put('s', m.1)?
@@ -146,10 +145,11 @@ priv fn It.put_marks(mut i: It) needs { Bus, std.mem.Arena } fails { std.Malform
 /// What a call passes along.
 priv enum With { None, Hello, Name(str), Marks, These(str), Session(str), Item(str, str) }
 
-priv fn Keyring.open() -> Option<Keyring> needs { Bus, Vault } {
+priv fn Keyring.open() -> Option<Keyring> needs { Bus, Vault, std.sys.Env } {
     let .Some(c) = Vault.open(0, 0) else { return .None }
     Bus.keep_running(c, 0)
-    let k = Keyring { c, session: "" }
+    // What our one item is found by. Settings in another folder have a key of their own.
+    let k = Keyring { c, session: "", marks: [("xdg:schema", "io.bloodshot.Upload"), ("application", "bloodshot"), ("settings", config_dir())] }
     provide { std.mem.Arena } {
         try {
             if k.call(HOME, SERVICE, "OpenSession", .Hello)? is .Some(r) {
@@ -182,7 +182,7 @@ priv fn Keyring.call(k: Keyring, path: str, face: str, name: str, with: With) ->
         }
         .Name(s) => it.put('s', s)?
         .Session(s) => it.put('o', s)?
-        .Marks => it.put_marks()?
+        .Marks => it.put_marks(k.marks)?
         .These(o) => {
             let list = it.open('a', "o")?
             list.put('o', o)?
@@ -199,7 +199,7 @@ priv fn Keyring.call(k: Keyring, path: str, face: str, name: str, with: With) ->
             let about = props.open('e', "")?
             about.put('s', "org.freedesktop.Secret.Item.Attributes")?
             let marks = about.open('v', "a{ss}")?
-            marks.put_marks()?
+            marks.put_marks(k.marks)?
             about.close(mut marks)
             props.close(mut about)
             it.close(mut props)
@@ -288,6 +288,7 @@ priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.
     if prompt.is_empty() { return false }
     let face = "org.freedesktop.Secret.Prompt"
     Bus.add_match(k.c, std.ffi.CStr.from_str("type='signal',interface='$face',member='Completed'")?, 0)
+    Bus.add_match(k.c, std.ffi.CStr.from_str("type='signal',sender='$DAEMON',interface='$DAEMON',member='NameOwnerChanged',arg0='$SECRETS'")?, 0)
     let .Some(r) = k.call(prompt, face, "Prompt", .Name(""))? else { return false }
     // Anyone on the bus can send a signal, so only the keyring's own counts.
     let keyring: str = if Vault.sender(r) is .Some(s) { (s.to_str() ?? "").clone() } else { "" }
@@ -297,10 +298,14 @@ priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.
         // What came in with the last reply is read first.
         while Bus.next(k.c) is .Some(m) {
             let ours = Bus.is_signal(m, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str("Completed")?) != 0 && Bus.path(m) is .Some(p) && (p.to_str() ?? "") == prompt && Vault.sender(m) is .Some(s) && (s.to_str() ?? "") == keyring && Vault.has_signature(m, std.ffi.CStr.from_str("bv")?) != 0
+            // Without the keyring there's nobody left to answer.
+            let moved = Bus.is_signal(m, std.ffi.CStr.from_str(DAEMON)?, std.ffi.CStr.from_str("NameOwnerChanged")?) != 0 && Vault.sender(m) is .Some(s) && (s.to_str() ?? "") == DAEMON
             let it = It.read(m)
             let dismissed = ours && it.number() != 0
+            let gone = moved && it.word() == SECRETS && it.step() && it.word() == keyring
             Bus.unref(m)
             if ours { return !dismissed }
+            if gone { return false }
         }
         if Bus.pump(k.c, 200) == 0 { return false }
     }
