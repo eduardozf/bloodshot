@@ -1,7 +1,9 @@
 #!/bin/sh
 # OCR and Save As must use the picture the editor showed at the time of the request.
 set -e
-if [ "${1:-}" != --xvfb ]; then exec xvfb-run -a -s '-screen 0 1280x800x24' sh "$0" --xvfb; fi
+# Without -noreset the X server starts over whenever its last client leaves, and turns away
+# a program that's just coming in.
+if [ "${1:-}" != --xvfb ]; then exec xvfb-run -a -s '-screen 0 1280x800x24 -noreset' sh "$0" --xvfb; fi
 N=${DISPLAY#:}; . "$(dirname "$0")/desktop.sh"
 
 words() { text=$(timeout 1 xclip -selection clipboard -o 2>/dev/null) && [ -n "$text" ]; }
