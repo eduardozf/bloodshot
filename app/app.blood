@@ -1011,6 +1011,7 @@ priv fn App.read_words(mut a: App, path: str) needs { Desktop } {
 
 /// Takes over the upload secret that was typed, once its field is left.
 priv fn App.heed_typed(mut a: App) needs { Desktop } {
+    if !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey) { return }
     let .Some(secret) = std.mem.take(mut a.cfg.typed) else { return }
     if !a.settings.is_empty() { a.settings[0].win.dirty = true }
     if secret.is_empty() {
@@ -1036,6 +1037,7 @@ priv fn App.put_away(mut a: App, secret: str) -> bool needs { Desktop } {
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
 priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
+    if !a.cfg.can_upload() { a.say("Fill in the bucket and its keys first", "", .None); return .None }
     if a.cfg.kept {
         let found = kept_secret()
         if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
@@ -1391,6 +1393,8 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
     }
     if !a.settings.is_empty() && w == a.settings[0].win.id {
         let act = a.settings[0].on_event(a.c, ev, mut a.cfg)
+        // A click on something else leaves the field, and must find the new secret in place.
+        a.heed_typed()
         a.settings_act(act)
         return
     }
@@ -1445,7 +1449,7 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .Flip(.Sound) => a.click()
         .PasteImage => {
             let s = first_line(a.paste_words())
-            if !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.shown(f)}$s") }
+            if !s.is_empty() && !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.shown(f)}$s") }
         }
         .CopyLink(i) => {
             a.copy_words(link_of(a.links[i]))
@@ -1592,8 +1596,7 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
             break
         }
     }
-    let typing = !a.settings.is_empty() && a.settings[0].field is .Some(.SecretKey)
-    if !typing { a.heed_typed() }
+    a.heed_typed()
     let dump = a.cfg.dump()
     if dump != a.saved {
         if !a.cfg.save() { a.say("Couldn't save the settings", "", .None) }
@@ -1655,6 +1658,7 @@ pub fn App.shortcut(a: App) -> str { a.cfg.keys[0].clone() }
 /// Stops helpers and gives every window back.
 pub fn App.close(move a: App) needs { Desktop } {
     if a.cfg.typed.is_some() {
+        a.settings = []
         a.heed_typed()
         let _ = a.cfg.save()
     }

@@ -24,7 +24,7 @@ session = service.OpenSession('plain', '')[1]
 open_, shut = service.SearchItems({'application': 'bloodshot'})
 for item in shut: print('locked')
 for item in open_:
-    print(bytes(at(item, 'Item').GetSecret(session)[2]).decode())
+    print(bytes(at(item, 'Item').GetSecret(session)[2]).decode() or 'an empty one')
 P
 start() { rm -f "$HOME/used"; PATH="$HOME/bin:$PATH" "$BIN" "$HOME/a.png" & app=$!; W=$(window Bloodshot) || bad "opening a picture"; }
 stop() { "$BIN" quit; wait "$app"; }
@@ -55,9 +55,13 @@ snap keyring-kept; check "and stays out of the settings" absent newkey
 check "which say where it is" says 's3-secret-in-keyring = yes'
 xdotool windowfocus "$S"; click $((X+400)) $((Y+274)); xdotool type last
 "$BIN" quit; wait "$app"; check "quitting while typing keeps the key" holds last
-start; settings; xdotool key ctrl+a Escape
+start; settings; printf '' | xclip -selection clipboard; xdotool key ctrl+v Escape; sleep 0.5
+check "pasting nothing leaves the key alone" holds last
+click $((X+400)) $((Y+274)); xdotool key ctrl+a Escape
 check "clearing it takes it out of the keyring" wait_for holds ""
 says 's3-secret-in-keyring = no' && says 's3-secret-key = ' && ok "and out of the settings" || bad "settings after clearing: $(grep secret "$conf")"
+rm -f "$HOME/used"; click $((X+530)) $((Y+393)); sleep 0.5
+[ ! -e "$HOME/used" ] && holds "" && ok "without a key nothing is asked of the bucket" || bad "deleting an upload without a key"
 stop; kill $K; wait $K 2>/dev/null
 
 # From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.

@@ -251,6 +251,7 @@ priv fn Keyring.create(k: Keyring, shelf: str, secret: str) -> bool needs { Bus,
 /// Every item with our marks, open ones first. None if the keyring doesn't say.
 priv fn Keyring.items(k: Keyring) -> Option<Vec<str>> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
     let .Some(r) = k.call(HOME, SERVICE, "SearchItems", .Marks)? else { return .None }
+    if Vault.has_signature(r, std.ffi.CStr.from_str("aoao")?) == 0 { Bus.unref(r); return .None }
     let it = It.read(r)
     let out = it.words()
     if it.step() { for w in it.words() { out.push(w.clone()) } }
