@@ -80,6 +80,18 @@ No Electron, no account, no telemetry.
 
 For 64-bit Intel and AMD computers, on Ubuntu 22.04, Debian 12, or anything newer:
 
+<details>
+<summary><b>Check the download first</b></summary>
+
+Releases after 0.1.0 are signed by the workflow that built them. With the [GitHub CLI](https://cli.github.com), run this instead of the first line below. It only unpacks a download that really comes from this repository:
+
+```sh
+curl -LO https://github.com/eduardozf/bloodshot/releases/latest/download/bloodshot-linux-x86_64.tar.gz
+gh attestation verify bloodshot-linux-x86_64.tar.gz --repo eduardozf/bloodshot && tar xzf bloodshot-linux-x86_64.tar.gz
+```
+
+</details>
+
 ```sh
 curl -L https://github.com/eduardozf/bloodshot/releases/latest/download/bloodshot-linux-x86_64.tar.gz | tar xz
 cd bloodshot-linux-x86_64
