@@ -63,9 +63,21 @@ refuses ~/none --remove
 bloodshot-setup --remove; bloodshot-setup --remove
 gsettings get $shell enabled-extensions | grep -Fx "['mine@me', 'other@me']"; [ ! -e $auto ]
 
-# Shortcuts that don't work out leave no autostart behind, and one that was there stays.
-before=$(state); fake '"set "*bloodshot-area*'
-PATH=~/bin:$PATH bloodshot-setup --autostart && exit 1; [ ! -e $auto ]; bloodshot-setup --remove; same
+# Shortcuts that don't work out are undone, whether gsettings says so or loses them quietly.
+before=$(state)
+for broken in '"set "*bloodshot-area*' '"set "*custom-keybindings*' '"set "*show-screenshot-ui*'; do
+  fake "$broken"; refuses ~/bin:$PATH --autostart
+  sed -i 's/exit 1 ;;/exit 0 ;;/' ~/bin/gsettings; refuses ~/bin:$PATH --autostart
+done
+[ ! -e $auto ]; [ ! -e ~/.config/bloodshot/gnome-shortcuts ]
+
+# A command someone gave our shortcut stays, also when it can't be read.
+bloodshot-setup; area=$media.custom-keybinding:$at/bloodshot-area/
+gsettings set $area command '/usr/bin/true custom'; before=$(state)
+bloodshot-setup; same; fake '"get "*"bloodshot-area/ command"'; refuses ~/bin:$PATH --autostart
+[ "$(gsettings get $area command)" = "'/usr/bin/true custom'" ]; bloodshot-setup --remove
+
+# An autostart entry of your own stays.
 printf '[Desktop Entry]\nType=Application\nName=Mine\nExec=bloodshot area\n' > $auto; before=$(state)
 bloodshot-setup --autostart; grep -x Name=Mine $auto; bloodshot-setup --remove; same
 
