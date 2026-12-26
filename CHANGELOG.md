@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
-## Unreleased
+## 0.2.0 – 2026-12-26
 
 - `bloodshot --diagnose` describes your computer for a bug report: versions, desktop, screens, and which parts and helpers were found. It names no files, windows or settings.
 - Open menus and panels can be captured on GNOME 47 to 51 too, not just 46. Run `install.sh` again, then log out and in once.
