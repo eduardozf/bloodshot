@@ -3,6 +3,7 @@
 #   ./install.sh               install into ~/.local
 #   ./install.sh --autostart   also start it when you log in
 #   ./install.sh --remove      take it all out again (settings and pictures stay)
+#   ./install.sh --remove --force   even if GNOME's shortcuts can't be given back
 set -eu
 cd "$(dirname "$0")"
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -26,16 +27,17 @@ list() { printf '%s\n' "$@" | grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.
 if [ "${1:-}" = --remove ]; then
   # The shortcuts go first, and any trouble with them stops here: with the program gone, the Print
   # key would do nothing. Only someone who has left GNOME, settings and all, can do without.
-  saved=$config/bloodshot/gnome-shortcuts; gnome=; enabled=
+  saved=$config/bloodshot/gnome-shortcuts; media=org.gnome.settings-daemon.plugins.media-keys; gnome=; enabled=
   if schemas=$(gsettings list-schemas 2>/dev/null); then
-    if printf '%s\n' "$schemas" | grep -qx org.gnome.settings-daemon.plugins.media-keys; then
-      keys=$(gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings)
+    has() { printf '%s\n' "$schemas" | grep -qx "$1"; }
+    if has $media && has $shell.keybindings; then
+      keys=$(gsettings get $media custom-keybindings)
       if [ -d "$saved" ] || printf '%s' "$keys" | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
     elif [ -d "$saved" ]; then echo "GNOME isn't here any more. The backup of its screenshot shortcuts stays in $saved."; fi
-    if printf '%s\n' "$schemas" | grep -qx $shell; then gnome=1; enabled=$(gsettings get $shell enabled-extensions); fi
-  elif [ -d "$saved" ]; then
-    echo "The Print key can't be given back to GNOME without gsettings. Nothing was removed." >&2
-    echo "Install it (libglib2.0-bin on Debian or Ubuntu), or delete $saved to go on without." >&2
+    if has $shell; then gnome=1; enabled=$(gsettings get $shell enabled-extensions); fi
+  elif [ "${2:-}" != --force ] && { [ -d "$saved" ] || [ -d "$data/gnome-shell/extensions/$ext" ] || command -v gnome-shell >/dev/null; }; then
+    echo "Without a working gsettings, the Print key can't be given back to GNOME. Nothing was removed." >&2
+    echo "It's in libglib2.0-bin on Debian and Ubuntu. To remove Bloodshot all the same: $0 --remove --force" >&2
     exit 1
   fi
   rm -f "$bin" "$frame" "$entry" "$icon" "$auto" "$fonts/Inter-Medium.ttf" "$fonts/Inter-LICENSE.txt"
