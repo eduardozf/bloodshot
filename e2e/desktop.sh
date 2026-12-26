@@ -16,6 +16,13 @@ FAILS=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; FAILS=$((FAILS+1)); }
 check() { name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
+wait_for() {
+  for _ in $(seq 1 60); do
+    if "$@"; then return 0; fi
+    sleep 0.1
+  done
+  return 1
+}
 # Waits for a window with this title.
 window() { i=0; while [ $i -lt 50 ]; do w=$(xdotool search --onlyvisible --name "^$1\$" 2>/dev/null | head -1); [ -n "$w" ] && { echo "$w"; return 0; }; sleep 0.1; i=$((i+1)); done; return 1; }
 gone() { i=0; while [ $i -lt 50 ]; do [ -z "$(xdotool search --onlyvisible --name "^$1\$" 2>/dev/null)" ] && return 0; sleep 0.1; i=$((i+1)); done; return 1; }
@@ -23,5 +30,7 @@ drag() { xdotool mousemove $1 $2; sleep 0.05; xdotool mousedown 1; xdotool mouse
 click() { xdotool mousemove $1 $2; sleep 0.05; xdotool click ${3:-1}; sleep 0.1; }
 snap() { import -window root "$OUT/$1.png"; }
 size_of() { identify -format '%wx%h' "$1" 2>/dev/null; }
+# Count differing pixels. ImageMagick's default correlation fails on solid colours.
+same_picture() { compare -metric AE "$1" "$2" null: 2>/dev/null; }
 # Sets X Y WIDTH HEIGHT to a window's own area, without the frame around it.
 place() { eval "$(xwininfo -id "$1" | sed -n 's/.*Absolute upper-left X: */X=/p; s/.*Absolute upper-left Y: */Y=/p; s/^ *Width: /WIDTH=/p; s/^ *Height: /HEIGHT=/p')"; }

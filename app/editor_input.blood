@@ -691,6 +691,8 @@ priv fn Editor.on_ctrl_key(mut e: Editor, sym: u64, shift: bool, f: shot.Font, m
         'y' => return e.perform(.Redo, f, mut cfg)
         'c' => {
             if !shift && e.typing == 0 && e.doc.index_of(e.picked) is .Some(i) {
+                // Copying just the mask would leave the unedited picture on the clipboard.
+                if e.doc.now.objects[i].kind is .Blur | .Erase { return .Copy }
                 e.held = .Some(e.doc.now.objects[i].clone())
                 e.say = "Copied annotation"
                 return .None
