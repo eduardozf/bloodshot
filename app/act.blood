@@ -40,6 +40,9 @@ pub enum Act {
     Record(u8)
     CopyLink(u64)
     ForgetLink(u64)
+    /// The only thing that asks the network about Bloodshot itself, and only when clicked.
+    CheckUpdates
+    OpenReleases
 }
 
 /// What a slider sets.

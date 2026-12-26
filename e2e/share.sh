@@ -33,6 +33,20 @@ click $((X+530)) $((Y+393)); sleep 1.2; grep -q DELETE "$HOME/s3.log" && ok "del
 kill "$P"
 xdotool windowfocus "$(window 'Bloodshot settings')" key Escape
 
+# Checking for updates, with a stand-in for GitHub that says what curl was asked.
+cat > "$HOME/curl" <<'SH'
+#!/bin/sh
+echo "$@" >> "$HOME/asked"; cat "$HOME/answer"
+SH
+printf '#!/bin/sh\necho "$@" > "$HOME/browsed"\n' > "$HOME/xdg-open"; chmod +x "$HOME/curl" "$HOME/xdg-open"
+[ ! -e "$HOME/asked" ] && ok "nobody asked for updates so far" || bad "asked on its own"
+"$BIN" settings; S=$(window "Bloodshot settings"); place "$S"; click $((X+40)) $((Y+32)); click $((X+110)) $((Y+32)); sleep 0.3
+newer() { echo "https://github.com/eduardozf/bloodshot/releases/tag/v$1" > "$HOME/answer"; click $((X+500)) $((Y+535)); sleep 0.7; }
+newer 99.0.0; snap updates
+grep -q 'https://github.com/eduardozf/bloodshot/releases/latest$' "$HOME/asked" && ok "a click asks GitHub" || bad "the question: $(cat "$HOME/asked")"
+place "$(xdotool search --onlyvisible --name '^Bloodshot message$' | head -1)" 2>/dev/null; click $((X+WIDTH/2)) $((Y+HEIGHT/2)); wait_for test -s "$HOME/browsed" && ok "a newer version can be looked at" || bad "opening the release"
+xdotool windowfocus "$S" key Escape; gone "Bloodshot settings"
+
 # Delay reading A until B has failed and its temporary file has been removed.
 cat > "$HOME/curl" <<'SH'
 #!/bin/sh

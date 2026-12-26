@@ -912,6 +912,7 @@ priv fn App.act(mut a: App, act: Act) needs { Desktop } {
         .Scan => if a.output() is .Some(im) { a.read(im) }
         .PasteImage => a.paste()
         .Dismiss => a.drop_thumb()
+        .OpenReleases => if !a.job(.Browse, "", "xdg-open", [RELEASES], "") { a.say("It's at $RELEASES", "", .None) }
         // GNOME asks before it does.
         .LogOut => if !a.job(.Sound, "", "gnome-session-quit", ["--logout"], "") { a.say("Log out and in again from GNOME's menu", "", .None) }
         _ => {}
@@ -1198,7 +1199,13 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
             } catch { std.sys.IoError { .. } => a.say("Couldn't save to $about", "", .None) }
         }
         .Open => if ok && !said.is_empty() { a.load_file(said) }
-        .Sound => {}
+        .Sound | .Browse => {}
+        .Update => {
+            if release_version(said) is .Some(v) && ok {
+                if is_newer(v, VERSION) { a.say("Bloodshot $v is out", "See what's new", .OpenReleases) }
+                else { a.say("This is the newest version", "", .None) }
+            } else { a.say(if out.stderr.is_empty() { "Couldn't find the newest version" } else { "Couldn't check: ${first_line(out.stderr)}" }, "", .None) }
+        }
         .Print => if ok { a.note("Sent to the printer") } else { a.say("Couldn't print: ${first_line(out.stderr)}", "", .None) }
     }
 }
@@ -1458,6 +1465,12 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
         .CopyLink(i) => {
             a.copy_words(link_of(a.links[i]))
             a.note("Link copied")
+        }
+        .CheckUpdates => {
+            for j in a.jobs { if j.kind is .Update { return } }
+            // The address it leads to names the version, so nothing has to be downloaded.
+            if !a.job(.Update, "", "curl", ["--silent", "--show-error", "--proto", "=https", "--max-time", "15", "--output", "/dev/null", "--write-out", "%{redirect_url}", RELEASES], "") { a.say("Install curl to check for updates", "", .None); return }
+            a.say("Asking GitHub…", "", .None)
         }
         .ForgetLink(i) => {
             let at = a.links[i].find("\t") ?? return
