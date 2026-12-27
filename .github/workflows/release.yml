@@ -10,6 +10,10 @@ jobs:
   release:
     # The verifier requires the identity of this reusable workflow on protected main.
     uses: eduardozf/bloodshot/.github/workflows/publish.yml@main
+    # The caller must name even an environment-only secret. Only the publish job
+    # selects the release environment and receives its value.
+    secrets:
+      BLOODSHOT_UPDATE_KEY: ${{ secrets.BLOODSHOT_UPDATE_KEY }}
     permissions:
       contents: write
       id-token: write
