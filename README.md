@@ -80,17 +80,17 @@ No Electron, no account, no telemetry.
 
 For 64-bit Intel and AMD computers on Ubuntu 22.04, Debian 12 or newer. Run this in a fresh folder. The checksum comes from this README on the protected main branch, independently of the download.
 
-**Upgrading from 0.3.0 or earlier?** Version 0.3.0 only checks a checksum from the same release. Skip its in-app updater. Until the first signed update is listed here, use **Build it yourself** below to get the new verifier.
+**Upgrading from 0.3.0 or earlier?** Follow the manual steps below for this upgrade. The updater in 0.3.0 only checks a checksum from the same release. Once 0.3.2 is installed, Bloodshot verifies future updates with its built-in public key.
 
 ```sh
 (
   set -eu
-  tag=v0.3.0
+  tag=v0.3.2
   file=bloodshot-linux-x86_64.tar.gz
   case "$file" in
-    bloodshot-linux-x86_64.tar.gz) sum=836f43d6baf23a946d7cc163b2d4ac0506097580dfe39c75003816e3a9684040 ;;
-    bloodshot_amd64.deb) sum=41d99b8ffe67ab09d66ba0a7c1eb3030c45fc700c3ea12862c4b94a36b0f0186 ;;
-    PKGBUILD) sum=e6a0ae99908a11dc1550f68004ac7b8f1d106a229b5f0a17d1e091b0f3709eee ;;
+    bloodshot-linux-x86_64.tar.gz) sum=eadce3530eb4679dbbe213443f02b81212138ea510b928adcbab87b53de122f0 ;;
+    bloodshot_amd64.deb) sum=9e1f8bfce55380923b4d93eb403f5477e9b72af9097cd19815bae5fff3537bdb ;;
+    PKGBUILD) sum=a568b329a92271aab4667f818645cf39305793f85e738f23c392e18deaca8bce ;;
     *) exit 1 ;;
   esac
   curl --disable -fsSL --proto '=https' --proto-redir '=https' -o "$file" \
