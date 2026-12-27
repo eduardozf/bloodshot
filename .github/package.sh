@@ -25,5 +25,5 @@ tar -C build --owner=0 --group=0 -czf "$at.tar.gz" "$name"
 version=$(build/bloodshot --version | cut -d' ' -f2)
 sed "s/@VERSION@/$version/; s/@SHA256@/$(cut -d' ' -f1 "$at.tar.gz.sha256")/; 1d" packaging/PKGBUILD > build/PKGBUILD
 sh packaging/deb.sh "$at" "$version" build/bloodshot_amd64.deb
-# Bloodshot checks these before it installs a newer version of itself.
+# Keep the checksums for manual verification. The publishing job adds the signatures.
 (cd build && for f in bloodshot_amd64.deb PKGBUILD; do sha256sum "$f" > "$f.sha256"; done)

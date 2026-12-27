@@ -1,6 +1,6 @@
 namespace bloodshot
 
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.3.1"
 
 priv const HELP: str = "Bloodshot takes, marks up and shares screenshots.
 
@@ -39,6 +39,10 @@ priv fn run() -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
     if word == "--version" {
         print_out("bloodshot $VERSION\n")
         return 0
+    }
+    if word == "--verify-update" {
+        if args.len() == 3 && verify_update(args[1], args[2]) { return 0 }
+        return 1
     }
     if word == "--diagnose" {
         report()

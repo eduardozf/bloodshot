@@ -1,0 +1,39 @@
+namespace bloodshot
+
+/// The release environment holds the private half. Never accept a key from the download.
+priv const UPDATE_KEY: str = "4f575258494ebd6248da81457a57c6f1905f3c2e5d83726cf6e70d50dd679d51"
+
+/// Reconstruct exactly what the release job signed. Binding the tag and filename to the
+/// digest keeps a valid signature for one version or package from authorizing another.
+priv fn signed_update(key: str, version: str, file: str, data: [u8], signature: [u8]) -> bool {
+    if signature.len != 64 || data.len == 0 || data.len > 67108864 { return false }
+    let public_key: [u8; 32] = [0; 32]
+    if (std.enc.hex_decode(key, mut public_key) ?? 0) != 32 { return false }
+    let digest = std.enc.hex_32(std.crypto.sha256(data))
+    let message = std.bytes.of_str("bloodshot v$version\n${data.len}\n$digest  $file\n")
+    std.crypto.ed25519_verify_bytes(public_key, message.view_of(), signature) is .Valid
+}
+
+/// Called in the private download directory by the updater and the Debian helper.
+pub fn verify_update(version: str, file: str) -> bool needs { std.sys.Fs } {
+    if !valid_version(version) { return false }
+    if file != "bloodshot-linux-x86_64.tar.gz" && file != "bloodshot_amd64.deb" && file != "PKGBUILD" { return false }
+    let sig = std.sys.Fs.read("$file.sig") ?? []
+    if sig.len() != 64 { return false }
+    let data = std.sys.Fs.read(file) ?? []
+    signed_update(UPDATE_KEY, version, file, data.view_of(), sig.view_of())
+}
+
+test "an OpenSSL signature covers only the expected key, version, filename, size and bytes" {
+    let key = "cc87881fb5a1d43d346398e8a9374f0f087a900cb69ff999413d370ff1eedeb0"
+    let sig = std.enc.hex_decode_vec("ead4949a18c914c44dfeafd8c857b436bda1887498bc6b52f8d4b26eb1d04fab8c6d0fd7a02e1ab4b95516f60355bd463805c7b6dc3a786e7d3fba60cd552c07") ?? []
+    let data = std.bytes.of_str("abc")
+    assert signed_update(key, "1.2.3", "PKGBUILD", data.view_of(), sig.view_of())
+    assert !signed_update(UPDATE_KEY, "1.2.3", "PKGBUILD", data.view_of(), sig.view_of())
+    assert !signed_update(key, "1.2.4", "PKGBUILD", data.view_of(), sig.view_of())
+    assert !signed_update(key, "1.2.3", "bloodshot_amd64.deb", data.view_of(), sig.view_of())
+    assert !signed_update(key, "1.2.3", "PKGBUILD", std.bytes.of_str("abd").view_of(), sig.view_of())
+    assert !signed_update(key, "1.2.3", "PKGBUILD", data.view_of(), [])
+    sig[0] = 0
+    assert !signed_update(key, "1.2.3", "PKGBUILD", data.view_of(), sig.view_of())
+}

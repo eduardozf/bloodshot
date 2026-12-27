@@ -9,7 +9,7 @@ i=0
 for image; do
   i=$((i+1))
   (code=0
-   tar -c -C build bloodshot_amd64.deb PKGBUILD bloodshot-linux-x86_64.tar.gz -C ../e2e packages-inside.sh |
+   tar -c -C build bloodshot_amd64.deb PKGBUILD bloodshot-linux-x86_64.tar.gz -C ../e2e packages-inside.sh update-verifier.sh |
      docker run --rm -i "$image" sh -c 'mkdir /in && tar -x -C /in && cd /in && sh packages-inside.sh' > "$logs/$i" 2>&1 || code=$?
    echo $code > "$logs/$i.code") &
 done

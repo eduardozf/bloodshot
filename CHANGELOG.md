@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## 0.3.1 – 2026-12-26
+
+- **If you're on 0.3.0, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** Starting with 0.3.1, Bloodshot verifies each update's signature itself, with no extra software to install.
+- Home installations reject stale updates, check that the new program runs successfully and restore previous files if replacement fails. Downloading keeps existing files with the same name.
+
 ## 0.3.0 – 2026-12-26
 
 - Bloodshot tells you when a new version is out, and can download and install it, only download it, or ignore it. An installation in `~/.local` is replaced in place, and the `.deb` asks for your password. On Arch it only downloads the new `PKGBUILD`.

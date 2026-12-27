@@ -12,17 +12,38 @@ if command -v apt-get >/dev/null; then
   # ours that's whole will do, and none that's older.
   mkdir newer release; dpkg-deb -R bloodshot_amd64.deb newer/d; update=/usr/share/bloodshot/install-update
   sed -i 's/^Version: .*/Version: 99.0.0/' newer/d/DEBIAN/control; dpkg-deb -b newer/d release/bloodshot_amd64.deb
-  sums() { (cd release; sha256sum bloodshot_amd64.deb > bloodshot_amd64.deb.sha256); }
+  file=bloodshot_amd64.deb
+  approve() { (cd release; { echo "bloodshot v$1"; wc -c < "$file"; sha256sum "$file"; } > "$file.sig"); }
+  # Keep the packaged verifier for the invalid signature check. The simulated
+  # releases below use a stand-in until apt replaces it with the new package.
   printf '#!/bin/sh\nfor url; do :; done; echo "$url" >> /in/asked; while [ "$1" != --output ]; do shift; done; cp "/in/release/${url##*/}" "$2"\n' > /usr/bin/curl; chmod +x /usr/bin/curl
   is() { [ "$(dpkg-query -W -f '${Version}' bloodshot)" = "$1" ]; }
   now=$(dpkg-query -W -f '${Version}' bloodshot)
-  refused() { if $update "$2" 2> said; then exit 1; fi; [ -z "$1" ] || grep -x "$1" said; is "$now"; }
-  for v in "" 1.2.3/../x ../99.0.0 .. "99.0.0 x" /in/release/bloodshot_amd64.deb; do refused "that isn't a version" "$v"; done; [ ! -e asked ]
-  echo 0000 > release/bloodshot_amd64.deb.sha256; refused "the download is damaged" 99.0.0
-  sums; refused "the download is another version" 98.0.0
+  refused() { if $update "$2" 2> said; then exit 1; fi; [ -z "$1" ] || grep -Fx "$1" said; is "$now"; }
+  for v in "" 1 1.2 1.2.3.4 01.2.3 1.2.0000001 1..3 1.2.3/../x ../99.0.0 .. "99.0.0 x" /in/release/bloodshot_amd64.deb; do refused "that isn't a version" "$v"; done; [ ! -e asked ]
+  refused "" 99.0.0
+  approve 99.0.0; refused "the release signature is missing or invalid" 99.0.0
+  install -m 755 update-verifier.sh /usr/bin/bloodshot
+  : > asked
+  approve 98.0.0; refused "the release signature is missing or invalid" 99.0.0
+  refused "the download is another version or architecture" 98.0.0
+  : > asked
+  approve 99.0.0
+  sed -i 's/^Architecture: .*/Architecture: arm64/' newer/d/DEBIAN/control
+  dpkg-deb -b newer/d release/bloodshot_amd64.deb
+  (cd release; sha256sum "$file" > "$file.sha256"); refused "the release signature is missing or invalid" 99.0.0
+  approve 99.0.0; refused "the download is another version or architecture" 99.0.0
+  : > asked
+  sed -i 's/^Architecture: .*/Architecture: amd64/' newer/d/DEBIAN/control
+  dpkg-deb -b newer/d release/bloodshot_amd64.deb; approve 99.0.0
   $update 99.0.0; now=99.0.0; is $now
-  sed -i 's/^Version: .*/Version: 0.0.1/' newer/d/DEBIAN/control; dpkg-deb -b newer/d release/bloodshot_amd64.deb; sums; refused "" 0.0.1
+  cp /usr/bin/bloodshot installed
+  install -m 755 update-verifier.sh /usr/bin/bloodshot
+  refused "this version or a newer one is already installed" 99.0.0
+  sed -i 's/^Version: .*/Version: 0.0.1/' newer/d/DEBIAN/control; dpkg-deb -b newer/d release/bloodshot_amd64.deb; approve 0.0.1
+  refused "this version or a newer one is already installed" 0.0.1
   grep -Fx https://github.com/eduardozf/bloodshot/releases/download/v99.0.0/bloodshot_amd64.deb asked; rm /usr/bin/curl
+  install -m 755 installed /usr/bin/bloodshot
   if ls -d /tmp/bloodshot-update.*; then exit 1; fi
   ok "root installs a newer release, and nothing else"
   apt-get install -qy --no-install-recommends gnome-shell-common gnome-settings-daemon-common libglib2.0-bin dbus xvfb xauth desktop-file-utils

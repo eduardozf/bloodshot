@@ -156,4 +156,59 @@ test -x "$HOME/.local/bin/bloodshot"
 ./install.sh --remove
 expect org.gnome.shell enabled-extensions "['someone@else']"
 echo "ok   other extensions stay on"
+
+# Simulate a desktop entry failure during staging, then a failed final rename after the
+# other files changed. Both must preserve the installed files and allow a new attempt.
+./install.sh
+mine=$HOME/.local/bin/bloodshot
+entry=$HOME/.local/share/applications/bloodshot.desktop
+frame=$HOME/.local/bin/bloodshot-frame
+before=$(sha256sum "$mine" "$frame" "$entry")
+cp -a . "$HOME/next"
+cd "$HOME/next"
+printf '#!/bin/sh\necho bloodshot 99.0.0\n' > bin/bloodshot
+echo changed > bin/bloodshot-frame
+mv "$entry" "$entry.saved"; mkdir "$entry"
+if ./install.sh --update 99.0.0; then exit 1; fi
+rmdir "$entry"; mv "$entry.saved" "$entry"
+test "$before" = "$(sha256sum "$mine" "$frame" "$entry")"
+mkdir "$HOME/fail"
+cat > "$HOME/fail/mv" <<'SH'
+#!/bin/sh
+case "$*" in *"/new $HOME/.local/bin/bloodshot") exit 1 ;; esac
+exec /usr/bin/mv "$@"
+SH
+chmod +x "$HOME/fail/mv"
+if PATH="$HOME/fail:$PATH" ./install.sh --update 99.0.0; then exit 1; fi
+test "$before" = "$(sha256sum "$mine" "$frame" "$entry")"
+test -z "$(find "$HOME/.local" -name '.bloodshot-*' -print -quit)"
+echo "ok   failed staging and publication preserve the old installation"
+
+# A process killed while installing cannot leave every later installer locked out.
+mkdir -p "$HOME/.local/bin/.bloodshot-install/99999999"
+if ./install.sh --update 98.0.0; then exit 1; fi
+test ! -e "$HOME/.local/bin/.bloodshot-install"
+test "$before" = "$(sha256sum "$mine" "$frame" "$entry")"
+echo "ok   a stale installation lock is reclaimed"
+
+# Hold a manual install just before its version check. A stale update must wait and
+# see the new version under the same lock, even though it was offered much earlier.
+cp -a . "$HOME/newer"
+cat > "$HOME/newer/bin/bloodshot" <<'SH'
+#!/bin/sh
+touch "$HOME/checking"
+for i in $(seq 1 200); do [ ! -f "$HOME/resume" ] || break; sleep 0.05; done
+[ -f "$HOME/resume" ] || exit 1
+echo bloodshot 100.0.0
+SH
+"$HOME/newer/install.sh" & newer=$!
+for i in $(seq 1 100); do [ ! -e "$HOME/checking" ] || break; sleep 0.05; done
+test -e "$HOME/checking"
+./install.sh --update 99.0.0 > "$HOME/result" & stale=$!
+touch "$HOME/resume"
+wait "$newer"; wait "$stale"
+grep -Fx 'current 100.0.0' "$HOME/result"
+test "$("$mine" --version)" = "bloodshot 100.0.0"
+if ./install.sh; then exit 1; fi
+echo "ok   concurrent and manual installs cannot roll back the newer program"
 TEST

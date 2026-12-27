@@ -985,7 +985,7 @@ priv fn App.heard_version(mut a: App, asked: bool, found: Option<str>, trouble: 
 
 /// Downloads a version, and installs it if that's wanted.
 priv fn App.update(mut a: App, version: str, install: bool) needs { Desktop } {
-    let args = update_args(a.origin, version, install, cache_dir())
+    let args = update_args(a.origin, version, install, cache_dir(), a.path)
     if !find_tool("curl") { a.say("Install curl to download it", "See the release", .OpenReleases); return }
     if a.job(if install { .Install } else { .Fetch }, version, "sh", args, "") { a.say("Downloading Bloodshot $version…", "", .None) }
     else { a.say("Couldn't start the download", "See the release", .OpenReleases) }
@@ -1361,8 +1361,9 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
             a.say("Saved to $said", "Show", .ShowDownload)
         } else { a.say("Couldn't download it: ${first_line(out.stderr)}", "See the release", .OpenReleases) }
         .Install => if ok {
-            a.have = about.clone()
-            a.news = .Some(News { version: about.clone(), installed: true, again: said == "again" })
+            // Another installer may have finished while the question was open.
+            a.have = if said.starts_with("current ") { said[8..].clone() } else { about.clone() }
+            a.news = .Some(News { version: a.have.clone(), installed: true, again: said == "again" })
         } else { a.say("Couldn't install it: ${first_line(out.stderr)}", "See the release", .OpenReleases) }
         .Print => if ok { a.note("Sent to the printer") } else { a.say("Couldn't print: ${first_line(out.stderr)}", "", .None) }
     }
