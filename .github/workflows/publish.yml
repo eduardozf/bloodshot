@@ -1,6 +1,10 @@
 name: Publish a Bloodshot release
 
-on: workflow_call
+on:
+  workflow_call:
+    secrets:
+      BLOODSHOT_UPDATE_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -110,6 +114,10 @@ jobs:
         shell: bash
         run: |
           set -eu
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::error::The release signing key is unavailable. Check the caller and the release environment."
+            exit 1
+          fi
           # Keep the private key out of files, command-line arguments and subprocess environments.
           key=$UPDATE_KEY
           unset UPDATE_KEY

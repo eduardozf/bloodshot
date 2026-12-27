@@ -7,17 +7,17 @@
 
 ## Remediation status
 
-The findings and line numbers below describe the original v0.3.0 release. The follow-up changes address all five in the working tree. They have yet to ship. The [manual upgrade procedure](README.md#install) covers the transition from v0.3.0.
+The findings and line numbers below describe the original v0.3.0 release. The follow-up changes address all five findings. No release with the fixes has shipped yet. The [manual upgrade procedure](README.md#install) covers the transition from v0.3.0.
 
 | Finding | Change | Verification |
 | --- | --- | --- |
 | SR-001 | Both download paths verify detached Ed25519 signatures with the installed public key. The publishing job checks the GitHub attestation before signing. | The compiled verifier accepted independently signed fixtures for all three formats and rejected changes. Desktop tests also passed using a temporary test key. |
-| SR-002 | Admin-only release tags, immutable future releases and a tag-only release environment are live. The new workflow checks main and separates building from signing. | Checked the repository settings, linted the workflows and exercised the tag gate locally. The next real release will self-check the new signature before publication. |
+| SR-002 | Admin-only release tags, immutable future releases and a tag-only release environment are live. The new workflow checks main and separates building from signing. | Checked the repository settings, linted the workflows and exercised the tag gate locally. The publishing job requires a successful signature check for each artifact. |
 | SR-003 | Manual and automatic home installs share a lock and compare the version on disk. | A pending 99.0.0 update left a concurrent 100.0.0 install intact. |
 | SR-004 | Stage files beside their destinations, rename the executable last and restore previous files on failure. | Both a staging failure and a failed final rename preserved the previous installation. A sudden power loss can still interrupt a sequence of filesystem changes. |
 | SR-005 | Check the exit status and exact output separately. | A fixture printing the correct version and exiting 1 was rejected. |
 
-The follow-up passed 52 Blood tests, 10 installer checks, 21 desktop update checks and the Ubuntu 22.04 package suite. The repository's end-to-end tests use a stand-in for approving simulated releases. I also reran the desktop tests with real signatures and a temporary key, then completed a real APT upgrade in an isolated Ubuntu 22.04 filesystem without GitHub CLI or OpenSSL installed. The helper rejected a different signing key, a different version and a modified package with a matching replacement checksum. The production release workflow has yet to run.
+The follow-up passed 52 Blood tests, 10 installer checks, 21 desktop update checks and the Ubuntu 22.04 package suite. The repository's end-to-end tests use a stand-in for approving simulated releases. I also reran the desktop tests with real signatures and a temporary key, then completed a real APT upgrade in an isolated Ubuntu 22.04 filesystem without GitHub CLI or OpenSSL installed. The helper rejected a different signing key, a different version and a modified package with a matching replacement checksum. The [0.3.1 workflow](https://github.com/eduardozf/bloodshot/actions/runs/52037961983) stopped before publishing because the caller did not pass the signing secret. The tag remains in place. No 0.3.1 release was published.
 
 The workflow scanner flags the first-party `publish.yml@main` reference as mutable. The publishing job checks that protected branch's exact workflow identity before signing. Clients trust the built-in public key. Blood marks its standard-library verifier as pre-alpha and unaudited. The tag rules also protect a tag named `main` from shadowing that branch. Third-party actions use commit hashes. Keep branch and tag protection in place.
 
