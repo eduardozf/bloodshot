@@ -439,29 +439,33 @@ pub fn Menu.draw(mut m: Menu, c: Conn, f: shot.Font) needs { Xlib, std.Unsafe } 
                 let _ = u.text(f, if m.more { "Less" } else { "More" }, 13.0, h.r.x + 40.0, h.r.y + 21.5, ink)
             }
             .Run(what) => {
-                let tile = h.r.h > 50.0
                 let key = m.key_of(what) ?? ""
-                if tile {
-                    u.drop(h.r, 12.0, if hot { ACCENT } else { LIFT })
-                    for t in BIG {
-                        if t.0 != what { continue }
-                        u.icon(t.1, h.r.x + h.r.w / 2.0 - 11.0, h.r.y + 11.0, 22.0, TEXT)
-                        u.centered(f, t.2, 12.5, shot.Rect { x: h.r.x, y: h.r.y + 37.0, w: h.r.w, h: 20.0 }, TEXT)
-                    }
-                    if !key.is_empty() { u.centered(f, fit_text(f, key, 9.5, h.r.w - 6.0), 9.5, shot.Rect { x: h.r.x, y: h.r.y + 56.0, w: h.r.w, h: 16.0 }, if hot { TEXT } else { MUTED }) }
-                    continue
-                }
-                if what is .Settings { u.p.rect(shot.Rect { x: EDGE + 4.0, y: h.r.y - 7.0, w: WIDE - EDGE * 2.0 - 8.0, h: 1.0 }, 0.0, LINE) }
-                if hot { u.p.rect(h.r, 8.0, LIFT) }
-                u.icon(row_icon(what), h.r.x + 10.0, h.r.y + 7.0, 20.0, if hot { TEXT } else { MUTED })
-                let name = match what { .Settings => "Settings", .Quit => "Quit", _ => what.label() }
-                let _ = u.text(f, name, 13.0, h.r.x + 40.0, h.r.y + 21.5, TEXT)
-                if !key.is_empty() { let _ = u.text(f, key, 11.0, h.r.right() - 10.0 - f.width(key, 11.0), h.r.y + 21.0, MUTED) }
+                if h.r.h > 50.0 { menu_tile(mut u, f, h.r, what, key, hot) }
+                else { menu_row(mut u, f, h.r, what, key, hot) }
             }
             _ => {}
         }
     }
     c.present(m.win, u.p.canvas)
+}
+
+priv fn menu_tile(mut u: Ui, f: shot.Font, r: shot.Rect, what: Quick, key: str, hot: bool) {
+    u.drop(r, 12.0, if hot { ACCENT } else { LIFT })
+    for t in BIG {
+        if t.0 != what { continue }
+        u.icon(t.1, r.x + r.w / 2.0 - 11.0, r.y + 11.0, 22.0, TEXT)
+        u.centered(f, t.2, 12.5, shot.Rect { x: r.x, y: r.y + 37.0, w: r.w, h: 20.0 }, TEXT)
+    }
+    if !key.is_empty() { u.centered(f, fit_text(f, key, 9.5, r.w - 6.0), 9.5, shot.Rect { x: r.x, y: r.y + 56.0, w: r.w, h: 16.0 }, if hot { TEXT } else { MUTED }) }
+}
+
+priv fn menu_row(mut u: Ui, f: shot.Font, r: shot.Rect, what: Quick, key: str, hot: bool) {
+    if what is .Settings { u.p.rect(shot.Rect { x: EDGE + 4.0, y: r.y - 7.0, w: WIDE - EDGE * 2.0 - 8.0, h: 1.0 }, 0.0, LINE) }
+    if hot { u.p.rect(r, 8.0, LIFT) }
+    u.icon(row_icon(what), r.x + 10.0, r.y + 7.0, 20.0, if hot { TEXT } else { MUTED })
+    let name = match what { .Settings => "Settings", .Quit => "Quit", _ => what.label() }
+    let _ = u.text(f, name, 13.0, r.x + 40.0, r.y + 21.5, TEXT)
+    if !key.is_empty() { let _ = u.text(f, key, 11.0, r.right() - 10.0 - f.width(key, 11.0), r.y + 21.0, MUTED) }
 }
 
 priv fn row_icon(q: Quick) -> Icon {

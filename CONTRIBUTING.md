@@ -15,7 +15,7 @@ Bug reports, ideas and pull requests are welcome. For anything bigger than a fix
 
 ## Building and testing
 
-You need [Blood 0.0.22](https://github.com/anomalyco/blood/releases) and the packages named in the [README](README.md#install).
+You need [Blood 0.0.25](https://github.com/anomalyco/blood/releases) and the packages named in the [README](README.md#install). The frame helper and its tests also need the PipeWire runtime library (`libpipewire-0.3-0t64` on Ubuntu 24.04).
 
 ```sh
 blood test --all-reaching                          # unit and property tests
@@ -33,7 +33,12 @@ CI runs the unit tests, `e2e/run.sh` and the main GNOME checks on every pull req
 
 Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container. `e2e/packages.sh` installs, sets up and removes the `.deb` on Ubuntu and the Arch package, in Docker too. What goes where in a package is in `packaging/tree.sh`.
 
-Blood is a young language and this pins version 0.0.22. Expect to adjust the code for newer ones.
+To check for unused code, duplication, dependency cycles and complex functions, install [Bandage 0.2.1](https://github.com/anveld-dev/bandage/releases/tag/v0.2.1) on your `PATH` and run both checks from the workspace root.
+
+```sh
+bandage --fail-on warn
+bandage complexity --fail-on warn
+```
 
 ## How a capture works on Wayland
 

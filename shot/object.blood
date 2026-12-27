@@ -388,6 +388,10 @@ pub fn Object.drag_handle(mut o: Object, f: Font, id: u8, x: f64, y: f64, square
         o.y0 = r.y + r.h / 2.0
         return
     }
+    o.resize_body(f, id, x, y, square)
+}
+
+priv fn Object.resize_body(mut o: Object, f: Font, id: u8, x: f64, y: f64, square: bool) {
     let b = o.body(f)
     match o.kind {
         // These grow from their middle, and keep their shape.

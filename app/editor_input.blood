@@ -45,7 +45,7 @@ pub fn Editor.on_event(mut e: Editor, c: Conn, ev: Event, f: shot.Font, mut cfg:
             }
         }
         BUTTON_PRESS => return e.on_press(ev, f, mut cfg)
-        BUTTON_RELEASE => e.on_release(ev, f, cfg)
+        BUTTON_RELEASE => e.on_release(ev, cfg)
         MOTION => e.on_motion(ev, f, mut cfg)
         _ => {}
     }
@@ -59,18 +59,7 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
     e.my = y
     e.shift = ev.mods() & SHIFT != 0
     let b = ev.detail()
-    if b == 4 || b == 5 {
-        let up = b == 4
-        if act_at(e.hits.view_of(), x, y) is .Grab(k) {
-            let (lo, hi) = k.range()
-            let step = (hi - lo) / (if k is .Threshold { 80.0 } else { 32.0 })
-            return e.perform(.Turn(k, std.num.clamp(e.level_of(k, cfg) + (if up { step } else { -step }), lo, hi)), f, mut cfg)
-        }
-        if ev.mods() & CTRL != 0 { e.zoom_at(if up { 1.2 } else { 1.0 / 1.2 }, x, y) }
-        else if e.probe is .Measure { .. } { return e.perform(.Turn(.Threshold, std.num.clamp(cfg.threshold.to_f64() + (if up { 1.0 } else { -1.0 }), 0.0, 80.0)), f, mut cfg) }
-        else { e.scroll_by(0.0, if up { -60.0 } else { 60.0 }, ev.mods() & SHIFT != 0) }
-        return .None
-    }
+    if b == 4 || b == 5 { return e.on_wheel(b == 4, ev.mods() & CTRL != 0, f, mut cfg) }
     if b == 6 || b == 7 {
         e.scroll_by(if b == 6 { -60.0 } else { 60.0 }, 0.0, false)
         return .None
@@ -97,6 +86,25 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
         e.drag = .Zoom { x, y }
         return .None
     }
+    e.press_canvas(ev.mods(), f, cfg)
+    .None
+}
+
+priv fn Editor.on_wheel(mut e: Editor, up: bool, ctrl: bool, f: shot.Font, mut cfg: Config) -> Act {
+    let (x, y) = (e.mx, e.my)
+    if act_at(e.hits.view_of(), x, y) is .Grab(k) {
+        let (lo, hi) = k.range()
+        let step = (hi - lo) / (if k is .Threshold { 80.0 } else { 32.0 })
+        return e.perform(.Turn(k, std.num.clamp(e.level_of(k, cfg) + (if up { step } else { -step }), lo, hi)), f, mut cfg)
+    }
+    if ctrl { e.zoom_at(if up { 1.2 } else { 1.0 / 1.2 }, x, y) }
+    else if e.probe is .Measure { .. } { return e.perform(.Turn(.Threshold, std.num.clamp(cfg.threshold.to_f64() + (if up { 1.0 } else { -1.0 }), 0.0, 80.0)), f, mut cfg) }
+    else { e.scroll_by(0.0, if up { -60.0 } else { 60.0 }, e.shift) }
+    .None
+}
+
+priv fn Editor.press_canvas(mut e: Editor, mods: u32, f: shot.Font, cfg: Config) needs { std.sys.Clock } {
+    let (x, y) = (e.mx, e.my)
     let (ix, iy) = e.img(x, y)
     let slop = 5.0 / e.zoom
     let grip = e.handle_at(f, x, y)
@@ -106,21 +114,18 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
         // Pulling at the text itself is no reason to put it away.
         let same = grip.is_some() || under == Option.Some(e.typing)
         e.finish_typing()
-        if same && e.picked == 0 { return .None }
+        if same && e.picked == 0 { return }
     }
-    match e.probe {
-        .Guide { vertical } => {
-            let r = e.doc.now.crop
-            e.doc.checkpoint()
-            let st = e.styles[kind_index(.Guide)]
-            let gx = std.f64.floor(ix) + 0.5
-            let gy = std.f64.floor(iy) + 0.5
-            if vertical { let _ = e.doc.add(shot.Object { id: 0, kind: .Guide, x0: gx, y0: r.y, x1: gx, y1: r.bottom(), style: st }) }
-            else { let _ = e.doc.add(shot.Object { id: 0, kind: .Guide, x0: r.x, y0: gy, x1: r.right(), y1: gy, style: st }) }
-            e.touch()
-            return .None
-        }
-        _ => {}
+    if e.probe is .Guide { vertical } {
+        let r = e.doc.now.crop
+        e.doc.checkpoint()
+        let st = e.styles[kind_index(.Guide)]
+        let gx = std.f64.floor(ix) + 0.5
+        let gy = std.f64.floor(iy) + 0.5
+        if vertical { let _ = e.doc.add(shot.Object { id: 0, kind: .Guide, x0: gx, y0: r.y, x1: gx, y1: r.bottom(), style: st }) }
+        else { let _ = e.doc.add(shot.Object { id: 0, kind: .Guide, x0: r.x, y0: gy, x1: r.right(), y1: gy, style: st }) }
+        e.touch()
+        return
     }
     let now = std.sys.Clock.now()
     let twice = now - e.last_click < 350_000_000
@@ -129,28 +134,34 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
     if grip is .Some(id) {
         e.doc.checkpoint()
         e.drag = .Handle { id }
-        return .None
+        return
     }
     if under is .Some(id) && e.may_pick(id) {
-        let .Some(i) = e.doc.index_of(id) else { return .None }
-        e.sel = .None
-        if twice && e.doc.now.objects[i].kind is .Text {
-            e.doc.checkpoint()
-            e.picked = id
-            e.typing = id
-            e.win.dirty = true
-            return .None
-        }
-        e.doc.checkpoint()
-        let copies = ev.mods() & ALT != 0
-        let part = if copies { shot.Part.All } else { e.doc.now.objects[i].part_at(f, ix, iy, slop) ?? .All }
-        e.picked = if copies { e.doc.duplicate(id, 0.0, 0.0) } else { id }
-        e.doc.raise(e.picked)
-        e.number = ""
-        e.drag = .Move { x: ix, y: iy, part }
-        e.touch()
-        return .None
+        e.press_object(id, ix, iy, slop, twice, mods & ALT != 0, f)
+        return
     }
+    e.press_background(ix, iy, was_typing, mods & CTRL != 0, cfg)
+}
+
+priv fn Editor.press_object(mut e: Editor, id: u64, ix: f64, iy: f64, slop: f64, twice: bool, copies: bool, f: shot.Font) {
+    let .Some(i) = e.doc.index_of(id) else { return }
+    e.sel = .None
+    e.doc.checkpoint()
+    if twice && e.doc.now.objects[i].kind is .Text {
+        e.picked = id
+        e.typing = id
+        e.win.dirty = true
+        return
+    }
+    let part = if copies { shot.Part.All } else { e.doc.now.objects[i].part_at(f, ix, iy, slop) ?? .All }
+    e.picked = if copies { e.doc.duplicate(id, 0.0, 0.0) } else { id }
+    e.doc.raise(e.picked)
+    e.number = ""
+    e.drag = .Move { x: ix, y: iy, part }
+    e.touch()
+}
+
+priv fn Editor.press_background(mut e: Editor, ix: f64, iy: f64, was_typing: bool, ctrl: bool, cfg: Config) {
     let had = e.picked != 0
     e.picked = 0
     e.win.dirty = true
@@ -160,29 +171,28 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
             let _ = e.doc.add(shot.Object { id: 0, kind: .Ruler, x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1, style: e.styles[kind_index(.Ruler)] })
             e.touch()
         }
-        return .None
+        return
     }
     if e.tool is .Some(k) {
         // A click beside the text being typed only puts it away. A drag begins the next one.
         e.start_object(k, ix, iy, was_typing && k is .Text)
-        return .None
+        return
     }
-    if ev.mods() & CTRL != 0 {
+    if ctrl {
         e.sel = shot.solid_region(e.doc.base(), std.f64.floor(ix).to_i64(), std.f64.floor(iy).to_i64(), cfg.threshold.to_u32())
-        return .None
+        return
     }
     let side = e.side_at(ix, iy)
     if side != 0 {
         e.drag = .Edge { side, moved: false }
-        return .None
+        return
     }
     if e.sel is .Some(r) && r.contains(ix, iy) {
         e.drag = .Carry { x: ix - r.x, y: iy - r.y, moved: false }
-        return .None
+        return
     }
     e.sel = .None
     if !had || e.frame.contains(ix, iy) { e.drag = .Marquee { x: ix, y: iy } }
-    .None
 }
 
 /// With a drawing tool active, only its own kind can be grabbed, so drawing over things works.
@@ -258,17 +268,7 @@ priv fn Editor.on_motion(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config
             let q = shot.Rect.from_corners(std.f64.round(r.x), std.f64.round(r.y), std.f64.round(r.right()), std.f64.round(r.bottom()))
             e.sel = if q.w >= 2.0 && q.h >= 2.0 { .Some(q) } else { .None }
         }
-        .Edge { side, .. } => {
-            e.drag = .Edge { side, moved: true }
-            if e.sel is .Some(r) {
-                let x0 = if side & 1 != 0 { ix } else { r.x }
-                let x1 = if side & 2 != 0 { ix } else { r.right() }
-                let y0 = if side & 4 != 0 { iy } else { r.y }
-                let y1 = if side & 8 != 0 { iy } else { r.bottom() }
-                let q = shot.Rect.from_corners(std.f64.round(x0), std.f64.round(y0), std.f64.round(x1), std.f64.round(y1)).intersect(e.doc.now.crop)
-                if q.w >= 1.0 && q.h >= 1.0 { e.sel = .Some(q) }
-            }
-        }
+        .Edge { side, .. } => e.drag_edge(side, ix, iy)
         .Carry { x: ax, y: ay, .. } => {
             e.drag = .Carry { x: ax, y: ay, moved: true }
             if e.sel is .Some(r) { e.sel = .Some(e.kept_in(shot.Rect { x: std.f64.round(ix - ax), y: std.f64.round(iy - ay), ..r })) }
@@ -276,26 +276,7 @@ priv fn Editor.on_motion(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config
         .Make { id, .. } => {
             let .Some(i) = e.doc.index_of(id) else { return }
             if e.space { e.doc.now.objects[i].move_by(ix - px, iy - py) }
-            else {
-                match e.doc.now.objects[i].kind {
-                    .Pen | .Marker => {
-                        // Shift keeps a stroke perfectly level or upright.
-                        if e.shift {
-                            let a = e.doc.now.objects[i].points[0]
-                            let q = if std.f64.max(ix - a.0, a.0 - ix) >= std.f64.max(iy - a.1, a.1 - iy) { (ix, a.1) } else { (a.0, iy) }
-                            e.doc.now.objects[i].points = [a, q]
-                        } else { e.doc.now.objects[i].points.push((ix, iy)) }
-                    }
-                    // The press was on what these are about, and here is where they go.
-                    .Text | .Step | .Loupe => {
-                        let to = if e.shift { shot.squared(e.doc.now.objects[i].x0, e.doc.now.objects[i].y0, ix, iy, true) } else { (ix, iy) }
-                        e.doc.now.objects[i].x1 = to.0
-                        e.doc.now.objects[i].y1 = to.1
-                    }
-                    .Arrow | .Guide => e.doc.now.objects[i].drag_handle(f, 9, ix, iy, e.shift)
-                    _ => e.doc.now.objects[i].drag_handle(f, 1, ix, iy, e.shift)
-                }
-            }
+            else { draw_to(mut e.doc.now.objects[i], f, ix, iy, e.shift) }
             e.stale = true
         }
         .Move { x: ax, y: ay, part } => {
@@ -310,13 +291,45 @@ priv fn Editor.on_motion(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config
     }
 }
 
+priv fn Editor.drag_edge(mut e: Editor, side: u8, ix: f64, iy: f64) {
+    e.drag = .Edge { side, moved: true }
+    let .Some(r) = e.sel else { return }
+    let x0 = if side & 1 != 0 { ix } else { r.x }
+    let x1 = if side & 2 != 0 { ix } else { r.right() }
+    let y0 = if side & 4 != 0 { iy } else { r.y }
+    let y1 = if side & 8 != 0 { iy } else { r.bottom() }
+    let q = shot.Rect.from_corners(std.f64.round(x0), std.f64.round(y0), std.f64.round(x1), std.f64.round(y1)).intersect(e.doc.now.crop)
+    if q.w >= 1.0 && q.h >= 1.0 { e.sel = .Some(q) }
+}
+
+priv fn draw_to(mut o: shot.Object, f: shot.Font, ix: f64, iy: f64, shift: bool) {
+    match o.kind {
+        .Pen | .Marker => {
+            // Shift keeps a stroke perfectly level or upright.
+            if shift {
+                let a = o.points[0]
+                let q = if std.f64.max(ix - a.0, a.0 - ix) >= std.f64.max(iy - a.1, a.1 - iy) { (ix, a.1) } else { (a.0, iy) }
+                o.points = [a, q]
+            } else { o.points.push((ix, iy)) }
+        }
+        // The press was on what these are about, and here is where they go.
+        .Text | .Step | .Loupe => {
+            let to = if shift { shot.squared(o.x0, o.y0, ix, iy, true) } else { (ix, iy) }
+            o.x1 = to.0
+            o.y1 = to.1
+        }
+        .Arrow | .Guide => o.drag_handle(f, 9, ix, iy, shift)
+        _ => o.drag_handle(f, 1, ix, iy, shift)
+    }
+}
+
 /// Moves a selection back onto the picture.
 priv fn Editor.kept_in(e: Editor, r: shot.Rect) -> shot.Rect {
     let b = e.doc.now.crop
     shot.Rect { x: std.num.clamp(r.x, b.x, std.f64.max(b.right() - r.w, b.x)), y: std.num.clamp(r.y, b.y, std.f64.max(b.bottom() - r.h, b.y)), ..r }
 }
 
-priv fn Editor.on_release(mut e: Editor, ev: Event, f: shot.Font, cfg: Config) {
+priv fn Editor.on_release(mut e: Editor, ev: Event, cfg: Config) {
     if ev.detail() > 3 { return }
     let was = e.drag
     e.drag = .Idle
@@ -341,11 +354,11 @@ priv fn Editor.on_release(mut e: Editor, ev: Event, f: shot.Font, cfg: Config) {
             e.doc.settle()
             e.touch()
         }
-        .Make { id, pulled } => e.finish_object(id, pulled, ev.mods() & CTRL != 0, f)
+        .Make { id, pulled } => e.finish_object(id, pulled, ev.mods() & CTRL != 0)
     }
 }
 
-priv fn Editor.finish_object(mut e: Editor, id: u64, pulled: bool, reversed: bool, f: shot.Font) {
+priv fn Editor.finish_object(mut e: Editor, id: u64, pulled: bool, reversed: bool) {
     let .Some(i) = e.doc.index_of(id) else { return }
     let far = std.f64.hypot(e.doc.now.objects[i].x1 - e.doc.now.objects[i].x0, e.doc.now.objects[i].y1 - e.doc.now.objects[i].y0)
     let k = e.doc.now.objects[i].kind
@@ -361,20 +374,7 @@ priv fn Editor.finish_object(mut e: Editor, id: u64, pulled: bool, reversed: boo
             e.doc.now.objects[i].y1 += if y0 + by * 1.6 > on.bottom() { -by } else { by }
         }
         .Text => {
-            if far < 6.0 && pulled {
-                e.doc.remove(id)
-                e.doc.settle()
-                e.touch()
-                return
-            }
-            if far < 6.0 && e.doc.now.objects[i].style.tail {
-                let size = e.doc.now.objects[i].text_size()
-                e.doc.now.objects[i].x1 += size * 0.3 + 14.0
-                e.doc.now.objects[i].y1 += if y0 + size * 3.0 + 16.0 > e.doc.now.crop.bottom() { -size * 2.0 - 16.0 } else { size * 0.3 + 14.0 }
-            }
-            e.picked = id
-            e.typing = id
-            e.touch()
+            e.place_text(i, far < 6.0, pulled)
             return
         }
         .Loupe => if far < 6.0 {
@@ -405,9 +405,26 @@ priv fn Editor.finish_object(mut e: Editor, id: u64, pulled: bool, reversed: boo
             }
         }
     }
-    let _ = f
     if !(k is .Pen | .Marker) { e.picked = id }
     e.number = ""
+    e.touch()
+}
+
+priv fn Editor.place_text(mut e: Editor, i: u64, click: bool, pulled: bool) {
+    let id = e.doc.now.objects[i].id
+    if click && pulled {
+        e.doc.remove(id)
+        e.doc.settle()
+        e.touch()
+        return
+    }
+    if click && e.doc.now.objects[i].style.tail {
+        let size = e.doc.now.objects[i].text_size()
+        e.doc.now.objects[i].x1 += size * 0.3 + 14.0
+        e.doc.now.objects[i].y1 += if e.doc.now.objects[i].y0 + size * 3.0 + 16.0 > e.doc.now.crop.bottom() { -size * 2.0 - 16.0 } else { size * 0.3 + 14.0 }
+    }
+    e.picked = id
+    e.typing = id
     e.touch()
 }
 
@@ -435,7 +452,6 @@ priv fn Editor.cover(mut e: Editor, k: shot.Kind) {
 /// Does what it can here, and passes on what needs files, the clipboard or other windows.
 pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) -> Act {
     e.win.dirty = true
-    let s = e.style()
     match act {
         .None | .Nothing => return .None
         .Tool(k) => e.pick_tool(if e.tool == Option.Some(k) { .None } else { .Some(k) })
@@ -443,40 +459,12 @@ pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) ->
         .More => { cfg.more_tools = !cfg.more_tools; e.popover = .Closed }
         .Undo => { e.finish_typing(); let _ = e.doc.undo(); e.picked = 0; e.touch() }
         .Redo => { let _ = e.doc.redo(); e.picked = 0; e.touch() }
-        .Color(i) => e.restyle(shot.Style { color: shot.Color.rgb(SWATCHES[i]), ..s })
-        .Turn(.Size, v) => e.restyle(shot.Style { size: v, ..s })
-        .Turn(k, v) => {
-            e.begin()
-            match k {
-                .Size => {}
-                .Shade => e.doc.now.shade = v
-                .Padding => e.doc.now.padding = std.f64.round(v)
-                .Radius => e.doc.now.radius = std.f64.round(v)
-                .Shadow => e.doc.now.shadow = v
-                .Threshold => cfg.threshold = std.f64.round(v).to_u8()
-            }
-            e.end()
-            if !(k is .Threshold) { e.touch() }
-        }
+        .Turn(k, v) => e.turn(k, v, mut cfg)
         .Measure { vertical } => {
             if e.tool != Option.Some(shot.Kind.Ruler) { e.pick_tool(.Some(.Ruler)) }
             e.upright = vertical
             e.probe = .Measure { vertical }
         }
-        .NextFill => e.restyle(shot.Style { fill: match s.fill { .Outline => shot.Fill.Tint, .Tint => shot.Fill.Solid, .Solid => shot.Fill.Outline }, ..s })
-        .NextHead => e.restyle(shot.Style { head: match s.head { .Classic => shot.ArrowHead.Slim, .Slim => shot.ArrowHead.Open, .Open => shot.ArrowHead.Double, .Double => shot.ArrowHead.Classic }, ..s })
-        .NextBlur => e.restyle(shot.Style { blur: match s.blur { .Pixelate => shot.BlurMode.Smooth, .Smooth => shot.BlurMode.TextOnly, .TextOnly => shot.BlurMode.Pixelate }, ..s })
-        .Sketch => e.restyle(shot.Style { sketch: !s.sketch, ..s })
-        .Reroll => e.restyle(shot.Style { seed: s.seed + 101, sketch: true, ..s })
-        .Cap => e.restyle(shot.Style { square_cap: !s.square_cap, ..s })
-        .Back => e.restyle(shot.Style { back: !s.back, ..s })
-        .Tail => {
-            let on = !s.tail
-            e.restyle(shot.Style { tail: on, ..s })
-            // A pointer that was never placed needs a place.
-            if on && e.doc.index_of(e.picked) is .Some(i) { e.doc.now.objects[i].give_tail(f, e.doc.now.crop) }
-        }
-        .Opacity => e.restyle(shot.Style { opacity: if s.opacity < 1.0 { 1.0 } else { 0.5 }, ..s })
         .ShowBackdrop => { e.picked = 0; e.popover = if e.popover is .Backdrop { .Closed } else { .Backdrop } }
         .Backdrop(b) => { e.doc.checkpoint(); e.doc.now.backdrop = b; e.doc.settle(); e.touch() }
         .ShowSize => e.popover = if e.popover is .Size { .Closed } else { .Size }
@@ -513,6 +501,47 @@ pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) ->
         .NextFormat => cfg.color_format = match cfg.color_format { .Hex => shot.ColorFormat.HexBare, .HexBare => shot.ColorFormat.Rgb, .Rgb => shot.ColorFormat.Hsl, .Hsl => shot.ColorFormat.Oklch, .Oklch => shot.ColorFormat.Hex }
         .NextContrast => cfg.apca = !cfg.apca
         .Delete => if e.picked != 0 { e.doc.checkpoint(); e.doc.remove(e.picked); e.picked = 0; e.touch() } else { e.cover(.Erase) }
+        _ => return e.style_action(act, f)
+    }
+    .None
+}
+
+priv fn Editor.turn(mut e: Editor, k: Knob, v: f64, mut cfg: Config) {
+    if k is .Size {
+        e.restyle(shot.Style { size: v, ..e.style() })
+        return
+    }
+    e.begin()
+    match k {
+        .Size => {}
+        .Shade => e.doc.now.shade = v
+        .Padding => e.doc.now.padding = std.f64.round(v)
+        .Radius => e.doc.now.radius = std.f64.round(v)
+        .Shadow => e.doc.now.shadow = v
+        .Threshold => cfg.threshold = std.f64.round(v).to_u8()
+    }
+    e.end()
+    if !(k is .Threshold) { e.touch() }
+}
+
+priv fn Editor.style_action(mut e: Editor, act: Act, f: shot.Font) -> Act {
+    let s = e.style()
+    match act {
+        .Color(i) => e.restyle(shot.Style { color: shot.Color.rgb(SWATCHES[i]), ..s })
+        .NextFill => e.restyle(shot.Style { fill: match s.fill { .Outline => shot.Fill.Tint, .Tint => shot.Fill.Solid, .Solid => shot.Fill.Outline }, ..s })
+        .NextHead => e.restyle(shot.Style { head: match s.head { .Classic => shot.ArrowHead.Slim, .Slim => shot.ArrowHead.Open, .Open => shot.ArrowHead.Double, .Double => shot.ArrowHead.Classic }, ..s })
+        .NextBlur => e.restyle(shot.Style { blur: match s.blur { .Pixelate => shot.BlurMode.Smooth, .Smooth => shot.BlurMode.TextOnly, .TextOnly => shot.BlurMode.Pixelate }, ..s })
+        .Sketch => e.restyle(shot.Style { sketch: !s.sketch, ..s })
+        .Reroll => e.restyle(shot.Style { seed: s.seed + 101, sketch: true, ..s })
+        .Cap => e.restyle(shot.Style { square_cap: !s.square_cap, ..s })
+        .Back => e.restyle(shot.Style { back: !s.back, ..s })
+        .Tail => {
+            let on = !s.tail
+            e.restyle(shot.Style { tail: on, ..s })
+            // A pointer that was never placed needs a place.
+            if on && e.doc.index_of(e.picked) is .Some(i) { e.doc.now.objects[i].give_tail(f, e.doc.now.crop) }
+        }
+        .Opacity => e.restyle(shot.Style { opacity: if s.opacity < 1.0 { 1.0 } else { 0.5 }, ..s })
         _ => return act
     }
     .None
@@ -534,9 +563,7 @@ priv fn Editor.on_key(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) -
     let alt = ev.mods() & ALT != 0
     e.shift = shift || raw == 0xFFE1 || raw == 0xFFE2
     e.win.dirty = true
-    if e.typing != 0 && !ctrl {
-        if e.type_key(raw, typed) { return .None }
-    }
+    if e.typing != 0 && !ctrl && e.type_key(raw, typed) { return .None }
     if ctrl { return e.on_ctrl_key(sym, shift, f, mut cfg) }
     if alt {
         if sym == 's' || sym == 'd' {
@@ -545,47 +572,57 @@ priv fn Editor.on_key(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) -
         }
         return .None
     }
-    if arrow_of(raw) is .Some(d) {
-        let k = if shift { 10.0 } else { 1.0 }
-        if e.doc.index_of(e.picked) is .Some(i) {
-            e.doc.checkpoint()
-            let part = if e.doc.now.objects[i].tail(f).is_some() || e.doc.now.objects[i].kind is .Loupe { shot.Part.Body } else { shot.Part.All }
-            e.doc.now.objects[i].move_part(part, d.0 * k, d.1 * k)
-            e.touch()
-        } else if e.sel is .Some(r) {
-            e.sel = .Some(e.kept_in(shot.Rect { x: r.x + d.0 * k, y: r.y + d.1 * k, ..r }))
-        } else { return e.perform(.Measure { vertical: d.1 != 0.0 }, f, mut cfg) }
+    if arrow_of(raw) is .Some(d) { return e.on_arrow(d, shift, f, mut cfg) }
+    if sym >= '0' && sym <= '9' { return e.on_digit((sym - '0').to_u8(), f, mut cfg) }
+    e.shortcut(sym, shift || raw == K_BACKTAB, f, mut cfg)
+}
+
+priv fn Editor.on_arrow(mut e: Editor, d: (f64, f64), shift: bool, f: shot.Font, mut cfg: Config) -> Act {
+    let k = if shift { 10.0 } else { 1.0 }
+    if e.doc.index_of(e.picked) is .Some(i) {
+        e.doc.checkpoint()
+        let part = if e.doc.now.objects[i].tail(f).is_some() || e.doc.now.objects[i].kind is .Loupe { shot.Part.Body } else { shot.Part.All }
+        e.doc.now.objects[i].move_part(part, d.0 * k, d.1 * k)
+        e.touch()
+    } else if e.sel is .Some(r) {
+        e.sel = .Some(e.kept_in(shot.Rect { x: r.x + d.0 * k, y: r.y + d.1 * k, ..r }))
+    } else { return e.perform(.Measure { vertical: d.1 != 0.0 }, f, mut cfg) }
+    .None
+}
+
+/// Digits set whatever numeric property is in play.
+priv fn Editor.on_digit(mut e: Editor, n: u8, f: shot.Font, mut cfg: Config) -> Act {
+    if e.probe is .Measure { .. } { return if n == 1 || n == 2 { e.perform(.Measure { vertical: n == 1 }, f, mut cfg) } else { .None } }
+    if e.doc.index_of(e.picked) is .Some(i) && e.doc.now.objects[i].kind is .Step {
+        e.number = if e.number.len() >= 2 { "$n" } else { "${e.number}$n" }
+        e.doc.checkpoint()
+        e.doc.set_step(e.picked, std.num.parse_u64(e.number) ?? 0)
+        e.doc.settle()
+        e.touch()
         return .None
     }
-    // Digits set whatever numeric property is in play.
-    if sym >= '1' && sym <= '9' || sym == '0' {
-        let n = (sym - '0').to_u8()
-        if e.probe is .Measure { .. } { return if n == 1 || n == 2 { e.perform(.Measure { vertical: n == 1 }, f, mut cfg) } else { .None } }
-        if e.doc.index_of(e.picked) is .Some(i) && e.doc.now.objects[i].kind is .Step {
-            e.number = if e.number.len() >= 2 { "$n" } else { "${e.number}$n" }
-            e.doc.checkpoint()
-            e.doc.set_step(e.picked, std.num.parse_u64(e.number) ?? 0)
-            e.doc.settle()
-            e.touch()
-            return .None
-        }
-        match e.focus() {
-            .Some(shot.Kind.Spotlight) => if n > 0 { return e.perform(.Turn(.Shade, n.to_f64()), f, mut cfg) }
-            .Some(shot.Kind.Overlay) => if n == 5 { return e.perform(.Opacity, f, mut cfg) }
-            .Some(_) => if n > 0 { return e.perform(.Turn(.Size, n.to_f64()), f, mut cfg) }
-            .None => {}
-        }
-        return .None
+    match e.focus() {
+        .Some(shot.Kind.Spotlight) => if n > 0 { return e.perform(.Turn(.Shade, n.to_f64()), f, mut cfg) }
+        .Some(shot.Kind.Overlay) => if n == 5 { return e.perform(.Opacity, f, mut cfg) }
+        .Some(_) => if n > 0 { return e.perform(.Turn(.Size, n.to_f64()), f, mut cfg) }
+        .None => {}
     }
+    .None
+}
+
+priv fn Editor.escape(mut e: Editor) -> Act {
+    if e.probe is .Guide { .. } { e.probe = .Off }
+    else if !(e.popover is .Closed) { e.popover = .Closed }
+    else if e.picked != 0 { e.picked = 0 }
+    else if e.sel.is_some() { e.sel = .None }
+    else if e.tool.is_some() { e.pick_tool(.None) }
+    else { return .Hide }
+    .None
+}
+
+priv fn Editor.shortcut(mut e: Editor, sym: u64, shift: bool, f: shot.Font, mut cfg: Config) -> Act {
     match sym {
-        K_ESC => {
-            if e.probe is .Guide { .. } { e.probe = .Off }
-            else if !(e.popover is .Closed) { e.popover = .Closed }
-            else if e.picked != 0 { e.picked = 0 }
-            else if e.sel.is_some() { e.sel = .None }
-            else if e.tool.is_some() { e.pick_tool(.None) }
-            else { return .Hide }
-        }
+        K_ESC => return e.escape()
         K_RETURN | K_ENTER => return e.perform(.Crop, f, mut cfg)
         K_DELETE | K_BACK => return e.perform(.Delete, f, mut cfg)
         K_F2 => return .Upload
@@ -594,7 +631,7 @@ priv fn Editor.on_key(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) -
             if e.frame.contains(ix, iy) {
                 let x = std.f64.floor(ix - e.frame.x).to_i64()
                 let y = std.f64.floor(iy - e.frame.y).to_i64()
-                e.copy_color(if shift || raw == K_BACKTAB { shot.text_color(e.flat, x, y) } else { shot.color_at(e.flat, x, y) }, cfg)
+                e.copy_color(if shift { shot.text_color(e.flat, x, y) } else { shot.color_at(e.flat, x, y) }, cfg)
             }
         }
         0x20 => e.space = true
@@ -696,17 +733,7 @@ priv fn Editor.on_ctrl_key(mut e: Editor, sym: u64, shift: bool, f: shot.Font, m
     match sym {
         'z' => return e.perform(if shift { .Redo } else { .Undo }, f, mut cfg)
         'y' => return e.perform(.Redo, f, mut cfg)
-        'c' => {
-            // The picture, whatever is selected. Shift takes just the selected annotation, to paste in the editor.
-            if shift && e.typing == 0 && e.doc.index_of(e.picked) is .Some(i) {
-                // Copying just the mask would leave the unedited picture on the clipboard.
-                if e.doc.now.objects[i].kind is .Blur | .Erase { return .Copy }
-                e.held = .Some(e.doc.now.objects[i].clone())
-                e.say = "Copied annotation"
-                return .None
-            }
-            return .Copy
-        }
+        'c' => return e.copy_shortcut(shift)
         'v' => return if shift { .Run(.Clipboard) } else { .PasteImage }
         'd' => if e.picked != 0 { e.doc.checkpoint(); e.picked = e.doc.duplicate(e.picked, 16.0, 16.0); e.touch() }
         's' => return if shift { .SaveAs } else { .Save }
@@ -720,18 +747,32 @@ priv fn Editor.on_ctrl_key(mut e: Editor, sym: u64, shift: bool, f: shot.Font, m
         '2' => if e.sel is .Some(r) { e.zoom_to(r) }
         '=' | '+' => return e.perform(.ZoomIn, f, mut cfg)
         '-' => return e.perform(.ZoomOut, f, mut cfg)
-        K_RETURN | K_ENTER => {
-            if e.typing != 0 { e.finish_typing(); return .None }
-            if e.doc.index_of(e.picked) is .Some(i) && e.doc.now.objects[i].kind is .Ruler {
-                e.doc.checkpoint()
-                e.doc.now.objects[i].kind = .Arrow
-                e.doc.now.objects[i].style.head = .Double
-                e.touch()
-                return .None
-            }
-            return e.perform(.Cap, f, mut cfg)
-        }
+        K_RETURN | K_ENTER => return e.ctrl_enter(f, mut cfg)
         _ => {}
     }
     .None
+}
+
+priv fn Editor.copy_shortcut(mut e: Editor, shift: bool) -> Act {
+    // The picture, whatever is selected. Shift takes just the selected annotation, to paste in the editor.
+    if shift && e.typing == 0 && e.doc.index_of(e.picked) is .Some(i) {
+        // Copying just the mask would leave the unedited picture on the clipboard.
+        if e.doc.now.objects[i].kind is .Blur | .Erase { return .Copy }
+        e.held = .Some(e.doc.now.objects[i].clone())
+        e.say = "Copied annotation"
+        return .None
+    }
+    .Copy
+}
+
+priv fn Editor.ctrl_enter(mut e: Editor, f: shot.Font, mut cfg: Config) -> Act {
+    if e.typing != 0 { e.finish_typing(); return .None }
+    if e.doc.index_of(e.picked) is .Some(i) && e.doc.now.objects[i].kind is .Ruler {
+        e.doc.checkpoint()
+        e.doc.now.objects[i].kind = .Arrow
+        e.doc.now.objects[i].style.head = .Double
+        e.touch()
+        return .None
+    }
+    e.perform(.Cap, f, mut cfg)
 }

@@ -407,27 +407,29 @@ priv fn Editor.draw_marks(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
         }
         if e.typing == e.picked { e.draw_caret(mut u, f, i) }
     }
+    if e.my > BAR && act_at(u.hits.view_of(), e.mx, e.my) is .None { e.draw_probe(mut u, f, cfg) }
+}
+
+priv fn Editor.draw_probe(e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
     let (ix, iy) = e.img(e.mx, e.my)
-    if act_at(u.hits.view_of(), e.mx, e.my) is .None && e.my > BAR {
-        match e.probe {
-            .Off => {}
-            .Measure { vertical } => if e.probe_span(ix, iy, vertical, cfg) is .Some(m) {
-                let (x0, y0) = e.scr(m.x0, m.y0)
-                let (x1, y1) = e.scr(m.x1, m.y1)
-                let blue = e.styles[kind_index(.Ruler)].color
-                u.p.line(x0, y0, x1, y1, 1.5, blue)
-                let tx: f64 = if vertical { 5.0 } else { 0.0 }
-                let ty = 5.0 - tx
-                u.p.line(x0 - tx, y0 - ty, x0 + tx, y0 + ty, 1.5, blue)
-                u.p.line(x1 - tx, y1 - ty, x1 + tx, y1 + ty, 1.5, blue)
-                let s = "${(m.x1 - m.x0 + m.y1 - m.y0).to_u64()} px"
-                let box = shot.Rect { x: e.mx + 14.0, y: e.my + 12.0, w: f.width(s, 13.0) + 16.0, h: 24.0 }
-                u.p.rect(box, 6.0, blue)
-                u.centered(f, s, 13.0, box, shot.ink_on(blue))
-            }
-            .Guide { vertical } => if vertical { u.p.line(std.f64.floor(e.mx) + 0.5, BAR, std.f64.floor(e.mx) + 0.5, e.win.h.to_f64(), 1.0, shot.Color.rgb(0x2F6FED)) }
-                else { u.p.line(0.0, std.f64.floor(e.my) + 0.5, e.win.w.to_f64(), std.f64.floor(e.my) + 0.5, 1.0, shot.Color.rgb(0x2F6FED)) }
+    match e.probe {
+        .Off => {}
+        .Measure { vertical } => if e.probe_span(ix, iy, vertical, cfg) is .Some(m) {
+            let (x0, y0) = e.scr(m.x0, m.y0)
+            let (x1, y1) = e.scr(m.x1, m.y1)
+            let blue = e.styles[kind_index(.Ruler)].color
+            u.p.line(x0, y0, x1, y1, 1.5, blue)
+            let tx: f64 = if vertical { 5.0 } else { 0.0 }
+            let ty = 5.0 - tx
+            u.p.line(x0 - tx, y0 - ty, x0 + tx, y0 + ty, 1.5, blue)
+            u.p.line(x1 - tx, y1 - ty, x1 + tx, y1 + ty, 1.5, blue)
+            let s = "${(m.x1 - m.x0 + m.y1 - m.y0).to_u64()} px"
+            let box = shot.Rect { x: e.mx + 14.0, y: e.my + 12.0, w: f.width(s, 13.0) + 16.0, h: 24.0 }
+            u.p.rect(box, 6.0, blue)
+            u.centered(f, s, 13.0, box, shot.ink_on(blue))
         }
+        .Guide { vertical } => if vertical { u.p.line(std.f64.floor(e.mx) + 0.5, BAR, std.f64.floor(e.mx) + 0.5, e.win.h.to_f64(), 1.0, shot.Color.rgb(0x2F6FED)) }
+            else { u.p.line(0.0, std.f64.floor(e.my) + 0.5, e.win.w.to_f64(), std.f64.floor(e.my) + 0.5, 1.0, shot.Color.rgb(0x2F6FED)) }
     }
 }
 
@@ -613,61 +615,17 @@ priv fn Editor.draw_strip(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
     let y = e.win.h.to_f64() - 112.0
     let full = e.win.w.to_f64()
     if e.popover is .Backdrop {
-        let w = 760.0
-        let x = std.f64.round((full - w) / 2.0)
-        u.panel(shot.Rect { x, y: y - 4.0, w, h: 44.0 }, 11.0)
-        let cx = x + 10.0
-        for b in shot.BACKDROPS {
-            let r = shot.Rect { x: cx, y: y + 5.0, w: 26.0, h: 26.0 }
-            let (from, to) = b.colors()
-            if b == e.doc.now.backdrop { u.p.rect(shot.grow(r, 2.0), 8.0, TEXT) }
-            if b is .None { u.p.rect(r, 6.0, INK); u.icon(.Close, r.x + 5.0, r.y + 5.0, 16.0, MUTED) } else { u.p.gradient(r, 6.0, from, to, 60.0) }
-            u.hits.push(Hit { r, act: .Backdrop(b) })
-            cx += 32.0
-        }
-        cx = level(mut u, f, "Space", cx + 6.0, y + 3.0, .Padding, e.doc.now.padding)
-        cx = level(mut u, f, "Corners", cx, y + 3.0, .Radius, e.doc.now.radius)
-        let _ = level(mut u, f, "Shadow", cx, y + 3.0, .Shadow, e.doc.now.shadow)
+        e.draw_backdrops(mut u, f, y)
         return
     }
     if e.picked == 0 && e.tool.is_none() {
-        if e.sel.is_some() && e.drag is .Idle {
-            let w = 32.0
-            for label in ["Crop", "Blur", "Erase", "Copy text", "Fit to content"] { w += std.f64.ceil(f.width(label, 13.0)) + 20.0 }
-            let x = std.f64.round((full - w) / 2.0)
-            u.panel(shot.Rect { x, y: y - 4.0, w, h: 42.0 }, 11.0)
-            let cx = u.button(f, "Crop", x + 8.0, y + 2.0, 30.0, .Crop, true, "Enter") + 4.0
-            cx = u.button(f, "Blur", cx, y + 2.0, 30.0, .BlurSelection, false, "B") + 4.0
-            cx = u.button(f, "Erase", cx, y + 2.0, 30.0, .EraseSelection, false, "Delete") + 4.0
-            cx = u.button(f, "Copy text", cx, y + 2.0, 30.0, .Scan, false, "Ctrl+O") + 4.0
-            let _ = u.button(f, "Fit to content", cx, y + 2.0, 30.0, .Tighten, false, "A")
-        }
+        if e.sel.is_some() && e.drag is .Idle { selection_strip(mut u, f, full, y) }
         return
     }
     let .Some(k) = e.focus() else { return }
     let s = e.style()
     let paints = !(k is .Blur | .Erase | .Spotlight | .Overlay)
-    let extras: Vec<(str, Act, bool)> = []
-    match k {
-        .Box | .Oval => {
-            extras.push((match s.fill { .Outline => "Outline", .Tint => "Tinted", .Solid => "Filled" }, .NextFill, false))
-            extras.push(("Hand-drawn", .Sketch, s.sketch))
-        }
-        .Arrow => {
-            extras.push((match s.head { .Classic => "Tapered", .Slim => "Slim", .Open => "Open", .Double => "Double" }, .NextHead, false))
-            extras.push(("Hand-drawn", .Sketch, s.sketch))
-        }
-        .Text => {
-            extras.push(("Background", .Back, s.back))
-            extras.push(("Pointer", .Tail, s.tail))
-        }
-        .Step => extras.push(("Pointer", .Tail, s.tail))
-        .Marker | .Pen => extras.push(("Square tip", .Cap, s.square_cap))
-        .Loupe => extras.push(("Square", .Cap, s.square_cap))
-        .Blur => extras.push((match s.blur { .Pixelate => "Pixelate", .Smooth => "Smooth", .TextOnly => "Text only" }, .NextBlur, false))
-        .Overlay => extras.push((if s.opacity < 1.0 { "Half see-through" } else { "Solid" }, .Opacity, s.opacity < 1.0))
-        _ => {}
-    }
+    let extras = style_options(k, s)
     let sized = !(k is .Erase | .Guide | .Ruler | .Overlay)
     let w = 16.0 + (if paints { 200.0 } else { 0.0 }) + (if sized { 122.0 } else { 0.0 }) + (if k is .Ruler { 68.0 + 146.0 + std.f64.ceil(f.width("Threshold", 12.0)) } else { 0.0 })
     for x in extras { w += std.f64.ceil(f.width(x.0, 13.0)) + 24.0 }
@@ -689,6 +647,62 @@ priv fn Editor.draw_strip(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
     }
     for q in extras { cx = u.button(f, q.0, cx, y + 2.0, 30.0, q.1, q.2, "") + 4.0 }
     if e.picked != 0 { u.icon_button(.Close, shot.Rect { x: cx, y: y + 2.0, w: 30.0, h: 30.0 }, .Delete, false, "Delete") }
+}
+
+priv fn Editor.draw_backdrops(e: Editor, mut u: Ui, f: shot.Font, y: f64) {
+    let full = e.win.w.to_f64()
+    let w = 760.0
+    let x = std.f64.round((full - w) / 2.0)
+    u.panel(shot.Rect { x, y: y - 4.0, w, h: 44.0 }, 11.0)
+    let cx = x + 10.0
+    for b in shot.BACKDROPS {
+        let r = shot.Rect { x: cx, y: y + 5.0, w: 26.0, h: 26.0 }
+        let (from, to) = b.colors()
+        if b == e.doc.now.backdrop { u.p.rect(shot.grow(r, 2.0), 8.0, TEXT) }
+        if b is .None { u.p.rect(r, 6.0, INK); u.icon(.Close, r.x + 5.0, r.y + 5.0, 16.0, MUTED) } else { u.p.gradient(r, 6.0, from, to, 60.0) }
+        u.hits.push(Hit { r, act: .Backdrop(b) })
+        cx += 32.0
+    }
+    cx = level(mut u, f, "Space", cx + 6.0, y + 3.0, .Padding, e.doc.now.padding)
+    cx = level(mut u, f, "Corners", cx, y + 3.0, .Radius, e.doc.now.radius)
+    let _ = level(mut u, f, "Shadow", cx, y + 3.0, .Shadow, e.doc.now.shadow)
+}
+
+priv fn selection_strip(mut u: Ui, f: shot.Font, full: f64, y: f64) {
+    let w = 32.0
+    for label in ["Crop", "Blur", "Erase", "Copy text", "Fit to content"] { w += std.f64.ceil(f.width(label, 13.0)) + 20.0 }
+    let x = std.f64.round((full - w) / 2.0)
+    u.panel(shot.Rect { x, y: y - 4.0, w, h: 42.0 }, 11.0)
+    let cx = u.button(f, "Crop", x + 8.0, y + 2.0, 30.0, .Crop, true, "Enter") + 4.0
+    cx = u.button(f, "Blur", cx, y + 2.0, 30.0, .BlurSelection, false, "B") + 4.0
+    cx = u.button(f, "Erase", cx, y + 2.0, 30.0, .EraseSelection, false, "Delete") + 4.0
+    cx = u.button(f, "Copy text", cx, y + 2.0, 30.0, .Scan, false, "Ctrl+O") + 4.0
+    let _ = u.button(f, "Fit to content", cx, y + 2.0, 30.0, .Tighten, false, "A")
+}
+
+priv fn style_options(k: shot.Kind, s: shot.Style) -> Vec<(str, Act, bool)> {
+    let extras: Vec<(str, Act, bool)> = []
+    match k {
+        .Box | .Oval => {
+            extras.push((match s.fill { .Outline => "Outline", .Tint => "Tinted", .Solid => "Filled" }, .NextFill, false))
+            extras.push(("Hand-drawn", .Sketch, s.sketch))
+        }
+        .Arrow => {
+            extras.push((match s.head { .Classic => "Tapered", .Slim => "Slim", .Open => "Open", .Double => "Double" }, .NextHead, false))
+            extras.push(("Hand-drawn", .Sketch, s.sketch))
+        }
+        .Text => {
+            extras.push(("Background", .Back, s.back))
+            extras.push(("Pointer", .Tail, s.tail))
+        }
+        .Step => extras.push(("Pointer", .Tail, s.tail))
+        .Marker | .Pen => extras.push(("Square tip", .Cap, s.square_cap))
+        .Loupe => extras.push(("Square", .Cap, s.square_cap))
+        .Blur => extras.push((match s.blur { .Pixelate => "Pixelate", .Smooth => "Smooth", .TextOnly => "Text only" }, .NextBlur, false))
+        .Overlay => extras.push((if s.opacity < 1.0 { "Half see-through" } else { "Solid" }, .Opacity, s.opacity < 1.0))
+        _ => {}
+    }
+    move extras
 }
 
 priv fn Editor.draw_size(mut e: Editor, mut u: Ui, f: shot.Font) {

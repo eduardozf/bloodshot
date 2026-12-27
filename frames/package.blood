@@ -9,6 +9,6 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["pw_*", "dbus_*", "poll", "read", "malloc", "memcpy", "memfd_create", "dup2", "pwrite"]
-        linux: Link { libs: ["dbus-1", "pipewire-0.3"], lib_dirs: ["lib"] }
+        linux: Link { libs: ["dbus-1", "pipewire-0.3"], lib_dirs: ["link"] }
     }
 }
