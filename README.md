@@ -127,7 +127,7 @@ Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the
 <details>
 <summary><b>Build it yourself</b></summary>
 
-With [Blood 0.0.22](https://github.com/anomalyco/blood/releases) on your `PATH`:
+With [Blood 0.0.25](https://github.com/anomalyco/blood/releases) on your `PATH`:
 
 ```sh
 sudo apt install clang lld libx11-dev libxrandr-dev libxtst-dev libdbus-1-dev

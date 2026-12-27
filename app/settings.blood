@@ -127,47 +127,53 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             choice_row(mut u, f, mut y, .Format, "File type", match cfg.format { 1 => "PNG", 2 => "JPEG", 3 => "WebP", _ => "Choose for me" })
             switch_row(mut u, f, cfg, mut y, .Downscale, "Save at half size", "For screens that draw everything twice as large.")
         }
-        3 => {
-            for i in 0..11u64 {
-                heading(mut u, f, y, BINDABLE[i].label(), "")
-                let on = s.recording == Option.Some(i.to_u8())
-                let v = if on { "Press keys…" } else if cfg.keys[i].is_empty() { "Set" } else { pretty_keys(cfg.keys[i]) }
-                let w = std.f64.max(f.width(v, 13.0) + 24.0, 60.0)
-                let r = shot.Rect { x: 568.0 - w, y: y - 14.0, w, h: 28.0 }
-                u.p.rect(r, 7.0, if on { ACCENT } else if u.over(r) { LIFT } else { PANEL })
-                u.p.border(r, 7.0, 1.0, LINE)
-                u.centered(f, v, 13.0, r, if cfg.keys[i].is_empty() && !on { MUTED } else { TEXT })
-                u.hits.push(Hit { r, act: .Record(i.to_u8()) })
-                y += 37.0
-            }
-            let _ = u.text(f, if on_wayland() { "On Wayland, set shortcuts in your desktop's keyboard settings instead." } else { "Backspace clears a shortcut. Esc keeps the old one." }, 11.5, 32.0, y + 6.0, MUTED)
-        }
-        _ => {
-            s.text_row(mut u, f, cfg, mut y, .Endpoint, "S3 address", "https://s3.amazonaws.com")
-            s.text_row(mut u, f, cfg, mut y, .Region, "Region", "us-east-1")
-            s.text_row(mut u, f, cfg, mut y, .Bucket, "Bucket", "my-captures")
-            s.text_row(mut u, f, cfg, mut y, .AccessKey, "Access key", "")
-            s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if !cfg.kept.is_empty() && cfg.typed.is_none() { "Kept in your keyring" } else { "" })
-            s.text_row(mut u, f, cfg, mut y, .PublicUrl, "Link starts with", "Same as the S3 address")
-            if links.is_empty() {
-                let _ = u.text(f, if cfg.can_upload() { "Ready. Upload from the editor with F2." } else { "Fill in a bucket and its keys to turn on uploads." }, 12.0, 32.0, y + 8.0, MUTED)
-            } else {
-                let _ = u.text(f, "Uploads", 14.0, 32.0, y + 8.0, TEXT)
-                y += 32.0
-                let n = links.len()
-                for k in 0..std.num.min(n, 5) {
-                    let i = n - 1 - k
-                    let _ = u.text(f, fit_text(f, link_of(links[i]), 12.0, 380.0), 12.0, 32.0, y + 5.0, MUTED)
-                    let end = u.button(f, "Copy link", 424.0, y - 13.0, 26.0, .CopyLink(i), false, "")
-                    let _ = u.button(f, "Delete", end + 2.0, y - 13.0, 26.0, .ForgetLink(i), false, "Deletes the picture from the bucket")
-                    y += 28.0
-                }
-            }
-        }
+        3 => s.draw_shortcuts(mut u, f, cfg, y)
+        _ => s.draw_uploads(mut u, f, cfg, links, y)
     }
     u.finish_tip(f)
     s.hits = std.mem.take(mut u.hits)
     c.present(s.win, u.p.canvas)
+}
+
+priv fn Settings.draw_shortcuts(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, top: f64) needs { std.sys.Env } {
+    let y = top
+    for i in 0..11u64 {
+        heading(mut u, f, y, BINDABLE[i].label(), "")
+        let on = s.recording == Option.Some(i.to_u8())
+        let v = if on { "Press keys…" } else if cfg.keys[i].is_empty() { "Set" } else { pretty_keys(cfg.keys[i]) }
+        let w = std.f64.max(f.width(v, 13.0) + 24.0, 60.0)
+        let r = shot.Rect { x: 568.0 - w, y: y - 14.0, w, h: 28.0 }
+        u.p.rect(r, 7.0, if on { ACCENT } else if u.over(r) { LIFT } else { PANEL })
+        u.p.border(r, 7.0, 1.0, LINE)
+        u.centered(f, v, 13.0, r, if cfg.keys[i].is_empty() && !on { MUTED } else { TEXT })
+        u.hits.push(Hit { r, act: .Record(i.to_u8()) })
+        y += 37.0
+    }
+    let _ = u.text(f, if on_wayland() { "On Wayland, set shortcuts in your desktop's keyboard settings instead." } else { "Backspace clears a shortcut. Esc keeps the old one." }, 11.5, 32.0, y + 6.0, MUTED)
+}
+
+priv fn Settings.draw_uploads(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, links: Vec<str>, top: f64) {
+    let y = top
+    s.text_row(mut u, f, cfg, mut y, .Endpoint, "S3 address", "https://s3.amazonaws.com")
+    s.text_row(mut u, f, cfg, mut y, .Region, "Region", "us-east-1")
+    s.text_row(mut u, f, cfg, mut y, .Bucket, "Bucket", "my-captures")
+    s.text_row(mut u, f, cfg, mut y, .AccessKey, "Access key", "")
+    s.text_row(mut u, f, cfg, mut y, .SecretKey, "Secret key", if !cfg.kept.is_empty() && cfg.typed.is_none() { "Kept in your keyring" } else { "" })
+    s.text_row(mut u, f, cfg, mut y, .PublicUrl, "Link starts with", "Same as the S3 address")
+    if links.is_empty() {
+        let _ = u.text(f, if cfg.can_upload() { "Ready. Upload from the editor with F2." } else { "Fill in a bucket and its keys to turn on uploads." }, 12.0, 32.0, y + 8.0, MUTED)
+    } else {
+        let _ = u.text(f, "Uploads", 14.0, 32.0, y + 8.0, TEXT)
+        y += 32.0
+        let n = links.len()
+        for k in 0..std.num.min(n, 5) {
+            let i = n - 1 - k
+            let _ = u.text(f, fit_text(f, link_of(links[i]), 12.0, 380.0), 12.0, 32.0, y + 5.0, MUTED)
+            let end = u.button(f, "Copy link", 424.0, y - 13.0, 26.0, .CopyLink(i), false, "")
+            let _ = u.button(f, "Delete", end + 2.0, y - 13.0, 26.0, .ForgetLink(i), false, "Deletes the picture from the bucket")
+            y += 28.0
+        }
+    }
 }
 
 pub fn Settings.pointer(s: Settings) -> u32 { hand(s.hits.view_of(), s.mx, s.my) }
@@ -188,63 +194,68 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
         }
         LEAVE => s.mx = -1.0
         CLIENT_MESSAGE => if ev.word(40) == c.atoms.wm_protocols { return .Dismiss }
-        BUTTON_PRESS => if ev.detail() == 1 {
-            let act = act_at(s.hits.view_of(), ev.x().to_f64(), ev.y().to_f64())
-            s.field = .None
-            if s.recording.is_some() && !(act is .Record(_)) { return .Record(255) }
-            match act {
-                .Page(p) => s.page = p
-                .Field(w) => s.field = .Some(w)
-                .Flip(flag) => {
-                    let i = flag_index(flag)
-                    cfg.flags[i] = !cfg.flags[i]
-                    return act
-                }
-                .Cycle(.AfterArea) => cfg.to_thumb = !cfg.to_thumb
-                .Cycle(.EscDoes) => cfg.esc = (cfg.esc + 1) % 4
-                .Cycle(.Format) => cfg.format = (cfg.format + 1) % 4
-                .Cycle(.WindowShadow) => cfg.window_shadow = (cfg.window_shadow + 1) % 3
-                _ => return act
-            }
-        }
-        KEY_PRESS => {
-            let (sym, typed) = ev.key()
-            if s.recording is .Some(i) {
-                let plain = ev.plain_key()
-                // A modifier alone is only the start of a shortcut.
-                if plain >= 0xFFE1 && plain <= 0xFFEE || plain == 0xFE03 { return .None }
-                if plain == K_BACK { cfg.keys[i.to_u64()] = "" }
-                else if plain != K_ESC {
-                    let k = hotkey_text(plain, ev.mods() & (CTRL | SHIFT | ALT | SUPER))
-                    if !k.is_empty() {
-                        // One shortcut does one thing: taking it frees it elsewhere.
-                        for j in 0..11u64 { if cfg.keys[j] == k { cfg.keys[j] = "" } }
-                        cfg.keys[i.to_u64()] = k
-                    }
-                }
-                return .Record(255)
-            }
-            let ctrl = ev.mods() & CTRL != 0
-            if ctrl && lower(sym) == 'w' { return .Dismiss }
-            if s.field is .Some(w) {
-                let i = setting_index(w)
-                if ctrl && lower(sym) == 'v' { return .PasteImage }
-                if ctrl && lower(sym) == 'a' || ctrl && lower(sym) == 'u' { cfg.set(w, ""); return .None }
-                match sym {
-                    K_ESC | K_RETURN | K_ENTER => s.field = .None
-                    K_TAB => s.field = .Some(SETTINGS[(i + 1) % 9])
-                    K_BACK => if !cfg.shown(w).is_empty() {
-                        cfg.set(w, drop_last(cfg.shown(w)))
-                        // Taking back what was typed leaves the key in the keyring. Ctrl+A clears it.
-                        if w is .SecretKey && !cfg.kept.is_empty() && cfg.shown(w).is_empty() { cfg.typed = .None }
-                    }
-                    _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.shown(w)}$typed") }
-                }
-                return .None
-            }
-            if sym == K_ESC { return .Dismiss }
-        }
+        BUTTON_PRESS => if ev.detail() == 1 { return s.on_click(ev, mut cfg) }
+        KEY_PRESS => return s.on_key(ev, mut cfg)
         _ => {}
     }
     .None
+}
+
+priv fn Settings.on_click(mut s: Settings, ev: Event, mut cfg: Config) -> Act {
+    let act = act_at(s.hits.view_of(), ev.x().to_f64(), ev.y().to_f64())
+    s.field = .None
+    if s.recording.is_some() && !(act is .Record(_)) { return .Record(255) }
+    match act {
+        .Page(p) => s.page = p
+        .Field(w) => s.field = .Some(w)
+        .Flip(flag) => {
+            let i = flag_index(flag)
+            cfg.flags[i] = !cfg.flags[i]
+            return act
+        }
+        .Cycle(.AfterArea) => cfg.to_thumb = !cfg.to_thumb
+        .Cycle(.EscDoes) => cfg.esc = (cfg.esc + 1) % 4
+        .Cycle(.Format) => cfg.format = (cfg.format + 1) % 4
+        .Cycle(.WindowShadow) => cfg.window_shadow = (cfg.window_shadow + 1) % 3
+        _ => return act
+    }
+    .None
+}
+
+priv fn Settings.on_key(mut s: Settings, ev: Event, mut cfg: Config) -> Act needs { Xlib } {
+    if s.recording is .Some(i) { return record_key(ev, i, mut cfg) }
+    let (sym, typed) = ev.key()
+    let ctrl = ev.mods() & CTRL != 0
+    if ctrl && lower(sym) == 'w' { return .Dismiss }
+    let .Some(w) = s.field else { return if sym == K_ESC { .Dismiss } else { .None } }
+    let i = setting_index(w)
+    if ctrl && lower(sym) == 'v' { return .PasteImage }
+    if ctrl && (lower(sym) == 'a' || lower(sym) == 'u') { cfg.set(w, ""); return .None }
+    match sym {
+        K_ESC | K_RETURN | K_ENTER => s.field = .None
+        K_TAB => s.field = .Some(SETTINGS[(i + 1) % 9])
+        K_BACK => if !cfg.shown(w).is_empty() {
+            cfg.set(w, drop_last(cfg.shown(w)))
+            // Taking back what was typed leaves the key in the keyring. Ctrl+A clears it.
+            if w is .SecretKey && !cfg.kept.is_empty() && cfg.shown(w).is_empty() { cfg.typed = .None }
+        }
+        _ => if !ctrl && !typed.is_empty() { cfg.set(w, "${cfg.shown(w)}$typed") }
+    }
+    .None
+}
+
+priv fn record_key(ev: Event, i: u8, mut cfg: Config) -> Act needs { Xlib } {
+    let plain = ev.plain_key()
+    // A modifier alone is only the start of a shortcut.
+    if plain >= 0xFFE1 && plain <= 0xFFEE || plain == 0xFE03 { return .None }
+    if plain == K_BACK { cfg.keys[i.to_u64()] = "" }
+    else if plain != K_ESC {
+        let k = hotkey_text(plain, ev.mods() & (CTRL | SHIFT | ALT | SUPER))
+        if !k.is_empty() {
+            // One shortcut does one thing: taking it frees it elsewhere.
+            for j in 0..11u64 { if cfg.keys[j] == k { cfg.keys[j] = "" } }
+            cfg.keys[i.to_u64()] = k
+        }
+    }
+    .Record(255)
 }

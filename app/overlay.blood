@@ -164,24 +164,7 @@ priv fn Overlay.answer(mut o: Overlay, c: Conn, ev: Event, own: Vec<u64>) -> Pic
                 o.win.dirty = true
             }
         }
-        MOTION => {
-            o.found = true
-            // GNOME's overview takes the keyboard and hands it to some other window.
-            if o.away is .Some(n) {
-                if n % 10 == 0 { c.ask_keys(o.keys) }
-                o.away = .Some(n + 1)
-            }
-            let x = ev.x().to_f64()
-            let y = ev.y().to_f64()
-            o.square = ev.mods() & SHIFT != 0
-            if ev.mods() & CTRL != 0 {
-                o.x = std.num.clamp(o.x + (x - o.raw_x) * 0.2, 0.0, o.shot.width.to_f64())
-                o.y = std.num.clamp(o.y + (y - o.raw_y) * 0.2, 0.0, o.shot.height.to_f64())
-            } else { o.x = x; o.y = y }
-            o.raw_x = x
-            o.raw_y = y
-            o.win.dirty = true
-        }
+        MOTION => o.on_motion(c, ev)
         BUTTON_PRESS => {
             if ev.detail() == 3 { return .Cancelled }
             if ev.detail() != 1 { return .Waiting }
@@ -194,48 +177,7 @@ priv fn Overlay.answer(mut o: Overlay, c: Conn, ev: Event, own: Vec<u64>) -> Pic
             o.start = .None
             o.win.dirty = true
         }
-        KEY_PRESS => {
-            let (raw, _) = ev.key()
-            let sym = lower(raw)
-            let k = if ev.mods() & SHIFT != 0 { 10.0 } else { 1.0 }
-            let dx: f64 = 0.0
-            let dy: f64 = 0.0
-            match sym {
-                'a' => dx = -k
-                'd' => dx = k
-                'w' => dy = -k
-                's' => dy = k
-                _ => if arrow_of(raw) is .Some(d) {
-                    dx = d.0 * k
-                    dy = d.1 * k
-                }
-            }
-            if dx != 0.0 || dy != 0.0 {
-                let nx = std.num.clamp(o.x + dx, 0.0, o.shot.width.to_f64())
-                let ny = std.num.clamp(o.y + dy, 0.0, o.shot.height.to_f64())
-                o.x = nx
-                o.y = ny
-                o.raw_x = nx
-                o.raw_y = ny
-                let _ = Xlib.warp(c.d, 0, c.root, 0, 0, 0, 0, nx.to_i32(), ny.to_i32())
-            }
-            match sym {
-                K_ESC => return .Cancelled
-                K_RETURN | K_ENTER => return .Chosen { r: shot.Rect { w: o.shot.width.to_f64(), h: o.shot.height.to_f64() } }
-                'l' => if o.live { return .Freeze } else { o.lens = !o.lens }
-                'z' => if o.live { return .Freeze } else { o.zoomed = true }
-                0x20 => {
-                    o.start = .None
-                    let own_too = own.clone()
-                    own_too.push(o.win.id)
-                    own_too.push(o.keys)
-                    if o.can_pick { o.windows = if o.windows.is_some() { .None } else { .Some(c.window_areas(own_too)) } }
-                }
-                0xFFE1 | 0xFFE2 => o.square = true
-                _ => {}
-            }
-            o.win.dirty = true
-        }
+        KEY_PRESS => return o.on_key(c, ev, own)
         KEY_RELEASE => {
             let (raw, _) = ev.key()
             if lower(raw) == 'z' { o.zoomed = false }
@@ -244,6 +186,69 @@ priv fn Overlay.answer(mut o: Overlay, c: Conn, ev: Event, own: Vec<u64>) -> Pic
         }
         _ => {}
     }
+    .Waiting
+}
+
+priv fn Overlay.on_motion(mut o: Overlay, c: Conn, ev: Event) needs { Xlib } {
+    o.found = true
+    // GNOME's overview takes the keyboard and hands it to some other window.
+    if o.away is .Some(n) {
+        if n % 10 == 0 { c.ask_keys(o.keys) }
+        o.away = .Some(n + 1)
+    }
+    let x = ev.x().to_f64()
+    let y = ev.y().to_f64()
+    o.square = ev.mods() & SHIFT != 0
+    if ev.mods() & CTRL != 0 {
+        o.x = std.num.clamp(o.x + (x - o.raw_x) * 0.2, 0.0, o.shot.width.to_f64())
+        o.y = std.num.clamp(o.y + (y - o.raw_y) * 0.2, 0.0, o.shot.height.to_f64())
+    } else { o.x = x; o.y = y }
+    o.raw_x = x
+    o.raw_y = y
+    o.win.dirty = true
+}
+
+priv fn Overlay.on_key(mut o: Overlay, c: Conn, ev: Event, own: Vec<u64>) -> Picked needs { Xlib, std.Unsafe } {
+    let (raw, _) = ev.key()
+    let sym = lower(raw)
+    let k = if ev.mods() & SHIFT != 0 { 10.0 } else { 1.0 }
+    let dx: f64 = 0.0
+    let dy: f64 = 0.0
+    match sym {
+        'a' => dx = -k
+        'd' => dx = k
+        'w' => dy = -k
+        's' => dy = k
+        _ => if arrow_of(raw) is .Some(d) {
+            dx = d.0 * k
+            dy = d.1 * k
+        }
+    }
+    if dx != 0.0 || dy != 0.0 {
+        let nx = std.num.clamp(o.x + dx, 0.0, o.shot.width.to_f64())
+        let ny = std.num.clamp(o.y + dy, 0.0, o.shot.height.to_f64())
+        o.x = nx
+        o.y = ny
+        o.raw_x = nx
+        o.raw_y = ny
+        let _ = Xlib.warp(c.d, 0, c.root, 0, 0, 0, 0, nx.to_i32(), ny.to_i32())
+    }
+    match sym {
+        K_ESC => return .Cancelled
+        K_RETURN | K_ENTER => return .Chosen { r: shot.Rect { w: o.shot.width.to_f64(), h: o.shot.height.to_f64() } }
+        'l' => if o.live { return .Freeze } else { o.lens = !o.lens }
+        'z' => if o.live { return .Freeze } else { o.zoomed = true }
+        0x20 => {
+            o.start = .None
+            let own_too = own.clone()
+            own_too.push(o.win.id)
+            own_too.push(o.keys)
+            if o.can_pick { o.windows = if o.windows.is_some() { .None } else { .Some(c.window_areas(own_too)) } }
+        }
+        0xFFE1 | 0xFFE2 => o.square = true
+        _ => {}
+    }
+    o.win.dirty = true
     .Waiting
 }
 
@@ -270,13 +275,7 @@ pub fn Overlay.draw(mut o: Overlay, c: Conn, f: shot.Font, cfg: Config) needs { 
             for m in marks { stale.push(m.r) }
         } else { stale.push(all) }
     } else {
-        // Over a live screen the X server draws the long lines itself: nothing to send, whatever their length.
-        let quick = o.live && !lit && hole.is_empty() && o.hole.is_empty()
-        if quick { o.move_lines(c, marks, mut stale) }
-        for m in o.marks { if !marks.contains(m) && !(quick && m.says == "line") { stale.push(m.r) } }
-        for m in marks { if !o.marks.contains(m) && !(quick && m.says == "line") { stale.push(m.r) } }
-        shot.without(o.hole, hole, mut stale)
-        shot.without(hole, o.hole, mut stale)
+        o.changed_areas(c, marks, hole, lit, mut stale)
     }
     for r in shot.gathered(stale) {
         let x = std.f64.floor(r.x)
@@ -289,6 +288,16 @@ pub fn Overlay.draw(mut o: Overlay, c: Conn, f: shot.Font, cfg: Config) needs { 
     o.hole = hole
     o.sign(c)
     o.lit = .Some(lit)
+}
+
+priv fn Overlay.changed_areas(o: Overlay, c: Conn, marks: Vec<Piece>, hole: shot.Rect, lit: bool, mut stale: Vec<shot.Rect>) needs { Xlib } {
+    // Over a live screen the X server draws the long lines itself: nothing to send, whatever their length.
+    let quick = o.live && !lit && hole.is_empty() && o.hole.is_empty()
+    if quick { o.move_lines(c, marks, mut stale) }
+    for m in o.marks { if !marks.contains(m) && !(quick && m.says == "line") { stale.push(m.r) } }
+    for m in marks { if !o.marks.contains(m) && !(quick && m.says == "line") { stale.push(m.r) } }
+    shot.without(o.hole, hole, mut stale)
+    shot.without(hole, o.hole, mut stale)
 }
 
 /// Marks the corners of every monitor with the count, as the very last thing: whoever sees it on

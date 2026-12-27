@@ -2,8 +2,8 @@
 # Gets a GitHub runner ready to build: the pinned Blood and the libraries.
 set -eu
 cd "$RUNNER_TEMP"
-curl -fsSL --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
-echo 'f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood.tar.gz' | sha256sum -c -
+curl -fsSL --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+echo '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz' | sha256sum -c -
 mkdir toolchain
 tar -xzf blood.tar.gz -C toolchain
 echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"

@@ -599,27 +599,7 @@ priv fn App.glimpse(mut a: App, r: shot.Rect, from: Option<Overlay>, plain: bool
     let on = m.w > 0 && a.aim(m) && a.camera[0].shoot(q, if from is .Some(o) { o.mark(m, r) } else { Mark {} }, kind)
     if from is .Some(o) { a.close_picker(o) }
     if !on { a.drop_camera(); return .None }
-    a.raw = []
-    a.saved_early = ""
-    let word = a.camera[0].word() ?? 0
-    let ext = if word == 3 { "jpg" } else if word == 4 { "webp" } else { "png" }
-    if word > 1 { a.save_early(a.camera[0].file(), ext, then, q.w.to_u64(), q.h.to_u64()) }
-    let im: Option<svg.Canvas> = if word == 0 { .None } else { a.camera[0].pixels(q) }
-    if im is .Some(first) {
-        if word == 1 && kind > 0 && shot.encode(first, kind - 1) is .Some(p) {
-            ext = p.1.clone()
-            a.save_early(p.0, p.1, then, first.width, first.height)
-        }
-        if (a.camera[0].word() ?? 0) == 1 && a.camera[0].pixels(q) is .Some(later) {
-            im = .Some(later.clone())
-            a.raw = []
-            if kind > 0 && shot.encode(later, format_of(".$ext")) is .Some(p) {
-                if ext == "png" { a.raw = p.0.clone() }
-                // Unless someone has moved or deleted it already.
-                if !a.saved_early.is_empty() && (std.sys.Fs.exists(a.saved_early) ?? false) { try { std.sys.Fs.write_atomic(a.saved_early, p.0.view_of())? } catch { std.sys.IoError { .. } => {} } }
-            }
-        }
-    } else { a.no_camera = true }
+    let im = a.read_camera(q, kind, then)
     a.drop_camera()
     if bar <= 0 { return move im }
     let .Some(got) = im else { return .None }
@@ -627,6 +607,33 @@ priv fn App.glimpse(mut a: App, r: shot.Rect, from: Option<Overlay>, plain: bool
     if !a.lay_bar(mut out, m, q) { return .None }
     if wanted > 0 && shot.encode(out, wanted - 1) is .Some(p) { a.save_early(p.0, p.1, then, out.width, out.height) }
     .Some(move out)
+}
+
+priv fn App.read_camera(mut a: App, q: Area, kind: u8, then: Vec<shot.After>) -> Option<svg.Canvas> needs { Desktop } {
+    a.raw = []
+    a.saved_early = ""
+    let word = a.camera[0].word() ?? 0
+    let ext = if word == 3 { "jpg" } else if word == 4 { "webp" } else { "png" }
+    if word > 1 { a.save_early(a.camera[0].file(), ext, then, q.w.to_u64(), q.h.to_u64()) }
+    let im: Option<svg.Canvas> = if word == 0 { .None } else { a.camera[0].pixels(q) }
+    let .Some(first) = im else { a.no_camera = true; return .None }
+    if word == 1 && kind > 0 && shot.encode(first, kind - 1) is .Some(p) {
+        ext = p.1.clone()
+        a.save_early(p.0, p.1, then, first.width, first.height)
+    }
+    if (a.camera[0].word() ?? 0) == 1 && a.camera[0].pixels(q) is .Some(later) {
+        a.raw = []
+        if kind > 0 { a.replace_early(later, ext) }
+        return .Some(later.clone())
+    }
+    move im
+}
+
+priv fn App.replace_early(mut a: App, later: svg.Canvas, ext: str) needs { std.sys.Fs } {
+    let .Some(p) = shot.encode(later, format_of(".$ext")) else { return }
+    if ext == "png" { a.raw = p.0.clone() }
+    // Unless someone has moved or deleted it already.
+    if !a.saved_early.is_empty() && (std.sys.Fs.exists(a.saved_early) ?? false) { try { std.sys.Fs.write_atomic(a.saved_early, p.0.view_of())? } catch { std.sys.IoError { .. } => {} } }
 }
 
 /// Lays the top bar over a picture of `q`, a part of monitor `m`. The camera can't take the bar,
@@ -1309,37 +1316,9 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
                 drop_file(about)
             } else { a.read_words(about) }
         }
-        .Words => {
-            let text: str = (std.sys.Fs.read_text("$about.txt") ?? "").trim().clone()
-            drop_file("$about.txt")
-            drop_file("$about.png")
-            if !ok { a.say(if out.stderr.contains("Failed loading language") { "Tesseract has no “${a.cfg.text(.OcrLanguage)}” language installed" } else { "Couldn't read this picture" }, "", .None) }
-            else if text.is_empty() { a.say("No text found", "", .None) }
-            else {
-                if a.cfg.on(.JoinLines) { text = join_lines(text) }
-                a.copy_words(text)
-                a.say("Copied: $text", "", .None)
-            }
-        }
-        .Upload => {
-            drop_file(upload_path(about))
-            if ok {
-                let link = public_link(a.cfg, about)
-                a.copy_words(link)
-                a.links.push("$link\t$about")
-                if !a.settings.is_empty() { a.settings[0].win.dirty = true }
-                a.say("Uploaded. Link copied.", "", .None)
-                a.save_links()
-            } else { a.say("Upload failed: ${first_line(out.stderr)}", "Check settings", .Run(.Settings)) }
-        }
-        .Remove => {
-            if ok {
-                a.links = [l.clone() for l in a.links if !l.ends_with("\t$about")]
-                if !a.settings.is_empty() { a.settings[0].win.dirty = true }
-                a.note("Deleted")
-                a.save_links()
-            } else { a.say("Couldn't delete it: ${first_line(out.stderr)}", "", .None) }
-        }
+        .Words => a.finish_ocr(about, ok, out.stderr)
+        .Upload => a.finish_upload(about, ok, out.stderr)
+        .Remove => a.finish_removal(about, ok, out.stderr)
         .SaveAs(im) => if ok && !said.is_empty() { a.save_as(im, said) }
         .Replace(data) => if ok {
             try {
@@ -1354,19 +1333,61 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
             let found: Option<str> = if ok { release_version(said) } else { .None }
             a.heard_version(!about.is_empty(), found, out.stderr)
         }
-        .Fetch => if ok && !said.is_empty() {
-            // Whoever has it needn't hear of it every day.
-            a.cfg.skip = about.clone()
-            a.download = said.clone()
-            a.say("Saved to $said", "Show", .ShowDownload)
-        } else { a.say("Couldn't download it: ${first_line(out.stderr)}", "See the release", .OpenReleases) }
-        .Install => if ok {
-            // Another installer may have finished while the question was open.
-            a.have = if said.starts_with("current ") { said[8..].clone() } else { about.clone() }
-            a.news = .Some(News { version: a.have.clone(), installed: true, again: said == "again" })
-        } else { a.say("Couldn't install it: ${first_line(out.stderr)}", "See the release", .OpenReleases) }
+        .Fetch => a.finish_download(about, ok, said, out.stderr)
+        .Install => a.finish_install(about, ok, said, out.stderr)
         .Print => if ok { a.note("Sent to the printer") } else { a.say("Couldn't print: ${first_line(out.stderr)}", "", .None) }
     }
+}
+
+priv fn App.finish_ocr(mut a: App, about: str, ok: bool, error: str) needs { Desktop } {
+    let text: str = (std.sys.Fs.read_text("$about.txt") ?? "").trim().clone()
+    drop_file("$about.txt")
+    drop_file("$about.png")
+    if !ok { a.say(if error.contains("Failed loading language") { "Tesseract has no “${a.cfg.text(.OcrLanguage)}” language installed" } else { "Couldn't read this picture" }, "", .None) }
+    else if text.is_empty() { a.say("No text found", "", .None) }
+    else {
+        if a.cfg.on(.JoinLines) { text = join_lines(text) }
+        a.copy_words(text)
+        a.say("Copied: $text", "", .None)
+    }
+}
+
+priv fn App.finish_upload(mut a: App, about: str, ok: bool, error: str) needs { Desktop } {
+    drop_file(upload_path(about))
+    if ok {
+        let link = public_link(a.cfg, about)
+        a.copy_words(link)
+        a.links.push("$link\t$about")
+        if !a.settings.is_empty() { a.settings[0].win.dirty = true }
+        a.say("Uploaded. Link copied.", "", .None)
+        a.save_links()
+    } else { a.say("Upload failed: ${first_line(error)}", "Check settings", .Run(.Settings)) }
+}
+
+priv fn App.finish_removal(mut a: App, about: str, ok: bool, error: str) needs { Desktop } {
+    if ok {
+        a.links = [l.clone() for l in a.links if !l.ends_with("\t$about")]
+        if !a.settings.is_empty() { a.settings[0].win.dirty = true }
+        a.note("Deleted")
+        a.save_links()
+    } else { a.say("Couldn't delete it: ${first_line(error)}", "", .None) }
+}
+
+priv fn App.finish_download(mut a: App, about: str, ok: bool, said: str, error: str) needs { Desktop } {
+    if ok && !said.is_empty() {
+        // Whoever has it needn't hear of it every day.
+        a.cfg.skip = about.clone()
+        a.download = said.clone()
+        a.say("Saved to $said", "Show", .ShowDownload)
+    } else { a.say("Couldn't download it: ${first_line(error)}", "See the release", .OpenReleases) }
+}
+
+priv fn App.finish_install(mut a: App, about: str, ok: bool, said: str, error: str) needs { Desktop } {
+    if ok {
+        // Another installer may have finished while the question was open.
+        a.have = if said.starts_with("current ") { said[8..].clone() } else { about.clone() }
+        a.news = .Some(News { version: a.have.clone(), installed: true, again: said == "again" })
+    } else { a.say("Couldn't install it: ${first_line(error)}", "See the release", .OpenReleases) }
 }
 
 priv fn first_line(s: str) -> str {
@@ -1480,7 +1501,6 @@ priv fn App.end_scroll(mut a: App, how: Tick) needs { Desktop } {
 pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
     let w = ev.window()
     let kind = ev.kind()
-    let own = a.own_windows()
     if kind == SELECTION_REQUEST { a.offer.serve(a.c, ev); return }
     if kind == PROPERTY && w != a.home.id { a.offer.advance(a.c, ev) }
     if kind == SELECTION_CLEAR { if !a.editor.is_empty() { a.editor[0].forget_object() }; return }
@@ -1488,85 +1508,17 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
         if kind == KEY_PRESS { a.hotkey(ev) }
         return
     }
-    if w == a.home.id {
-        if kind == CLIENT_MESSAGE && ev.word(40) == a.c.atoms.dnd_status && a.drag_out is .Some(d) && d.target == ev.word(56) {
-            a.drag_out = .Some(DragOut { accepted: ev.word(64) & 1 != 0, waiting: false, ..d })
-        }
-        if kind == CLIENT_MESSAGE && ev.word(40) == a.c.atoms.dnd_finished {
-            a.drag_out = .None
-            if !a.cfg.on(.KeepThumb) { a.drop_thumb() }
-        }
-        if kind == PROPERTY && ev.word(40) == a.c.atoms.command && ev.int(56) == 0 {
-            let (_, b) = a.c.property(w, a.c.atoms.command, true)
-            for line in (std.text.from_utf8(b) ?? "").split("\n") { if !line.is_empty() { a.command(line) } }
-        }
-        return
-    }
-    if !a.overlay.is_empty() && (w == a.overlay[0].win.id || w == a.overlay[0].keys && (kind == KEY_PRESS || kind == KEY_RELEASE || kind == FOCUS_IN || kind == FOCUS_OUT)) {
-        match a.overlay[0].on_event(a.c, ev, own) {
-            // The camera takes about as long to get ready as a quick drag.
-            .Waiting => if kind == BUTTON_PRESS && a.overlay[0].live { let _ = a.aim(area_at(a.c.monitors(), ev.x(), ev.y())) }
-                else if kind == BUTTON_RELEASE { a.drop_camera() }
-            .Cancelled => {
-                a.drop_camera()
-                let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => return }
-                a.close_picker(o)
-                a.full = .None
-            }
-            .Chosen { r } => a.picked(r)
-            .Freeze => a.freeze()
-        }
-        return
-    }
-    if !a.menu.is_empty() && a.menu[0].beside(w) {
-        if kind == MOTION { a.menu[0].leave() }
-        if kind == BUTTON_PRESS { a.menu[0].close(a.c); a.menu = [] }
-        return
-    }
-    if !a.menu.is_empty() && (w == a.menu[0].win.id || w == a.menu[0].keys) {
-        // On Wayland a click elsewhere only shows as the keyboard moving on, not as part of a grab.
-        let left = w == a.menu[0].keys && (kind == KEY_PRESS || kind == FOCUS_OUT && (ev.int(40) == 0 || ev.int(40) == 3))
-        let act = if left { Act.Dismiss } else if w == a.menu[0].keys { Act.None } else { a.menu[0].on_event(a.c, ev) }
-        if !(act is .None) {
-            a.menu[0].close(a.c)
-            a.menu = []
-            a.act(act)
-        }
-        return
-    }
-    if !a.tray.is_empty() && w == a.tray[0].id {
-        match kind {
-            EXPOSE => a.tray[0].dirty = true
-            CONFIGURE => { a.tray[0].w = ev.int(56).to_u64(); a.tray[0].h = ev.int(60).to_u64(); a.tray[0].dirty = true }
-            BUTTON_PRESS => a.open_menu()
-            DESTROYED => a.tray = []
-            _ => {}
-        }
-        return
-    }
-    if !a.toast.is_empty() && w == a.toast[0].win.id {
-        if kind == EXPOSE { if !a.toast.is_empty() { a.toast[0].win.dirty = true } }
-        if kind == BUTTON_PRESS {
-            let act = a.toast[0].act
-            a.drop_toast()
-            // Any button, and the wheel, puts a message away. Only a click does what it offers.
-            if ev.detail() == 1 { a.act(act) }
-        }
-        return
-    }
+    if w == a.home.id { a.home_event(ev); return }
+    if !a.overlay.is_empty() && a.overlay[0].owns_event(ev) { a.picker_event(ev); return }
+    if !a.menu.is_empty() && a.menu_event(ev) { return }
+    if !a.tray.is_empty() && w == a.tray[0].id { a.tray_event(ev); return }
+    if !a.toast.is_empty() && w == a.toast[0].win.id { a.toast_event(ev); return }
     if !a.notice.is_empty() && w == a.notice[0].win.id {
         let act = a.notice[0].on_event(ev)
         a.notice_act(act)
         return
     }
-    if !a.thumb.is_empty() && w == a.thumb[0].win.id {
-        if a.drag_out.is_some() { a.drag_on(ev); return }
-        let act = a.thumb[0].on_event(ev)
-        if act is .DragOut { a.drag_start(); return }
-        a.act(act)
-        if act is .Pin | .Save | .Upload && !a.cfg.on(.KeepThumb) { a.drop_thumb() }
-        return
-    }
+    if !a.thumb.is_empty() && w == a.thumb[0].win.id { a.thumb_event(ev); return }
     if !a.settings.is_empty() && w == a.settings[0].win.id {
         let act = a.settings[0].on_event(a.c, ev, mut a.cfg)
         // A click on something else leaves the field, and must find the new secret in place.
@@ -1574,6 +1526,98 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
         a.settings_act(act)
         return
     }
+    a.picture_event(ev)
+}
+
+priv fn App.home_event(mut a: App, ev: Event) needs { Desktop } {
+    let kind = ev.kind()
+    if kind == CLIENT_MESSAGE && ev.word(40) == a.c.atoms.dnd_status && a.drag_out is .Some(d) && d.target == ev.word(56) {
+        a.drag_out = .Some(DragOut { accepted: ev.word(64) & 1 != 0, waiting: false, ..d })
+    }
+    if kind == CLIENT_MESSAGE && ev.word(40) == a.c.atoms.dnd_finished {
+        a.drag_out = .None
+        if !a.cfg.on(.KeepThumb) { a.drop_thumb() }
+    }
+    if kind == PROPERTY && ev.word(40) == a.c.atoms.command && ev.int(56) == 0 {
+        let (_, b) = a.c.property(a.home.id, a.c.atoms.command, true)
+        for line in (std.text.from_utf8(b) ?? "").split("\n") { if !line.is_empty() { a.command(line) } }
+    }
+}
+
+priv fn Overlay.owns_event(o: Overlay, ev: Event) -> bool {
+    let kind = ev.kind()
+    if ev.window() == o.win.id { return true }
+    ev.window() == o.keys && (kind == KEY_PRESS || kind == KEY_RELEASE || kind == FOCUS_IN || kind == FOCUS_OUT)
+}
+
+priv fn App.picker_event(mut a: App, ev: Event) needs { Desktop } {
+    let own = a.own_windows()
+    let kind = ev.kind()
+    match a.overlay[0].on_event(a.c, ev, own) {
+        // The camera takes about as long to get ready as a quick drag.
+        .Waiting => if kind == BUTTON_PRESS && a.overlay[0].live { let _ = a.aim(area_at(a.c.monitors(), ev.x(), ev.y())) }
+            else if kind == BUTTON_RELEASE { a.drop_camera() }
+        .Cancelled => {
+            a.drop_camera()
+            let o = try { a.overlay.pop()? } catch { std.NotFound { .. } => return }
+            a.close_picker(o)
+            a.full = .None
+        }
+        .Chosen { r } => a.picked(r)
+        .Freeze => a.freeze()
+    }
+}
+
+priv fn App.menu_event(mut a: App, ev: Event) -> bool needs { Desktop } {
+    let w = ev.window()
+    let kind = ev.kind()
+    if a.menu[0].beside(w) {
+        if kind == MOTION { a.menu[0].leave() }
+        if kind == BUTTON_PRESS { a.menu[0].close(a.c); a.menu = [] }
+        return true
+    }
+    if w != a.menu[0].win.id && w != a.menu[0].keys { return false }
+    // On Wayland a click elsewhere only shows as the keyboard moving on, not as part of a grab.
+    let left = w == a.menu[0].keys && (kind == KEY_PRESS || kind == FOCUS_OUT && (ev.int(40) == 0 || ev.int(40) == 3))
+    let act = if left { Act.Dismiss } else if w == a.menu[0].keys { Act.None } else { a.menu[0].on_event(a.c, ev) }
+    if !(act is .None) {
+        a.menu[0].close(a.c)
+        a.menu = []
+        a.act(act)
+    }
+    true
+}
+
+priv fn App.tray_event(mut a: App, ev: Event) needs { Desktop } {
+    match ev.kind() {
+        EXPOSE => a.tray[0].dirty = true
+        CONFIGURE => { a.tray[0].w = ev.int(56).to_u64(); a.tray[0].h = ev.int(60).to_u64(); a.tray[0].dirty = true }
+        BUTTON_PRESS => a.open_menu()
+        DESTROYED => a.tray = []
+        _ => {}
+    }
+}
+
+priv fn App.toast_event(mut a: App, ev: Event) needs { Desktop } {
+    if ev.kind() == EXPOSE { a.toast[0].win.dirty = true }
+    if ev.kind() == BUTTON_PRESS {
+        let act = a.toast[0].act
+        a.drop_toast()
+        // Any button, and the wheel, puts a message away. Only a click does what it offers.
+        if ev.detail() == 1 { a.act(act) }
+    }
+}
+
+priv fn App.thumb_event(mut a: App, ev: Event) needs { Desktop } {
+    if a.drag_out.is_some() { a.drag_on(ev); return }
+    let act = a.thumb[0].on_event(ev)
+    if act is .DragOut { a.drag_start(); return }
+    a.act(act)
+    if act is .Pin | .Save | .Upload && !a.cfg.on(.KeepThumb) { a.drop_thumb() }
+}
+
+priv fn App.picture_event(mut a: App, ev: Event) needs { Desktop } {
+    let w = ev.window()
     for i in 0..a.pins.len() {
         if a.pins[i].win.id != w { continue }
         match a.pins[i].on_event(a.c, ev) {
@@ -1587,7 +1631,7 @@ pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
         return
     }
     if !a.editor.is_empty() && w == a.editor[0].win.id {
-        if kind == CLIENT_MESSAGE && a.dropped(ev) { return }
+        if ev.kind() == CLIENT_MESSAGE && a.dropped(ev) { return }
         let act = a.editor[0].on_event(a.c, ev, a.f, mut a.cfg)
         let clip = std.mem.take(mut a.editor[0].clip)
         let say = std.mem.take(mut a.editor[0].say)
@@ -1754,13 +1798,7 @@ priv fn App.write_settings(mut a: App) -> bool needs { Desktop } {
 /// Timers, helpers and settings: whatever isn't an event. Answers how long the loop may sleep.
 pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
     let now = std.sys.Clock.now()
-    let next = now + SECOND * 60
-    if !a.toast.is_empty() { if now >= a.toast[0].until { a.drop_toast() } else { next = std.num.min(next, a.toast[0].until) } }
-    if !a.thumb.is_empty() && !a.cfg.on(.KeepThumb) {
-        if a.thumb[0].hot { a.thumb[0].born = now }
-        let end = a.thumb[0].born + SECOND * 6
-        if now >= end { a.drop_thumb() } else { next = std.num.min(next, end) }
-    }
+    let next = a.expire_popups(now)
     next = std.num.min(next, a.tend_updates(now))
     a.wipe()
     if a.look_ahead(now) is .Some(at) { next = std.num.min(next, at) }
@@ -1777,14 +1815,35 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
         if now >= at { a.pack_one() }
         if a.tidy is .Some(t) { next = std.num.min(next, t) }
     }
-    if !a.scroll.is_empty() {
-        if now >= a.scroll[0].due {
-            match a.scroll[0].tick(a.c, now) {
-                .Again => next = std.num.min(next, now + SECOND / 16)
-                end => a.end_scroll(end)
-            }
-        } else { next = std.num.min(next, a.scroll[0].due) }
+    a.tend_scroll(now, mut next)
+    a.tend_jobs(now, mut next)
+    a.heed_typed()
+    let _ = a.write_settings()
+    ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1
+}
+
+priv fn App.expire_popups(mut a: App, now: u64) -> u64 needs { Desktop } {
+    let next = now + SECOND * 60
+    if !a.toast.is_empty() { if now >= a.toast[0].until { a.drop_toast() } else { next = std.num.min(next, a.toast[0].until) } }
+    if !a.thumb.is_empty() && !a.cfg.on(.KeepThumb) {
+        if a.thumb[0].hot { a.thumb[0].born = now }
+        let end = a.thumb[0].born + SECOND * 6
+        if now >= end { a.drop_thumb() } else { next = std.num.min(next, end) }
     }
+    next
+}
+
+priv fn App.tend_scroll(mut a: App, now: u64, mut next: u64) needs { Desktop } {
+    if a.scroll.is_empty() { return }
+    if now >= a.scroll[0].due {
+        match a.scroll[0].tick(a.c, now) {
+            .Again => next = std.num.min(next, now + SECOND / 16)
+            end => a.end_scroll(end)
+        }
+    } else { next = std.num.min(next, a.scroll[0].due) }
+}
+
+priv fn App.tend_jobs(mut a: App, now: u64, mut next: u64) needs { Desktop } {
     for i in 0..a.jobs.len() {
         let over = try { a.jobs[i].child.try_wait()?.is_some() } catch { std.sys.IoError { .. } => true }
         next = std.num.min(next, now + SECOND / 20)
@@ -1794,9 +1853,6 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
             break
         }
     }
-    a.heed_typed()
-    let _ = a.write_settings()
-    ((std.num.max(next, now) - now) / 1_000_000).to_i32() + 1
 }
 
 /// Redraws whatever changed, and answers whether anything had.

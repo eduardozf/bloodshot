@@ -53,6 +53,10 @@ priv fn run() -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
         std.sys.Stdio.eprintln("bloodshot: “$word” is not a command or a file. Try --help.")
         return 2
     }
+    run_desktop(command)
+}
+
+priv fn run_desktop(command: str) -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
     let .Some(d) = Xlib.open_display(.None) else {
         std.sys.Stdio.eprintln("bloodshot: no display. It needs X11, or XWayland in a Wayland session.")
         return 1
@@ -74,6 +78,18 @@ priv fn run() -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
         app.say(if k.is_empty() { "Bloodshot is running" } else { "Bloodshot is running. Press ${pretty_keys(k)} to capture." }, "Settings", .Run(.Settings))
     }
     let _ = app.park()
+    event_loop(mut app, c)
+    let next = if app.restart { app.path.clone() } else { "" }
+    app.close()
+    // By now nobody owns our name, so the new copy doesn't hand over to this one.
+    if !next.is_empty() && !start_apart(next) {
+        std.sys.Stdio.eprintln("bloodshot: couldn't start $next")
+        return 1
+    }
+    0
+}
+
+priv fn event_loop(mut app: App, c: Conn) needs { Desktop } {
     let ev = Event.new()
     let drawn: u64 = 0
     while !app.quit {
@@ -88,14 +104,6 @@ priv fn run() -> u8 needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
             while !app.quit && Xlib.pending(c.d) > 0 && c.wait(mut ev, 0) { app.handle(ev) }
         }
     }
-    let next = if app.restart { app.path.clone() } else { "" }
-    app.close()
-    // By now nobody owns our name, so the new copy doesn't hand over to this one.
-    if !next.is_empty() && !start_apart(next) {
-        std.sys.Stdio.eprintln("bloodshot: couldn't start $next")
-        return 1
-    }
-    0
 }
 
 /// Gives a command to the copy that's already running, if there is one.

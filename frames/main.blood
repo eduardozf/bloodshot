@@ -95,6 +95,37 @@ priv fn run() -> u8 needs { Bus, Pipe, Host, std.Unsafe, std.sys.Clock, std.sys.
     }
     let .Some(node) = session.offer(Area { x: n[0].to_i32(), y: n[1].to_i32(), w: n[2].to_i32(), h: n[3].to_i32() }) else { return 1 }
     let (wide, tall) = (n[2], n[3])
+    let .Some(s) = connect_stream(t, node, wide, tall) else { return 1 }
+    receive(session, t, s, wide, tall, mut input)
+}
+
+priv fn receive(session: Session, t: u64, s: u64, wide: u64, tall: u64, mut input: Vec<u8>) -> u8 needs { Bus, Pipe, Host, std.Unsafe, std.sys.Clock, std.sys.Stdio } {
+    let capture = Capture { began: std.sys.Clock.now() }
+    loop {
+        if !listen(mut input, capture.wait_ms()) { return 0 }
+        let now = std.sys.Clock.now()
+        if !capture.told && next_line(mut input) is .Some(l) {
+            let .Some(o) = Order.read(l, wide, tall) else { return 1 }
+            capture.begin(o, now)
+            Pipe.lock(t)
+            for b in capture.held { let _ = Pipe.give(s, b) }
+            Pipe.unlock(t)
+            capture.held = []
+        }
+        let received = capture.take_frame(t, s, wide, tall, now)
+        match capture.deliver(session, received, now) {
+            .Waiting => {}
+            .Failed => return 1
+            .Done => {
+                // Keep the shared files alive until the parent has read them.
+                while listen(mut input, -1) {}
+                return 0
+            }
+        }
+    }
+}
+
+priv fn connect_stream(t: u64, node: u32, wide: u64, tall: u64) -> Option<u64> needs { Pipe, Host, std.Unsafe } {
     Pipe.lock(t)
     // PipeWire holds on to its table of callbacks. Ours is empty: this looks for frames itself.
     let events = lasting(Vec.filled<u32>(24, 0))
@@ -105,112 +136,127 @@ priv fn run() -> u8 needs { Bus, Pipe, Host, std.Unsafe, std.sys.Clock, std.sys.
     // Connect by itself, and map the memory.
     let joined = if s == 0 { -1 } else { Pipe.connect(s, 0, node, 1 | 4, params.view_of(), 2) }
     Pipe.unlock(t)
-    if joined < 0 { return 1 }
+    if joined < 0 { .None } else { .Some(s) }
+}
 
-    let order: Option<Order> = .None
-    // Buffers kept back. With none left GNOME stops copying the screen until they're returned.
-    let held: Vec<u64> = []
-    let warm = false
-    let began = std.sys.Clock.now()
-    let last: Vec<u8> = []
-    // The file made of `last`, or empty. One is made for each look: a film underneath mustn't keep
-    // this busy.
-    let file: Option<(Vec<u8>, str)> = .None
-    let filed = false
-    let told = false
-    // Whether the picker has gone, and since when.
-    let clear = false
-    let left: u64 = 0
-    let same = true
-    let changed: u64 = 0
-    loop {
-        let looking = order is .Some(o) && o.look
-        let ms = if order is .None && warm || looking && filed { 10 } else if looking { 3 } else { 1 }
-        if !listen(mut input, ms) { return 0 }
-        let now = std.sys.Clock.now()
-        if !told && next_line(mut input) is .Some(l) {
-            let .Some(o) = Order.read(l, wide, tall) else { return 1 }
-            // What was looked at in advance is the picture, if the area is still the same.
-            let known = !o.look && order is .Some(p) && p == Order { look: true, ..o } && !last.is_empty()
-            if !known {
-                last = []
-                file = .None
-                filed = false
-            }
-            order = .Some(o)
-            began = now
-            changed = now
-            Pipe.lock(t)
-            for b in held { let _ = Pipe.give(s, b) }
-            Pipe.unlock(t)
-            held = []
-        }
-        Pipe.lock(t)
-        let b = Pipe.take(s)
-        if b != 0 {
-            if frame_in(b, wide, tall) is .Some(f) {
-                match order {
-                    .Some(o) => {
-                        let part: Vec<u8> = []
-                        if o.look {
-                            if f.shows(o) { part = cut(f, o) }
-                            // The area is being changed again, or the picker never got to show it.
-                            else if !last.is_empty() || now - began > PATIENCE {
-                                order = .None
-                                last = []
-                            }
-                        } else if f.shows(o) || !f.covered(o, now - began) {
-                            part = cut(f, o)
-                            if !clear && !f.covered(o, now - began) {
-                                clear = true
-                                left = now
-                                changed = now
-                            }
-                        }
-                        if !part.is_empty() && part.view_of() != last.view_of() {
-                            last = move part
-                            file = .None
-                            changed = now
-                            same = !told
-                        }
-                    }
-                    .None => {}
-                }
-                warm = true
-            }
-            if order is .None && warm { held.push(b) } else { let _ = Pipe.give(s, b) }
-        }
-        Pipe.unlock(t)
-        let .Some(o) = order else {
-            if now - began > 1_000 * MS && !warm { return 1 }
-            continue
-        }
-        if o.look {
-            if o.kind > 0 && !filed && !last.is_empty() {
-                filed = true
-                file = shot.encode(shot.from_screen(last.view_of(), o.w, o.h), o.kind - 1)
-            }
-            continue
-        }
-        // With the area known in advance, a newer frame may still be waiting its turn.
-        if !told && !last.is_empty() && (b == 0 || clear) {
-            // Nothing more to wait for, and the sign must be gone before anyone else takes the bar.
-            if o.mark == 0 { session.stop() }
-            let word: u8 = 1
-            if file is .Some(f) && Host.put(FILE, f.0.view_of(), f.0.len(), 0) == f.0.len().to_i64() { word = if f.1 == "png" { 2 } else if f.1 == "jpg" { 3 } else { 4 } }
-            if !show(last, word) { return 1 }
-            told = true
-        }
-        let rested = clear && now - changed >= STILL
-        if told && (o.mark == 0 || rested || clear && now - left >= ENOUGH) {
-            if o.mark != 0 { session.stop() }
-            if !(if same || !rested { say(0) } else { show(last, 1) }) { return 1 }
-            while listen(mut input, -1) {}
-            return 0
-        }
-        // Nothing came at all, or the picker never went.
-        if now - began > 1_000 * MS { return 1 }
+/// A preview may become the first picture. After sending it we keep watching for
+/// changes until the picker has gone and the screen has come to rest.
+priv struct Capture {
+    order: Option<Order> = .None
+    // With no buffers left GNOME stops copying the screen until they're returned.
+    held: Vec<u64> = []
+    warm: bool = false
+    began: u64
+    last: Vec<u8> = []
+    // Encode at most once per preview, even over a film.
+    file: Option<(Vec<u8>, str)> = .None
+    filed: bool = false
+    told: bool = false
+    clear: bool = false
+    left: u64 = 0
+    same: bool = true
+    changed: u64 = 0
+}
+
+priv fn Capture.wait_ms(c: Capture) -> i32 {
+    let looking = c.order is .Some(o) && o.look
+    if c.order is .None && c.warm || looking && c.filed { 10 } else if looking { 3 } else { 1 }
+}
+
+priv fn Capture.begin(mut c: Capture, o: Order, now: u64) {
+    let known = !o.look && c.order is .Some(p) && p == Order { look: true, ..o } && !c.last.is_empty()
+    if !known {
+        c.last = []
+        c.file = .None
+        c.filed = false
     }
+    c.order = .Some(o)
+    c.began = now
+    c.changed = now
+}
+
+/// Read the pixels while the buffer belongs to us. Encoding and writes happen after unlocking.
+priv fn Capture.take_frame(mut c: Capture, t: u64, s: u64, wide: u64, tall: u64, now: u64) -> bool needs { Pipe, Host, std.Unsafe } {
+    Pipe.lock(t)
+    let b = Pipe.take(s)
+    if b != 0 {
+        if frame_in(b, wide, tall) is .Some(f) {
+            if c.order is .Some(o) { c.observe(f, o, now) }
+            c.warm = true
+        }
+        if c.order is .None && c.warm { c.held.push(b) } else { let _ = Pipe.give(s, b) }
+    }
+    Pipe.unlock(t)
+    b != 0
+}
+
+priv fn Capture.observe(mut c: Capture, f: Frame, o: Order, now: u64) needs { Host, std.Unsafe } {
+    let waited = now - c.began
+    if o.look {
+        if !f.shows(o) {
+            // The area is being changed again, or the picker never got to show it.
+            if !c.last.is_empty() || waited > PATIENCE {
+                c.order = .None
+                c.last = []
+            }
+            return
+        }
+    } else if !f.covered(o, waited) {
+        if !c.clear {
+            c.clear = true
+            c.left = now
+            c.changed = now
+        }
+    } else if !f.shows(o) { return }
+    c.record(cut(f, o), now)
+}
+
+priv fn Capture.record(mut c: Capture, move part: Vec<u8>, now: u64) {
+    if part.is_empty() || part.view_of() == c.last.view_of() { return }
+    c.last = move part
+    c.file = .None
+    c.changed = now
+    c.same = !c.told
+}
+
+@derive(Copy)
+priv enum Delivery { Waiting, Done, Failed }
+
+priv fn Capture.deliver(mut c: Capture, session: Session, received: bool, now: u64) -> Delivery needs { Bus, Host, std.sys.Stdio } {
+    let expired = now - c.began > 1_000 * MS
+    let .Some(o) = c.order else {
+        return if expired && !c.warm { .Failed } else { .Waiting }
+    }
+    if o.look {
+        c.encode_preview(o)
+        return .Waiting
+    }
+    // With the area known in advance, a newer frame may still be waiting its turn.
+    if !c.told && !c.last.is_empty() && (!received || c.clear) {
+        // Without a picker the sign must be gone before anyone else takes the bar.
+        if o.mark == 0 { session.stop() }
+        if !show(c.last, c.file_word()) { return .Failed }
+        c.told = true
+    }
+    let rested = c.clear && now - c.changed >= STILL
+    if c.told && (o.mark == 0 || rested || c.clear && now - c.left >= ENOUGH) {
+        if o.mark != 0 { session.stop() }
+        let ok = if c.same || !rested { say(0) } else { show(c.last, 1) }
+        return if ok { .Done } else { .Failed }
+    }
+    if expired { .Failed } else { .Waiting }
+}
+
+priv fn Capture.encode_preview(mut c: Capture, o: Order) {
+    if o.kind == 0 || c.filed || c.last.is_empty() { return }
+    c.filed = true
+    c.file = shot.encode(shot.from_screen(c.last.view_of(), o.w, o.h), o.kind - 1)
+}
+
+priv fn Capture.file_word(c: Capture) -> u8 needs { Host } {
+    let .Some(f) = c.file else { return 1 }
+    if Host.put(FILE, f.0.view_of(), f.0.len(), 0) != f.0.len().to_i64() { return 1 }
+    if f.1 == "png" { 2 } else if f.1 == "jpg" { 3 } else { 4 }
 }
 
 /// Reads one of the later lines, if it makes sense for an offered part of this size.
@@ -306,4 +352,33 @@ priv fn cut(f: Frame, o: Order) -> Vec<u8> needs { Host, std.Unsafe } {
         let _ = Host.copy(mut out.items.slice_mut(i * line, (i + 1) * line), std.ffi.Ptr.from_raw<u8>(f.at + (o.y + i) * f.stride + o.x * 4), line)
     }
     move out
+}
+
+test "only a matching capture can reuse the preview and its file" {
+    let preview = Order { look: true, x: 1, y: 2, w: 1, h: 1, mark: 17, mx: 0, my: 0, kind: 2 }
+    let c = Capture { began: 0 }
+    c.begin(preview, 10)
+    c.record([1, 2, 3, 0], 11)
+    c.encode_preview(preview)
+    assert c.file.is_some()
+    c.begin(Order { look: false, ..preview }, 12)
+    assert c.last == [1, 2, 3, 0] && c.file.is_some()
+    assert c.changed == 12
+
+    c.begin(preview, 13)
+    c.record([4, 5, 6, 0], 14)
+    c.encode_preview(preview)
+    c.begin(Order { look: false, x: 2, ..preview }, 15)
+    assert c.last.is_empty() && c.file.is_none() && !c.filed
+}
+
+test "only new pixels reset the settling time and invalidate the file" {
+    let c = Capture { began: 0 }
+    c.record([1, 2, 3, 0], 1)
+    c.file = .Some(([42], "png"))
+    c.told = true
+    c.record([1, 2, 3, 0], 2)
+    assert c.changed == 1 && c.same && c.file.is_some()
+    c.record([1, 2, 4, 0], 3)
+    assert c.changed == 3 && !c.same && c.file.is_none()
 }

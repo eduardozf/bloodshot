@@ -129,19 +129,24 @@ pub fn round_corners(mut c: svg.Canvas, radius: f64) {
             let far = std.f64.hypot(r - x.to_f64() - 0.5, r - y.to_f64() - 0.5)
             let cover = std.num.clamp(r - far + 0.5, 0.0, 1.0)
             if cover >= 1.0 { continue }
-            for right in [false, true] {
-                for below in [false, true] {
-                    // The middle row or column of an odd size is its own mirror image.
-                    if right && c.width - 1 - x == x || below && c.height - 1 - y == y { continue }
-                    let px = if right { c.width - 1 - x } else { x }
-                    let py = if below { c.height - 1 - y } else { y }
-                    let at = (py * c.width + px) * 4
-                    let v = std.bytes.load_u32_le(c.pixels.view_of(), at)
-                    std.bytes.store_u32_le(mut c.pixels.items, at, scale_px(v, (cover * 255.0 + 0.5).to_u32()))
-                }
+            let alpha = (cover * 255.0 + 0.5).to_u32()
+            let right = c.width - 1 - x
+            let bottom = c.height - 1 - y
+            // The middle row or column of an odd size is its own mirror image.
+            fade_pixel(mut c, x, y, alpha)
+            if x != right { fade_pixel(mut c, right, y, alpha) }
+            if y != bottom {
+                fade_pixel(mut c, x, bottom, alpha)
+                if x != right { fade_pixel(mut c, right, bottom, alpha) }
             }
         }
     }
+}
+
+priv fn fade_pixel(mut c: svg.Canvas, x: u64, y: u64, alpha: u32) {
+    let at = (y * c.width + x) * 4
+    let v = std.bytes.load_u32_le(c.pixels.view_of(), at)
+    std.bytes.store_u32_le(mut c.pixels.items, at, scale_px(v, alpha))
 }
 
 /// The colour that surrounds a box: the most common one on the ring just outside it.
