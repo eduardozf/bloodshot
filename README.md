@@ -78,44 +78,49 @@ No Electron, no account, no telemetry.
 
 ## Install
 
-For 64-bit Intel and AMD computers, on Ubuntu 22.04, Debian 12, or anything newer:
+For 64-bit Intel and AMD computers on Ubuntu 22.04, Debian 12 or newer. Run this in a fresh folder. The checksum comes from this README on the protected main branch, independently of the download.
 
-<details>
-<summary><b>Check the download first</b></summary>
-
-Releases after 0.1.0 are signed by the workflow that built them. With the [GitHub CLI](https://cli.github.com), run this instead of the first line below. It only unpacks a download that really comes from this repository:
+**Upgrading from 0.3.0 or earlier?** Version 0.3.0 only checks a checksum from the same release. Skip its in-app updater. Until the first signed update is listed here, use **Build it yourself** below to get the new verifier.
 
 ```sh
-curl -LO https://github.com/eduardozf/bloodshot/releases/latest/download/bloodshot-linux-x86_64.tar.gz
-gh attestation verify bloodshot-linux-x86_64.tar.gz --repo eduardozf/bloodshot && tar xzf bloodshot-linux-x86_64.tar.gz
-```
-
-</details>
-
-```sh
-curl -L https://github.com/eduardozf/bloodshot/releases/latest/download/bloodshot-linux-x86_64.tar.gz | tar xz
-cd bloodshot-linux-x86_64
-./install.sh --autostart
-./shortcuts.sh          # GNOME: Print captures an area, Shift+Print the screen
+(
+  set -eu
+  tag=v0.3.0
+  file=bloodshot-linux-x86_64.tar.gz
+  case "$file" in
+    bloodshot-linux-x86_64.tar.gz) sum=836f43d6baf23a946d7cc163b2d4ac0506097580dfe39c75003816e3a9684040 ;;
+    bloodshot_amd64.deb) sum=41d99b8ffe67ab09d66ba0a7c1eb3030c45fc700c3ea12862c4b94a36b0f0186 ;;
+    PKGBUILD) sum=e6a0ae99908a11dc1550f68004ac7b8f1d106a229b5f0a17d1e091b0f3709eee ;;
+    *) exit 1 ;;
+  esac
+  curl --disable -fsSL --proto '=https' --proto-redir '=https' -o "$file" \
+    "https://github.com/eduardozf/bloodshot/releases/download/$tag/$file"
+  printf '%s  %s\n' "$sum" "$file" | sha256sum -c -
+  [ "$file" = bloodshot-linux-x86_64.tar.gz ] || exit 0
+  tar xzf "$file"
+  cd bloodshot-linux-x86_64
+  ./install.sh --autostart
+  ./shortcuts.sh          # GNOME: Print captures an area, Shift+Print the screen
+)
 ```
 
 It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that open menus can be captured too. For text, QR codes, uploads and file dialogs, also install `tesseract-ocr zbar-tools curl zenity`.
 
 `./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
-When a new version is out, Bloodshot tells you, and can download and install it. It asks GitHub shortly after it starts and then once a day, which you can turn off in the settings. Version 0.2.1 and older don't, so run the lines above again to update those.
+Bloodshot asks GitHub for new versions shortly after it starts and then once a day. You can turn that off in the settings. **Download** saves a verified file and stops reminders for that version. **Check now** brings it back. **Download and install** also replaces the installed copy. Both use `curl`. Starting with 0.3.1, Bloodshot checks the signature itself before saving or installing anything. You need no additional software or GitHub account for verification.
 
 <details>
 <summary><b>As a package, for everyone on the computer</b></summary>
 
-From version 0.2.0 on, [releases](https://github.com/eduardozf/bloodshot/releases) also have a package for Debian and Ubuntu. Take out an installation in `~/.local` first, with `./install.sh --remove`.
+On Debian and Ubuntu, first remove any installation in `~/.local` with `./install.sh --remove`. Run the download block above with `file=bloodshot_amd64.deb`. Once verification succeeds, install the package.
 
 ```sh
 sudo apt install ./bloodshot_amd64.deb
 bloodshot-setup --autostart     # GNOME's Print key and extension, and starting at login
 ```
 
-Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes. For Arch, releases have a `PKGBUILD`: run `makepkg -si` next to it.
+Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes. On Arch, run the download block with `file=PKGBUILD` and then `makepkg -si` after verification succeeds.
 
 </details>
 

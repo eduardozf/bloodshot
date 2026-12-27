@@ -56,8 +56,12 @@ Wayland hides other programs' windows, so only X11 windows can be picked, and ke
 
 ## Making a release
 
-Change `VERSION` in `app/main.blood`, describe it in `CHANGELOG.md`, and push a tag such as `v0.2.0`. The release workflow runs all of CI on that tag, and only then builds the packages and publishes them.
+Change `VERSION` in `app/main.blood` and describe it in `CHANGELOG.md`. After merging, a repository admin pushes a tag such as `v0.3.1` at the current tip of `main`. Use three decimal numbers of up to six digits each without leading zeroes. The protected `publish.yml` workflow checks the tag, runs CI and builds with read-only access. A separate job in the `release` environment verifies GitHub provenance and signs each file with the preinstalled OpenSSL on the hosted runner. The job checks the public key against the pin in `app/verify.blood` and verifies all signatures before publishing. Keep the protected main branch, admin-only `v*` and `main` tags, tag-only `release` environment and immutable releases enabled.
 
-Everyone who has Bloodshot installed hears of a release within a day, unless it's marked as a pre-release. Their copies download its files by name and check them against the `.sha256` files, as `app/update.blood` says, so neither the names nor what `install.sh` does without options can change.
+The Ed25519 private key is the `BLOODSHOT_UPDATE_KEY` environment secret (PEM). Keep it out of builds, tests, repository secrets and release assets. Treat any workflow that can run on a protected release tag with that environment as trusted. To rotate the key, ship a transition version signed by the current key that also trusts the next one, then switch signers. If the key is lost or compromised, stop publishing and distribute a fresh trusted installation through the manual instructions.
+
+Keep the release filenames and their `.sig` and `.sha256` files stable. The signature covers the three newline-terminated lines in `app/verify.blood`. The checksum files and Sigstore bundle are for independent verification. Keep `install.sh` compatible with both no arguments and `--update VERSION`.
+
+After publication, update the tag and all three first-install hashes in the README through a pull request. Take the hashes from the protected publishing job’s summary. For the first release with signature verification, change the upgrade note to direct 0.3.0 users to the new pinned download.
 
 For the [AUR](https://aur.archlinux.org), take the `PKGBUILD` from the release, run `makepkg --printsrcinfo > .SRCINFO` next to it, and push both to the `bloodshot-bin` repository there.

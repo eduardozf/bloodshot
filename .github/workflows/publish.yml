@@ -1,0 +1,136 @@
+name: Publish a Bloodshot release
+
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    if: github.repository == 'eduardozf/bloodshot' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Only release the tagged commit at the tip of main
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)"
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+
+  ci:
+    needs: source
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      public-key: ${{ steps.version.outputs.public-key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: .github/setup.sh
+      - run: .github/package.sh
+      - run: e2e/ubuntu.sh
+      - name: Match the tag to the program and changelog
+        id: version
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          actual=$(build/bloodshot --version)
+          test "$actual" = "bloodshot $v"
+          pin=$(sed -n 's/^priv const UPDATE_KEY: str = "\([0-9a-f]*\)"$/\1/p' app/verify.blood)
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          echo "public-key=$pin" >> "$GITHUB_OUTPUT"
+          awk -v v="$v" '/^## /{on=($2==v);next} on' CHANGELOG.md > build/notes.md
+          grep -q . build/notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: release-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            build/notes.md
+            build/bloodshot-linux-x86_64.tar.gz
+            build/bloodshot_amd64.deb
+            build/PKGBUILD
+
+  publish:
+    needs: build
+    environment: release
+    # Only this fresh runner can sign and publish. Never run the built files here.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+      - name: Check the tag again before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: |
+            bloodshot-linux-x86_64.tar.gz
+            bloodshot_amd64.deb
+            PKGBUILD
+      - name: Verify provenance before signing updates
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" bloodshot.sigstore.json
+          for f in bloodshot-linux-x86_64.tar.gz bloodshot_amd64.deb PKGBUILD; do
+            gh attestation verify "$f" --bundle bloodshot.sigstore.json --repo eduardozf/bloodshot \
+              --cert-identity https://github.com/eduardozf/bloodshot/.github/workflows/publish.yml@refs/heads/main \
+              --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+            sha256sum "$f" > "$f.sha256"
+          done
+          {
+            echo "### First-install checksums for $GITHUB_REF_NAME"
+            echo '```'
+            cat bloodshot-linux-x86_64.tar.gz.sha256 bloodshot_amd64.deb.sha256 PKGBUILD.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign each update with the release environment's Ed25519 key
+        env:
+          UPDATE_KEY: ${{ secrets.BLOODSHOT_UPDATE_KEY }}
+          PIN: ${{ needs.build.outputs.public-key }}
+        shell: bash
+        run: |
+          set -eu
+          # Keep the private key out of files, command-line arguments and subprocess environments.
+          key=$UPDATE_KEY
+          unset UPDATE_KEY
+          public="$RUNNER_TEMP/public.pem"
+          message="$RUNNER_TEMP/message"
+          printf '%s\n' "$key" | openssl pkey -pubout -out "$public"
+          actual=$(openssl pkey -pubin -in "$public" -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
+          test "$actual" = "$PIN"
+          for f in bloodshot-linux-x86_64.tar.gz bloodshot_amd64.deb PKGBUILD; do
+            # app/verify.blood reconstructs this text from the requested tag and the actual bytes.
+            { echo "bloodshot $GITHUB_REF_NAME"; wc -c < "$f"; sha256sum "$f"; } > "$message"
+            printf '%s\n' "$key" | openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$message" -out "$f.sig"
+            test "$(wc -c < "$f.sig")" = 64
+            openssl pkeyutl -verify -rawin -pubin -inkey "$public" -in "$message" -sigfile "$f.sig"
+          done
+      - name: Publish the files, signatures and verification bundle together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag
+          --title "Bloodshot ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          bloodshot-linux-x86_64.tar.gz bloodshot-linux-x86_64.tar.gz.sha256 bloodshot-linux-x86_64.tar.gz.sig
+          bloodshot_amd64.deb bloodshot_amd64.deb.sha256 bloodshot_amd64.deb.sig
+          PKGBUILD PKGBUILD.sha256 PKGBUILD.sig bloodshot.sigstore.json

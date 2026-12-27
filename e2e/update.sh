@@ -18,8 +18,23 @@ echo started >> "$HOME/started"; exec "$HOME/real" "$@"
 SH
 chmod +x "$new/bin/bloodshot"
 tar -C "$HOME/new" -czf "$HOME/release/bloodshot-linux-x86_64.tar.gz" bloodshot-linux-x86_64
-sums() { (cd "$HOME/release" && sha256sum bloodshot-linux-x86_64.tar.gz > bloodshot-linux-x86_64.tar.gz.sha256); }
-sums
+archive=bloodshot-linux-x86_64.tar.gz
+approve() {
+  (cd "$HOME/release" && { echo "bloodshot v${1:-99.0.0}"; wc -c < "$archive"; sha256sum "$archive"; } > "$archive.sig")
+}
+approve
+# The real verifier must reject our fake signature. Intercept only the update
+# script's verifier argument so the rest of the test can simulate valid releases.
+if (cd "$HOME/release" && "$mine" --verify-update 99.0.0 "$archive"); then bad "accepted a fake signature"; exit 1; fi
+cp "$here/e2e/update-verifier.sh" "$HOME/tools/verifier"
+cat > "$HOME/tools/sh" <<'SH'
+#!/bin/sh
+if [ "${3:-}" = bloodshot-update ]; then
+  [ "$9" = "$HOME/.local/bin/bloodshot" ] || exit 1
+  exec /bin/sh "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$HOME/tools/verifier"
+fi
+exec /bin/sh "$@"
+SH
 cat > "$HOME/tools/curl" <<'SH'
 #!/bin/sh
 [ "$1" = --disable ] || exit 9
@@ -61,29 +76,53 @@ asked_twice && [ -z "$(xdotool search --onlyvisible --name '^Bloodshot update$')
 window "Bloodshot update" >/dev/null && ok "unless you ask" || bad "asking"
 download; wait_for test -s "$HOME/Downloads/bloodshot-99.0.0.tar.gz"
 cmp -s "$HOME/Downloads/bloodshot-99.0.0.tar.gz" "$HOME/release/bloodshot-linux-x86_64.tar.gz" && ! cmp -s "$mine" "$new/bin/bloodshot" && ok "downloading only downloads" || bad "downloading"
+echo original > "$HOME/Downloads/bloodshot-99.0.0.tar.gz"
+look; download; wait_for test -s "$HOME/Downloads/bloodshot-99.0.0-1.tar.gz"
+grep -qx original "$HOME/Downloads/bloodshot-99.0.0.tar.gz" && cmp -s "$HOME/Downloads/bloodshot-99.0.0-1.tar.gz" "$HOME/release/bloodshot-linux-x86_64.tar.gz" && ok "keeps an existing download" || bad "replaced an existing download"
 
 # Nothing is installed that isn't whole, or isn't what it says.
-old=$(sha256sum "$mine"); failed() { sleep 1; window "Bloodshot message" >/dev/null && [ -z "$(xdotool search --onlyvisible --name '^Bloodshot update$')" ] && [ "$(sha256sum "$mine")" = "$old" ] && [ -z "$(ls -d "$HOME/.cache/bloodshot/update-"* 2>/dev/null)" ]; }
-echo "0000  bloodshot-linux-x86_64.tar.gz" > "$HOME/release/bloodshot-linux-x86_64.tar.gz.sha256"
+old=$(sha256sum "$mine")
+failed() {
+  sleep 1
+  # The mock curl's log shares the transfer's file-size limit.
+  : > "$HOME/asked"
+  window "Bloodshot message" >/dev/null && [ -z "$(xdotool search --onlyvisible --name '^Bloodshot update$')" ] &&
+    [ "$(sha256sum "$mine")" = "$old" ] && [ -z "$(ls -d "$HOME/.cache/bloodshot/update-"* 2>/dev/null)" ]
+}
+: > "$HOME/asked"
+echo "0000" > "$HOME/release/$archive.sig"
 look; install_it; failed && ok "a damaged download isn't installed" || bad "installed a damaged download"
 snap update-damaged
 mv "$HOME/release" "$HOME/away"; look; install_it; failed && ok "nor is one that isn't there" || bad "a missing download"
-mv "$HOME/away" "$HOME/release"; sums
-sed -i 's/99.0.0"/98.0.0"/' "$new/bin/bloodshot"; cp "$HOME/release/bloodshot-linux-x86_64.tar.gz" "$HOME/good"
-tar -C "$HOME/new" -czf "$HOME/release/bloodshot-linux-x86_64.tar.gz" bloodshot-linux-x86_64; sums
+mv "$HOME/away" "$HOME/release"; approve
+rm "$HOME/release/$archive.sig"
+look; install_it; failed && ok "requires a signature" || bad "missing signature"
+approve 98.0.0
+look; install_it; failed && ok "requires this version's signature" || bad "accepted another tag"
+approve; cp "$HOME/release/bloodshot-linux-x86_64.tar.gz" "$HOME/good"
+echo changed > "$new/extra"; tar -C "$HOME/new" -czf "$HOME/release/bloodshot-linux-x86_64.tar.gz" bloodshot-linux-x86_64; rm "$new/extra"
+(cd "$HOME/release" && sha256sum bloodshot-linux-x86_64.tar.gz > bloodshot-linux-x86_64.tar.gz.sha256)
+look; install_it; failed && ok "matching replacement checksums cannot replace the signed digest" || bad "accepted a substituted download"
+cp "$HOME/good" "$HOME/release/bloodshot-linux-x86_64.tar.gz"; approve
+sed -i 's/; exit; }/; exit 1; }/' "$new/bin/bloodshot"
+tar -C "$HOME/new" -czf "$HOME/release/bloodshot-linux-x86_64.tar.gz" bloodshot-linux-x86_64; approve
+look; install_it; failed && ok "requires a successful version command" || bad "accepted a failed version command"
+sed -i 's/; exit 1; }/; exit; }/' "$new/bin/bloodshot"
+sed -i 's/99.0.0"/98.0.0"/' "$new/bin/bloodshot"
+tar -C "$HOME/new" -czf "$HOME/release/bloodshot-linux-x86_64.tar.gz" bloodshot-linux-x86_64; approve
 look; install_it; failed && ok "nor one of another version" || bad "installed another version"
-mv "$HOME/good" "$HOME/release/bloodshot-linux-x86_64.tar.gz"; sums; : > "$HOME/asked"
+mv "$HOME/good" "$HOME/release/bloodshot-linux-x86_64.tar.gz"; approve; : > "$HOME/asked"
 
 look; install_it; gone "Bloodshot update"; window "Bloodshot update" >/dev/null; sleep 0.3; snap update-installed
 [ "$("$mine" --version)" = "bloodshot 99.0.0" ] && ok "installing puts the newer version in place" || bad "installing"
-[ "$(cat "$HOME/asked")" = "$(printf '%s\n' "$latest" "$files" "$files.sha256")" ] && ok "with nothing else asked for" || bad "asked for: $(cat "$HOME/asked")"
+[ "$(cat "$HOME/asked")" = "$(printf '%s\n' "$latest" "$files" "$files.sig")" ] && ok "with nothing else asked for" || bad "asked for: $(cat "$HOME/asked")"
 [ ! -e "$HOME/started" ] && kill -0 "$app" && ok "and waits to be started" || bad "started by itself"
 notice; click $((X+WIDTH-60)) $((Y+81)); wait "$app"; wait_for test -s "$HOME/started"; sleep 1
 "$mine" settings; window "Bloodshot settings" >/dev/null && [ "$(wc -l < "$HOME/started")" = 2 ] && ok "restarting runs it" || bad "restarting: $(cat "$HOME/started")"
 "$mine" quit; gone "Bloodshot settings"
 
 # Quitting halfway through leaves nothing half done.
-"$package/install.sh" > "$HOME/installed" 2>&1; "$mine" & app=$!
+rm "$mine"; "$package/install.sh" > "$HOME/installed" 2>&1; "$mine" & app=$!
 sleep 0.5; "$mine" settings; window "Bloodshot settings" >/dev/null; sleep 0.4; touch "$HOME/slow"; look; install_it; sleep 0.3
 "$mine" quit; wait "$app"; [ "$("$mine" --version)" != "bloodshot 99.0.0" ] || bad "it was too quick to tell"
 finished() { [ "$("$mine" --version 2>/dev/null)" = "bloodshot 99.0.0" ] && [ -z "$(ls -d "$HOME/.cache/bloodshot/update-"* 2>/dev/null)" ]; }

@@ -1,18 +1,32 @@
 #!/bin/sh
-# Installs a newer Bloodshot package as root. Usage: install-update VERSION
-# Whoever starts this may be any program of the user's. So it takes nothing from them but the number
-# of a release, and gets and checks that by itself, where nobody else can write. apt refuses to go
-# back to an older one.
+# Run via pkexec. Trust only the version, never files or settings from the caller.
 set -eu
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
-case ${1:-} in "" | *[!0-9.]* | .* | *. | *..*) echo "that isn't a version" >&2; exit 1 ;; esac
-from=https://github.com/eduardozf/bloodshot/releases/download/v$1 file=bloodshot_amd64.deb
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+fail() { echo "$1" >&2; exit 1; }
+version=${1:-}
+case $version in "" | *[!0-9.]*) fail "that isn't a version" ;; esac
+[ "$#" = 1 ] || fail "that isn't a version"
+printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$' || fail "that isn't a version"
+from=https://github.com/eduardozf/bloodshot/releases/download/v$version
+file=bloodshot_amd64.deb
 dir=$(mktemp -d /tmp/bloodshot-update.XXXXXX); trap 'rm -rf "$dir"' EXIT; cd "$dir"
-get() { curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --connect-timeout 15 --max-time 600 --output "$1" "$from/$1"; }
-get $file; get $file.sha256
-want=$(cut -d' ' -f1 $file.sha256); got=$(sha256sum $file)
-[ "$want" = "${got%% *}" ] || { echo "the download is damaged" >&2; exit 1; }
-[ "$(dpkg-deb -f $file Package Version | tr '\n' ' ')" = "Package: bloodshot Version: $1 " ] || { echo "the download is another version" >&2; exit 1; }
-# For apt, which reads packages as a user of its own.
-chmod 755 "$dir"; chmod 644 $file
-apt-get -o DPkg::Lock::Timeout=60 install -qy --no-remove "$dir/$file"
+
+# Keep in sync with app/update.blood. Authenticate before handing bytes to dpkg.
+get() (
+  ulimit -f "$(($2 / 512))"
+  curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https \
+    --connect-timeout 15 --max-time 600 --max-filesize "$2" --output "$1" "$from/$1"
+  [ "$(wc -c < "$1")" -le "$2" ] || fail "the download is too large"
+)
+get "$file" 67108864
+get "$file.sig" 1024
+/usr/bin/bloodshot --verify-update "$version" "$file" || fail "the release signature is missing or invalid"
+metadata=$(dpkg-deb -f "$file" Package Version Architecture) || fail "couldn't read the package"
+[ "$metadata" = "Package: bloodshot
+Version: $version
+Architecture: amd64" ] || fail "the download is another version or architecture"
+installed=$(dpkg-query -W -f='${Version}' bloodshot)
+dpkg --compare-versions "$version" gt "$installed" || fail "this version or a newer one is already installed"
+# Only the verified package needs to be readable by _apt.
+chmod 711 "$dir"; chmod 644 "$file"
+apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::Allow-Downgrades=false install -qy --no-remove "$dir/$file"
