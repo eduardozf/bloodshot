@@ -62,6 +62,6 @@ The Ed25519 private key is the `BLOODSHOT_UPDATE_KEY` environment secret (PEM). 
 
 Keep the release filenames and their `.sig` and `.sha256` files stable. The signature covers the three newline-terminated lines in `app/verify.blood`. The checksum files and Sigstore bundle are for independent verification. Keep `install.sh` compatible with both no arguments and `--update VERSION`.
 
-After publication, update the tag and all three first-install hashes in the README through a pull request. Take the hashes from the protected publishing job’s summary. For the first release with signature verification, change the upgrade note to direct 0.3.0 users to the new pinned download.
+After publication, update the tag and all three first-install hashes in the README through a pull request. Take the hashes from the protected publishing job’s summary.
 
 For the [AUR](https://aur.archlinux.org), take the `PKGBUILD` from the release, run `makepkg --printsrcinfo > .SRCINFO` next to it, and push both to the `bloodshot-bin` repository there.
