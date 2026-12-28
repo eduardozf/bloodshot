@@ -50,6 +50,12 @@ priv fn table(d: [u8], base: u64, tag: str) -> u64 {
     0
 }
 
+/// Whether a file that begins with `start` can be one for `Font.parse`: TrueType, OpenType or a
+/// collection. Web fonts and bare CFF tables hold the same outlines, but not in a way that's read.
+pub fn starts_font(start: [u8]) -> bool {
+    match be32(start, 0) { 0x00010000 | 0x00020000 | 0x74727565 | 0x4F54544F | 0x74746366 => true, _ => false }
+}
+
 pub fn Font.parse(move data: Vec<u8>) -> Font fails { FontError } {
     let d = data.view_of()
     let base = if be32(d, 0) == 0x74746366 { be32(d, 12) } else { 0 }
@@ -75,9 +81,9 @@ pub fn Font.parse(move data: Vec<u8>) -> Font fails { FontError } {
     }
     let upem = be16(d, head + 18)
     if best == 0 || upem == 0 { fail .Unreadable }
-    let cff: Option<Cff> = if quadratic { .None } else { .Some(Cff.read(d, cff_at)?) }
-    let long_loca = be16(d, head + 50) != 0
     let glyphs = be16(d, maxp + 4)
+    let cff: Option<Cff> = if quadratic { .None } else { .Some(Cff.read(d, cff_at, glyphs)?) }
+    let long_loca = be16(d, head + 50) != 0
     let h_metrics = be16(d, hhea + 34)
     let ascent = sbe16(d, hhea + 4).to_f64()
     let descent = -sbe16(d, hhea + 6).to_f64()

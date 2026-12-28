@@ -132,7 +132,8 @@ priv struct Cff {
     names: u64 = 0
 }
 
-pub fn Cff.read(d: [u8], base: u64) -> Cff fails { FontError } {
+/// `count` is how many glyphs the rest of the font says it has.
+pub fn Cff.read(d: [u8], base: u64, count: u64) -> Cff fails { FontError } {
     if be(d, base, 1) != 1 { fail .Unreadable }
     let tops = Index.read(d, Index.read(d, base + be(d, base + 2, 1))?.end(d))?
     let strings = Index.read(d, tops.end(d))?
@@ -141,7 +142,8 @@ pub fn Cff.read(d: [u8], base: u64) -> Cff fails { FontError } {
     let kind = (dict_entry(d, top, CHARSTRING_TYPE) ?? (0, 2)).1
     if at == 0 || kind != 2 { fail .Unreadable }
     let c = Cff { glyphs: Index.read(d, base + at)?, shared: Index.read(d, strings.end(d))? }
-    if c.glyphs.count == 0 { fail .Unreadable }
+    // With fewer outlines than that, letters would come out blank.
+    if c.glyphs.count == 0 || c.glyphs.count != count { fail .Unreadable }
     let names = (dict_entry(d, top, CHARSET) ?? (0, 0)).1
     // Up to 2, it's one of the format's own lists.
     c.names = if names > 2 { base + names } else { names }

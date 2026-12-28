@@ -289,6 +289,10 @@ test "fonts that can't be read are refused, not guessed at" {
     assert !readable(with_byte(file, 12 + 5 * 16, 0))
     // Type 1 charstrings, and no glyphs.
     assert !readable(font_file(Made { kind: 1, ..good.clone() })) && !readable(font_file(Made { glyphs: [], ..good.clone() }))
+    // Another number of outlines than the font has glyphs, fewer or more. Letters without one would come out blank.
+    let table = cff_table(good)
+    for count in [1u64, 3] { assert !readable(font_with("OTTO", count, [("CFF ", table.clone())])) }
+    assert readable(font_with("OTTO", 2, [("CFF ", move table)]))
     // A CID-keyed font whose glyphs' dictionaries are listed in a way that isn't known.
     assert !readable(font_file(Made { select: [2, 0, 0], ..good.clone() })) && readable(font_file(Made { select: [0, 0, 0], ..good.clone() }))
     // Cut short anywhere.
