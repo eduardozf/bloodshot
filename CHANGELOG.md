@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## Unreleased
+
+- On GNOME with several screens, capturing the screen while a mouse button is held takes the one the pointer has moved to, not the one it came from. This needs Bloodshot's GNOME extension. After updating, log out and in once.
+
 ## 0.4.0 – 2026-12-27
 
 - **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.
