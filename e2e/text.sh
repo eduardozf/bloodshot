@@ -15,8 +15,8 @@ holds() { [ "$(timeout 2 xclip -selection clipboard -o 2>/dev/null)" = "$1" ]; }
 # Everything typed so far must be $1.
 typed() { printf none | xclip -selection clipboard -i; xdotool key ctrl+a ctrl+c; if wait_for holds "$1"; then ok "$2"; else bad "$2: $(timeout 2 xclip -selection clipboard -o)"; fi; }
 picture() { timeout 2 xclip -selection clipboard -t image/png -o > "$1" 2>/dev/null && [ -n "$(size_of "$1")" ]; }
-# Ctrl+Shift+C with nothing picked copies the picture, however a text is selected.
-copy() { printf none | xclip -selection clipboard -i; xdotool key ctrl+shift+c; wait_for picture "$1"; }
+# Ctrl+Shift+C with nothing picked copies the picture, however a text is selected. With something picked, it takes Ctrl+C.
+copy() { printf none | xclip -selection clipboard -i; xdotool key ${2:-ctrl+shift+c}; wait_for picture "$1" || bad "no picture was copied to $1"; }
 start() { "$BIN" "$HOME/wall.png" & APP=$!; window Bloodshot >/dev/null; sleep 0.8; W=$(window Bloodshot); place "$W"; xdotool windowfocus "$W"; cx=$((X+WIDTH/2)); cy=$((Y+HEIGHT/2)); }
 # As on a desktop whose input method isn't running.
 export XMODIFIERS=@im=nobody
@@ -67,7 +67,7 @@ xclip -selection clipboard -t image/png -i "$HOME/red.png"; xdotool key ctrl+v; 
 # A picture dropped while typing is what the next keys are for.
 xdotool key t; click $((cx-200)) $((cy+100)); xdotool type 'gamma delta'; xdotool key ctrl+shift+Left; copy "$HOME/typed.png"
 convert -size 60x40 xc:'#00AA00' "$HOME/drop.png"; [ "$(timeout 10 python3 "$(dirname "$0")/dnd.py" source "$HOME/drop.png" "$W")" = accepted ] || bad "drop while typing"
-sleep 0.3; xdotool windowfocus "$W"; copy "$HOME/dropped.png"; xdotool key Delete; copy "$HOME/left.png"
+sleep 0.3; xdotool windowfocus "$W"; copy "$HOME/dropped.png" ctrl+c; xdotool key Delete; copy "$HOME/left.png"
 ! same_picture "$HOME/typed.png" "$HOME/dropped.png" && same_picture "$HOME/typed.png" "$HOME/left.png" && ok "Delete after a drop takes the picture, not the text" || bad "dropping while typing"
 
 # The font and its size. Their controls lie in the strip over the tools, and the lists open upwards.
