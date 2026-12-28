@@ -13,6 +13,8 @@ pub shareable extern service Pipe {
     fn connect(s: u64, direction: i32, node: u32, flags: u32, @ptr params: [u8], n: u32) -> i32 = "pw_stream_connect";
     fn take(s: u64) -> u64 = "pw_stream_dequeue_buffer";
     fn give(s: u64, buffer: u64) -> i32 = "pw_stream_queue_buffer";
+    /// 1 or more as long as it's connected, or getting there.
+    fn state(s: u64, error: u64) -> i32 = "pw_stream_get_state";
 }
 
 pub shareable extern service Host {
@@ -115,6 +117,8 @@ priv fn watch(t: u64, s: u64, wide: u64, tall: u64, mut input: Vec<u8>) -> u8 ne
         if !listen(mut input, 4) { return 0 }
         if next_line(mut input) is .Some(_) { asked = true }
         Pipe.lock(t)
+        // Nothing comes any more without PipeWire. The app must know, as the page scrolls on.
+        if Pipe.state(s, 0) < 1 { Pipe.unlock(t); return 1 }
         let b = Pipe.take(s)
         while b != 0 {
             if held != 0 { let _ = Pipe.give(s, held) }

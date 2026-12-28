@@ -69,7 +69,7 @@ for k in ("DISPLAY", "XAUTHORITY"):
     share(k)
 print("display", os.environ["DISPLAY"], flush=True)
 # What GNOME hands its frames to. Without it, every picture comes from the portal.
-if not os.environ.get("NO_FRAMES"): start(["sh", os.path.join(here, "video.sh")], "video.log"); time.sleep(0.8)
+if not os.environ.get("NO_FRAMES"): video = start(["sh", os.path.join(here, "video.sh")], "video.log"); time.sleep(0.8)
 # Screenshots were allowed once already, as on a desktop in use.
 until(lambda: call("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "StartServiceByName", GLib.Variant("(su)", ("org.freedesktop.impl.portal.PermissionStore", 0))))
 def allow(yes="yes", names=("", "bloodshot")):
