@@ -43,6 +43,7 @@ upload() { rm -f "$HOME/used"; xdotool windowactivate --sync "$W"; place "$W"; c
 used() { [ "$(cat "$HOME/used" 2>/dev/null)" = "AK $1" ]; }
 says() { grep -qx "$1" "$conf"; }
 kept() { says 's3-secret-in-keyring = [a-z0-9]\{12\}'; }
+left() { says 's3-secrets-to-remove = [a-z0-9]\{12\}'; }
 absent() { ! grep -q "$1" "$conf"; }
 # The settings, with the field of the secret key clicked.
 settings() { "$BIN" uploads; S=$(window "Bloodshot settings"); xdotool windowactivate --sync "$S"; place "$S"; click $((X+400)) $((Y+274)); }

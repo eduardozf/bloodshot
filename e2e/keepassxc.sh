@@ -48,9 +48,11 @@ stop; start; upload; answer "$ASK" xdotool key Escape; sleep 1; quiet && [ ! -e 
 stop; lock; start; retype first; answer "$UNLOCK" password; answer "$ASK" xdotool key Return; wait_for quiet; upload; check "a new key opens the database" wait_for used first
 check "and takes the place of the earlier one" wait_for holds first; says 's3-secrets-to-remove = ' || bad "still to be removed: $(grep secret "$conf")"
 
-lock; clear_key; answer "$UNLOCK" xdotool key Escape; sleep 1; quiet && kept && ok "a key that can't be cleared isn't forgotten about" || bad "clearing, turned down: $(dialogs) $(grep secret "$conf")"
-clear_key; answer "$UNLOCK" password; check "clearing it takes it out of the database" wait_for says 's3-secret-in-keyring = no'; check "for good" wait_for empty
-[ "$(entries 'Recycle Bin/')" = 2 ] && ok "or rather, to KeePassXC's recycle bin" || bad "the recycle bin: $(cli ls -R -f "$db")"
+stop; start; retype third; answer "$ASK" xdotool key Escape; check "an earlier one that Bloodshot may not have is left for later" wait_for left; kept && quiet || bad "replacing, denied: $(dialogs) $(grep secret "$conf")"
+lock; clear_key; answer "$UNLOCK" xdotool key Escape; sleep 1; quiet && ok "clearing both asks for the password once" || bad "asks again: $(dialogs)"
+kept && left && ok "and forgets about neither if that's turned down" || bad "clearing, turned down: $(grep secret "$conf")"
+clear_key; answer "$UNLOCK" password; answer "$ASK" xdotool key Return; check "clearing it takes it out of the database" wait_for says 's3-secret-in-keyring = no'; check "for good" wait_for empty
+[ "$(entries 'Recycle Bin/')" = 3 ] && ok "or rather, to KeePassXC's recycle bin" || bad "the recycle bin: $(cli ls -R -f "$db")"
 stop
 
 fresh 'first/key "é"'; start; upload; wait_for used 'first/key "é"'

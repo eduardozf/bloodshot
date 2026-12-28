@@ -50,7 +50,8 @@ pub fn kept_secret(mut line: Option<BusConn>, name: str) -> Option<str> needs { 
 }
 
 /// Takes secrets out of the keyring, and answers the names of those that may still be there. A
-/// quiet one leaves what's locked, instead of asking for a password.
+/// quiet one leaves what's locked, instead of asking for a password. So does one that was turned
+/// down, for the rest of the names.
 pub fn forget_secrets(mut line: Option<BusConn>, names: Vec<str>, quiet: bool) -> Vec<str> needs { Bus, Vault, std.sys.Clock } {
     let left: Vec<str> = []
     if names.is_empty() { return move left }
@@ -58,7 +59,7 @@ pub fn forget_secrets(mut line: Option<BusConn>, names: Vec<str>, quiet: bool) -
     defer k.close()
     for name in names {
         let gone = provide { std.mem.Arena } { try { k.forget(name)? } catch { std.Malformed { .. } => false } }
-        if !gone { left.push(name.clone()) }
+        if !gone { left.push(name.clone()); k.quiet = true }
     }
     move left
 }
