@@ -39,8 +39,10 @@ pub fn bench_png_decode_full_hd(mut b: std.perf.Bencher) -> u64 {
 
 pub fn bench_gif_full_hd(mut b: std.perf.Bencher) -> u64 {
     let c = sample_screen()
+    let d = c.clone()
+    for i in 0..40_000u64 { std.bytes.store_u32_le(mut d.pixels.items, i * 4, 0xFF2F6FED) }
     let n: u64 = 0
-    while b.step() { n += (before_after(c, c) ?? []).len().black_box() }
+    while b.step() { n += (before_after(c, d) ?? []).len().black_box() }
     n
 }
 

@@ -29,7 +29,7 @@ test "a before-and-after GIF holds both pictures exactly, and never stops" {
     p.rect(Rect { x: 10.0, y: 10.0, w: 30.0, h: 20.0 }, 0.0, Color.rgb(0xF4F4F4))
     p.rect(Rect { x: 50.0, y: 0.0, w: 20.0, h: 50.0 }, 0.0, Color.rgb(0x2F6FED))
     let b = p.into_canvas()
-    let (pictures, times, rounds) = played((before_after(a, b) ?? []).view_of())?
+    let (pictures, times, rounds) = played(before_after(a, b)?.view_of())?
     assert pictures.len() == 2 && same(pictures[0], a) && same(pictures[1], b)
     assert times == [1000, 1000]
     // Zero means for ever.
@@ -39,7 +39,7 @@ test "a before-and-after GIF holds both pictures exactly, and never stops" {
 test "what's the same in both pictures looks the same in the GIF, however many colours there are" {
     let a = busy(0xFFFFFF)?
     let b = busy(0xE52B3F)?
-    let (pictures, _, _) = played((before_after(a, b) ?? []).view_of())?
+    let (pictures, _, _) = played(before_after(a, b)?.view_of())?
     assert pictures.len() == 2
     let furthest: i32 = 0
     for y in 0..120i64 {
@@ -54,9 +54,33 @@ test "what's the same in both pictures looks the same in the GIF, however many c
     assert color_at(pictures[0], 30, 40) == Color.rgb(0xFFFFFF) && color_at(pictures[1], 30, 40) == Color.rgb(0xE52B3F)
 }
 
+/// As many colours as a GIF has, far apart and a square each, with this much red in the first and
+/// in the others.
+priv fn squares(first: u32, red: u32) -> svg.Canvas fails { svg.Error } {
+    let p = Painter.new(128, 128)?
+    for i in 0..256u64 { p.rect(Rect { x: (i % 16 * 8).to_f64(), y: (i / 16 * 8).to_f64(), w: 8.0, h: 8.0 }, 0.0, Color.rgb((if i == 0 { first } else { red }) << 16 | (i % 16 * 17 << 8 | i / 16 * 17).to_u32())) }
+    p.into_canvas()
+}
+
+test "a faint change isn't lost among many colours" {
+    // One colour more than a GIF has.
+    let (pictures, _, _) = played(before_after(squares(0, 0)?, squares(8, 0)?)?.view_of())?
+    assert color_at(pictures[0], 4, 4) == Color.rgb(0x000000) && color_at(pictures[1], 4, 4) == Color.rgb(0x080000)
+    // Thousands more.
+    let (more, _, _) = played(before_after(busy(0x808080)?, busy(0x818080)?)?.view_of())?
+    assert color_at(more[0], 30, 40) == Color.rgb(0x808080) && color_at(more[1], 30, 40) == Color.rgb(0x818080)
+}
+
+test "a GIF that would show nothing new isn't made" {
+    let a = squares(0, 0)?
+    assert (try before_after(a, a)).err() == Option.Some(GifError.Faint)
+    // Every square changes, and there's no room for two of each.
+    assert (try before_after(a, squares(1, 1)?)).err() == Option.Some(GifError.Faint)
+}
+
 test "see-through pictures lie on white, and pictures of two sizes make no GIF" {
     let clear = svg.canvas_try_new(8, 8)?
-    let (pictures, _, _) = played((before_after(clear, plain(8, 8, 0x000000)?) ?? []).view_of())?
+    let (pictures, _, _) = played(before_after(clear, plain(8, 8, 0x000000)?)?.view_of())?
     assert same(pictures[0], plain(8, 8, 0xFFFFFF)?)
-    assert before_after(clear, plain(8, 9, 0x000000)?).is_none()
+    assert (try before_after(clear, plain(8, 9, 0x000000)?)).err() == Option.Some(GifError.Size)
 }

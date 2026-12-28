@@ -28,9 +28,13 @@ f=$(ls "$HOME"/Pictures/Bloodshot/*.gif 2>/dev/null); convert "$f" "$HOME/turn-%
 [ "$(identify -format '%wx%h %T,' "$f")" = "300x200 100,300x200 100," ] && ok "a before-and-after GIF shows two pictures, a second each" || bad "GIF: $(identify "$f")"
 same_picture "$HOME/before.png" "$HOME/turn-0.png" && same_picture "$HOME/clip.png" "$HOME/turn-1.png" && ! same_picture "$HOME/before.png" "$HOME/clip.png" \
   && ok "they are the last two captures, to the pixel" || bad "pictures in the GIF"
+"$BIN" show; W=$(window Bloodshot); sleep 0.3; place "$W"; drag $((X+WIDTH/2-60)) $((Y+HEIGHT/2-40)) $((X+WIDTH/2+60)) $((Y+HEIGHT/2+40))
+"$BIN" gif; wait_for gifs 2; sleep 0.2
+gifs 2 && cmp -s "$f" "$(ls -t "$HOME"/Pictures/Bloodshot/*.gif | head -1)" && ok "part of the picture being selected makes no difference" || bad "a GIF with a selection"
+xdotool key ctrl+c; sleep 0.4; [ "$(clip)" = 120x80 ] && ok "though that part was still selected" || bad "selection: $(clip)"
 display -window root "$HOME/wall.png"
 "$BIN" "grab/fullscreen?then=copy"; sleep 0.8; [ "$(clip)" = 1280x800 ] && ok "fullscreen" || bad "fullscreen: $(clip)"
-"$BIN" gif; sleep 0.5; gifs 1 && ok "captures of different sizes make no GIF" || bad "a GIF of two sizes"
+"$BIN" gif; sleep 0.5; gifs 2 && ok "captures of different sizes make no GIF" || bad "a GIF of two sizes"
 xterm -geometry 60x12+720+120 -T Target & T=$!; sleep 0.8; xdotool windowactivate --sync "$(window Target)"
 "$BIN" "grab/window?then=copy"; sleep 0.8; W=$(clip)
 place "$(window Target)"

@@ -5,31 +5,43 @@ priv const TURN: u32 = 100
 /// How many colours one picture of a GIF can have.
 priv const COLOURS: u64 = 256
 
-/// A GIF that shows two pictures of the same size in turn, for ever. None if their sizes differ, or
-/// are too much for one.
+@derive(Copy, Eq, Show)
+pub enum GifError {
+    /// The pictures differ in size, or are too large for a GIF.
+    Size
+    /// In the few colours of a GIF both pictures would look the same.
+    Faint
+}
+
+/// A GIF that shows two pictures of the same size in turn, for ever.
 ///
 /// A GIF has few colours, so both pictures get the same ones, and each colour becomes the same one
 /// everywhere. Whatever didn't change between the two then doesn't flicker either.
-pub fn before_after(before: svg.Canvas, after: svg.Canvas) -> Option<Vec<u8>> {
+pub fn before_after(before: svg.Canvas, after: svg.Canvas) -> Vec<u8> fails { GifError } {
     let w = before.width
     let h = before.height
-    if (after.width, after.height) != (w, h) || w > 65_535 || h > 65_535 || w * h > image.DEFAULT_MAX_PIXELS { return .None }
-    try {
+    if (after.width, after.height) != (w, h) || w > 65_535 || h > 65_535 || w * h > image.DEFAULT_MAX_PIXELS { fail .Size }
+    let made: Option<Vec<u8>> = try {
         let a = image.flatten_rgba(to_image(before), 0xFFFFFF)?
         let b = image.flatten_rgba(to_image(after), 0xFFFFFF)?
         share_colours(mut a.pixels, mut b.pixels)
         let out: Vec<u8> = []
-        out.push_bytes(b"GIF89a")
-        word(mut out, w.to_u32())
-        word(mut out, h.to_u32())
-        // Eight bits a colour, and each picture brings its own table of them.
-        out.push_bytes(b"\x70\x00\x00")
-        out.push_bytes(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00")
-        add_picture(mut out, a)?
-        add_picture(mut out, b)?
-        out.push(0x3B)
+        if !a.pixels.view_of().eq(b.pixels.view_of()) {
+            out.push_bytes(b"GIF89a")
+            word(mut out, w.to_u32())
+            word(mut out, h.to_u32())
+            // Eight bits a colour, and each picture brings its own table of them.
+            out.push_bytes(b"\x70\x00\x00")
+            out.push_bytes(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00")
+            add_picture(mut out, a)?
+            add_picture(mut out, b)?
+            out.push(0x3B)
+        }
         .Some(move out)
     } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None }
+    let .Some(gif) = move made else { fail .Size }
+    if gif.is_empty() { fail .Faint }
+    move gif
 }
 
 priv fn word(mut out: Vec<u8>, v: u32) {
@@ -53,9 +65,9 @@ priv fn add_picture(mut out: Vec<u8>, im: image.Image) fails { image.Error } {
     out.push_bytes(one.view_of()[at + 10..one.len() - 1])
 }
 
-/// A colour, how many pixels have it, and where it is among those seen.
+/// A colour, and how many pixels have it.
 @derive(Copy)
-priv struct Shade { rgb: u32, n: u64, at: u64 }
+priv struct Shade { rgb: u32, n: u64 }
 
 /// Neighbouring colours that become one: where they are in the list, what that one is, how far off
 /// they are from it altogether, and in which channel the most.
@@ -63,54 +75,75 @@ priv struct Shade { rgb: u32, n: u64, at: u64 }
 priv struct Group { from: u64, to: u64, mean: [f64; 3], error: f64, widest: u32 }
 
 /// Leaves two pictures with at most 256 colours between them. If they have no more, nothing changes.
+///
+/// The colours of what changed are kept apart from the others, and get up to half of the 256 for
+/// themselves. However small the change and however busy the rest, up to 128 of them stay exact.
 priv fn share_colours(mut a: Vec<u8>, mut b: Vec<u8>) {
-    // Each colour with how many pixels have it, and later with what it becomes.
-    let seen: Map<u32, u64> = Map.new()
-    count_colours(a.view_of(), mut seen)
-    count_colours(b.view_of(), mut seen)
-    if seen.len() <= COLOURS { return }
-    let shades: Vec<Shade> = Vec.with_capacity(seen.len())
-    for i in 0..seen.len() { shades.push(Shade { rgb: seen.keys_view()[i], n: seen.values_view()[i], at: i }) }
-    let groups = split(mut shades)
-    let becomes = seen.values_view_mut()
-    for g in groups {
-        let rgb: u64 = 0
-        for k in 0..3u64 { rgb |= std.f64.round(g.mean[k]).to_u64() << (k * 8) }
-        for i in g.from..g.to { becomes[shades[i].at] = rgb }
-    }
-    recolour(mut a, seen)
-    recolour(mut b, seen)
+    let changed: Map<u32, u64> = Map.new()
+    let others: Map<u32, u64> = Map.new()
+    count_colours(a.view_of(), b.view_of(), mut changed, mut others)
+    for rgb in changed.keys_view() { let _ = others.remove(rgb) }
+    if changed.len() + others.len() <= COLOURS { return }
+    let becomes: Map<u32, u32> = Map.new()
+    let used = reduce(changed, COLOURS - std.num.min(others.len(), COLOURS / 2), mut becomes)
+    let _ = reduce(others, COLOURS - used, mut becomes)
+    recolour(mut a, becomes)
+    recolour(mut b, becomes)
 }
 
-priv fn count_colours(px: [u8], mut seen: Map<u32, u64>) {
+/// Counts how many pixels have each colour, where the pictures differ and where they don't.
+priv fn count_colours(a: [u8], b: [u8], mut changed: Map<u32, u64>, mut others: Map<u32, u64>) {
     let i: u64 = 0
-    while i < px.len() {
-        let rgb = std.bytes.load_u32_le(px, i) & 0xFFFFFF
+    while i < a.len() {
+        let was = std.bytes.load_u32_le(a, i)
+        let now = std.bytes.load_u32_le(b, i)
         // Most pixels are like the one before.
         let n: u64 = 0
-        while i < px.len() && std.bytes.load_u32_le(px, i) & 0xFFFFFF == rgb { n += 1; i += 4 }
-        let at = seen.ensure(rgb, 0)
-        let counts = seen.values_view_mut()
-        counts[at] += n
+        while i < a.len() && std.bytes.load_u32_le(a, i) == was && std.bytes.load_u32_le(b, i) == now { n += 1; i += 4 }
+        if was == now { add(mut others, was, n) } else {
+            add(mut changed, was, n)
+            add(mut changed, now, n)
+        }
     }
 }
 
-priv fn recolour(mut px: Vec<u8>, becomes: Map<u32, u64>) {
-    let from: u32 = 0xFFFFFFFF
+priv fn add(mut seen: Map<u32, u64>, rgb: u32, n: u64) {
+    let at = seen.ensure(rgb, 0)
+    let counts = seen.values_view_mut()
+    counts[at] += n
+}
+
+/// Settles what each of these colours becomes, so that `most` are left. Answers how many are.
+priv fn reduce(seen: Map<u32, u64>, most: u64, mut becomes: Map<u32, u32>) -> u64 {
+    if seen.is_empty() { return 0 }
+    let shades: Vec<Shade> = Vec.with_capacity(seen.len())
+    for i in 0..seen.len() { shades.push(Shade { rgb: seen.keys_view()[i], n: seen.values_view()[i] }) }
+    let groups = split(mut shades, most)
+    for g in groups {
+        let rgb: u32 = 0xFF000000
+        for k in 0..3u32 { rgb |= std.f64.round(g.mean[k.to_u64()]).to_u32() << k * 8 }
+        for i in g.from..g.to { becomes.insert(shades[i].rgb, rgb) }
+    }
+    groups.len()
+}
+
+priv fn recolour(mut px: Vec<u8>, becomes: Map<u32, u32>) {
+    // Every pixel is solid, so none is zero.
+    let from: u32 = 0
     let to: u32 = 0
     let i: u64 = 0
     while i < px.len() {
-        let rgb = std.bytes.load_u32_le(px.view_of(), i) & 0xFFFFFF
-        if rgb != from { from = rgb; to = (becomes.lookup(rgb) ?? 0).to_u32() }
-        std.bytes.store_u32_le(mut px.items, i, 0xFF000000 | to)
+        let rgb = std.bytes.load_u32_le(px.view_of(), i)
+        if rgb != from { from = rgb; to = becomes.lookup(rgb) ?? rgb }
+        std.bytes.store_u32_le(mut px.items, i, to)
         i += 4
     }
 }
 
-/// Sorts colours into groups. The one that loses the most is split in two until there are 256.
-priv fn split(mut shades: Vec<Shade>) -> Vec<Group> {
+/// Sorts colours into groups. The one that loses the most is split in two until there are `most`.
+priv fn split(mut shades: Vec<Shade>, most: u64) -> Vec<Group> {
     let groups: Vec<Group> = [group(shades.view_of(), 0, shades.len())]
-    while groups.len() < COLOURS {
+    while groups.len() < most {
         let worst: u64 = 0
         for i in 1..groups.len() { if groups[i].error > groups[worst].error { worst = i } }
         let g = groups[worst]

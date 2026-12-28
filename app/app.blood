@@ -1139,16 +1139,21 @@ priv fn App.save_gif(mut a: App) needs { Desktop } {
     if a.at == 0 { a.say("Now capture the same area again", "Repeat last area", .Run(.Repeat)); return }
     a.docs[a.at - 1].unpack()
     a.tidy = .Some(std.sys.Clock.now() + SECOND * 3)
-    let earlier: Option<svg.Canvas> = try { .Some(a.docs[a.at - 1].render(a.f)?) } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
-    let .Some(before) = earlier else { a.say("Couldn't prepare the picture", "", .None); return }
-    let .Some(after) = a.output() else { a.say("Couldn't prepare the picture", "", .None); return }
+    // Whole, even if part of the one in the editor is selected.
+    let both: Option<(svg.Canvas, svg.Canvas)> = try {
+        .Some((a.docs[a.at - 1].render(a.f)?, if a.editor.is_empty() { a.docs[a.at].render(a.f)? } else { a.editor[0].doc.render(a.f)? }))
+    } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
+    let .Some((before, after)) = move both else { a.say("Couldn't prepare the picture", "", .None); return }
     if (before.width, before.height) != (after.width, after.height) { a.say("The last two captures differ in size", "Repeat last area", .Run(.Repeat)); return }
     if before.pixels.view_of().eq(after.pixels.view_of()) { a.say("The last two captures are the same", "Repeat last area", .Run(.Repeat)); return }
     if a.cfg.on(.Downscale) {
         before = halved(before)
         after = halved(after)
     }
-    let .Some(gif) = shot.before_after(before, after) else { a.say("These captures are too large for a GIF", "", .None); return }
+    let gif = try { shot.before_after(before, after)? } catch {
+        shot.GifError.Size => { a.say("These captures are too large for a GIF", "", .None); return }
+        shot.GifError.Faint => { a.say("What changed is too faint for a GIF", "", .None); return }
+    }
     let path = a.save_file(gif.view_of(), "gif", after.width, after.height)
     if !path.is_empty() { a.note("Saved to $path") }
 }
