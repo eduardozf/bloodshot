@@ -18,7 +18,8 @@ got = sorted(l for l in said("flatpak", "info", "--show-permissions", ID).splitl
 ok(got == want, "it asks for four permissions", got)
 
 allow(names=[""])  # for this script's own pictures, which have no name
-window("bs.red", "#d02020"); time.sleep(1.5); move(600, 400); button(True); button(False); time.sleep(0.4)
+def shown(): p = look("fp-0"); return p and same(pixel(p, 300, 300), (208, 32, 32))
+window("bs.red", "#d02020"); until(shown, 20); time.sleep(0.5); move(600, 400); button(True); button(False); time.sleep(0.4)
 base = look("fp-0")
 app = start([BIN], "bloodshot.log"); ok(until(lambda: ID in said("flatpak", "ps", "--columns=application"), 10), "it runs in a sandbox"); time.sleep(1.5)
 ok(answer() is None, "nothing was allowed yet", answer())
