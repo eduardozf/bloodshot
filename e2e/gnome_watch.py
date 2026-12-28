@@ -18,6 +18,8 @@ def go(a):
     v.connect('changed', lambda v: print('tall', v.get_page_size(), flush=True))
     # Someone throws the wheel: the page is elsewhere at once.
     GLib.unix_signal_add(0, signal.SIGUSR1, lambda: (v.set_value(v.get_value() + 2500), True)[1])
+    # By 50 pixels on a screen at 125%. A wheel goes by parts of pixels there, and the page is drawn anew.
+    GLib.unix_signal_add(0, signal.SIGUSR2, lambda: (v.set_value(v.get_value() + 40), True)[1])
 a.connect('activate', go); a.run()
 """
 exec(ROWS)

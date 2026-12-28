@@ -17,6 +17,15 @@ def rows(p, x, y, w, h):
     b, r, n = p.get_pixels(), p.get_rowstride(), p.get_n_channels()
     return [bytes(c for i, c in enumerate(b[v * r + x * n:v * r + (x + w) * n]) if n == 3 or i % 4 < 3) for v in range(y, y + h)]
 def finish(): x, y, w, h = prompt(); click((x + w - 30) / each, (y + h / 2) / each)
+each = scaled(1.25)
+if each:
+    # Their width and height are rounded apart from each other, which shows most in narrow, tall ones.
+    for w in 50, 102:
+        open_picker("grab/scrolling?then=save"); drag(150, 100, w, 700); r = asked(f"{w} by 700 at 125%")
+        for _ in range(3): page.send_signal(12); time.sleep(0.3)
+        p = r and taken(finish); p and p.savev(f"{OUT}/watch-{w}.png", "png", [], [])
+        ok(p and abs(p.get_width() - w * 1.25) <= 1 and abs(p.get_height() - 875 - 150) <= 1, "a narrow, tall area is joined on a screen at 125%", (size(p), each, apart, r))
+else: print("no screen at 125% here")
 each = scaled(2); move(400, 300); wheel(-60); time.sleep(0.5)
 click(900, 500); before = look("watch-7"); open_picker("grab/scrolling?then=save"); drag(150, 100, 500, 250); r = asked("at 200%"); move(400, 300); slowly(5); time.sleep(0.4); after = look("watch-8")
 p = taken(finish); p and p.savev(f"{OUT}/watch-9.png", "png", [], [])

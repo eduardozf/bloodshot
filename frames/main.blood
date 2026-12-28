@@ -391,11 +391,10 @@ priv fn scaled_frame_in(b: u64, w: u64, h: u64) -> Option<(Frame, u64, u64)> nee
 /// nothing between the rows, and scales both ways alike.
 priv fn scaled_size(stride: u64, size: u64, w: u64, h: u64) -> Option<(u64, u64)> {
     let wide = stride / 4
-    let k = wide.to_f64() / w.to_f64()
-    let tall = std.f64.round(h.to_f64() * k).to_u64()
-    // Both were rounded, so the height may be off by a row or two.
     let rows = size / stride
-    if k < 1.0 || rows == 0 || rows > tall + 2 || rows + 2 < tall { .None } else { .Some((wide, rows)) }
+    // Each was rounded on its own. In a narrow and tall area part of a pixel across stands for
+    // several rows.
+    if wide < w || rows * w + w < h * (wide - 1) || rows * w > h * (wide + 1) + w { .None } else { .Some((wide, rows)) }
 }
 
 /// Where a `pw_buffer` has its pixels, and how many bytes of them there are.
@@ -467,6 +466,11 @@ test "a scaled screen's frame tells its size" {
     assert scaled_size(800, 800 * 100, 100, 50) == Option.Some((200, 100))
     // One and a quarter of 101 by 51, rounded.
     assert scaled_size(504, 504 * 64, 101, 51) == Option.Some((126, 64))
+    // Narrow and tall ones, whichever way the width went.
+    assert scaled_size(512, 512 * 875, 102, 700) == Option.Some((128, 875))
+    for wide in [62u64, 63] { assert scaled_size(wide * 4, wide * 4 * 875, 50, 700) == Option.Some((wide, 875)) }
+    assert scaled_size(512, 512 * 700, 102, 700).is_none()
+    assert scaled_size(512, 512 * 1400, 102, 700).is_none()
     assert scaled_size(200, 200 * 50, 100, 50).is_none()
     assert scaled_size(400, 400 * 20, 100, 50).is_none()
 }
