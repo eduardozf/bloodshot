@@ -68,7 +68,7 @@ priv fn run_desktop(command: str) -> u8 needs { Desktop, Patience, std.sys.Stdio
     }
     let c = Conn.open(d)
     let .Some(f) = load_font() else {
-        std.sys.Stdio.eprintln("bloodshot: no TrueType font found. Install one such as fonts-dejavu-core.")
+        std.sys.Stdio.eprintln("bloodshot: no TrueType or OpenType font found. Install one such as fonts-dejavu-core.")
         return 1
     }
     let app = App.new(c, move f)
@@ -138,7 +138,7 @@ priv fn to_command(word: str) -> str needs { std.sys.Fs } {
 }
 
 /// Inter, which is installed next to the program. Without it the desktop's own sans-serif when that
-/// is TrueType, or else a common one.
+/// can be read, or else a common one.
 priv fn load_font() -> Option<shot.Font> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if std.sys.Env.var("BLOODSHOT_FONT") is .Some(p) && read_font(p) is .Some(f) { return .Some(move f) }
     let home = std.sys.Env.var("HOME") ?? ""
@@ -150,7 +150,7 @@ priv fn load_font() -> Option<shot.Font> needs { std.sys.Env, std.sys.Fs, std.sy
     let cmd = std.sys.command("fc-match")
     std.sys.arg(mut cmd, "-f")
     std.sys.arg(mut cmd, "%{file}")
-    std.sys.arg(mut cmd, "sans-serif:fontformat=TrueType:variable=false")
+    std.sys.arg(mut cmd, "sans-serif:variable=false")
     let found = try { std.sys.Process.run(cmd)?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
     if !found.is_empty() && read_font(found) is .Some(f) { return .Some(move f) }
     for p in ["truetype/dejavu/DejaVuSans.ttf", "truetype/liberation/LiberationSans-Regular.ttf", "TTF/DejaVuSans.ttf", "dejavu-sans-fonts/DejaVuSans.ttf", "liberation-sans/LiberationSans-Regular.ttf", "truetype/noto/NotoSans-Regular.ttf", "noto/NotoSans-Regular.ttf"] {

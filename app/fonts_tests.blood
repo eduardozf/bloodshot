@@ -1,0 +1,47 @@
+namespace bloodshot
+
+/// How many outlines and curves a letter has, and the box around their points, in font units with y downwards.
+priv fn shape(f: shot.Font, letter: str) -> (u64, u64, [f64; 4]) {
+    let path = svg.path_buf_new(64)
+    let _ = f.outline(letter, f.upem, 0.0, 0.0, mut path)
+    let outlines: u64 = 0
+    let curves: u64 = 0
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    for c in path.cmds {
+        match c {
+            .Move { x, y } => { outlines += 1; xs.push(x); ys.push(y) }
+            .Line { x, y } => { xs.push(x); ys.push(y) }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                curves += 1
+                for v in [c1x, c2x, x] { xs.push(v) }
+                for v in [c1y, c2y, y] { ys.push(v) }
+            }
+            _ => {}
+        }
+    }
+    let box: [f64; 4] = [9999.0, 9999.0, -9999.0, -9999.0]
+    for v in xs { box[0] = std.f64.min(box[0], v); box[2] = std.f64.max(box[2], v) }
+    for v in ys { box[1] = std.f64.min(box[1], v); box[3] = std.f64.max(box[3], v) }
+    (outlines, curves, box)
+}
+
+test "OpenType fonts with CFF outlines are read, name-keyed and CID-keyed" {
+    provide { std.sys.Host } {
+        // The widths and shapes are what fontTools finds in them.
+        let .Some(a) = read_font("e2e/fonts/name-keyed.otf") else { assert false; return }
+        assert a.width("aé&8", a.upem) == 544.0 + 545.0 + 729.0 + 551.0
+        assert shape(a, "a") == (2, 12, [45.0, -539.0, 494.0, 12.0])
+        assert shape(a, "é") == (3, 9, [57.0, -801.0, 493.0, 12.0])
+        assert shape(a, "&") == (3, 16, [81.0, -701.0, 689.0, 12.0])
+        assert shape(a, "8") == (3, 16, [45.0, -679.0, 506.0, 12.0])
+        // The letters of this one are spread over font dictionaries with subroutines of their own.
+        let .Some(b) = read_font("e2e/fonts/cid-keyed.otf") else { assert false; return }
+        assert b.width("aéあ永한", b.upem) == 563.0 + 554.0 + 1000.0 + 1000.0 + 920.0
+        assert shape(b, "a") == (2, 10, [59.0, -557.0, 483.0, 13.0])
+        assert shape(b, "é") == (3, 9, [52.0, -872.0, 512.0, 13.0])
+        assert shape(b, "あ") == (3, 27, [109.0, -794.0, 905.0, 50.0])
+        assert shape(b, "永") == (3, 16, [34.0, -838.0, 965.0, 78.0])
+        assert shape(b, "한") == (5, 8, [52.0, -826.0, 885.0, 58.0])
+    }
+}

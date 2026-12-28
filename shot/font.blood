@@ -1,7 +1,7 @@
 namespace shot
 
-/// A TrueType font read straight from its bytes. Glyphs come out as vector outlines, so text is
-/// drawn, scaled and exported by the same rasteriser as every other annotation.
+/// A TrueType or OpenType font read straight from its bytes. Glyphs come out as vector outlines, so
+/// text is drawn, scaled and exported by the same rasteriser as every other annotation.
 /// Reads outside the file answer zero, so a damaged font draws wrong glyphs instead of trapping.
 pub struct Font {
     priv data: Vec<u8>
@@ -13,6 +13,8 @@ pub struct Font {
     priv long_loca: bool
     priv glyphs: u64
     priv h_metrics: u64
+    /// The outlines of a font that has CFF ones, in place of `glyf` and `loca`.
+    priv cff: Option<Cff> = .None
     pub upem: f64
     pub ascent: f64
     pub descent: f64
@@ -23,7 +25,7 @@ pub struct Font {
 }
 
 @derive(Copy, Eq, Show)
-pub enum FontError { NotTrueType }
+pub enum FontError { Unreadable }
 
 priv const MAX_COMPOSITE_DEPTH: u64 = 6
 
@@ -53,9 +55,11 @@ pub fn Font.parse(move data: Vec<u8>) -> Font fails { FontError } {
     let maxp = table(d, base, "maxp")
     let glyf = table(d, base, "glyf")
     let loca = table(d, base, "loca")
+    let cff_at = table(d, base, "CFF ")
     let hmtx = table(d, base, "hmtx")
     let cm = table(d, base, "cmap")
-    if head == 0 || hhea == 0 || maxp == 0 || glyf == 0 || loca == 0 || hmtx == 0 || cm == 0 { fail .NotTrueType }
+    let quadratic = glyf != 0 && loca != 0
+    if head == 0 || hhea == 0 || maxp == 0 || !quadratic && cff_at == 0 || hmtx == 0 || cm == 0 { fail .Unreadable }
     let best: u64 = 0
     let best_format: u16 = 0
     for i in 0..be16(d, cm + 2) {
@@ -67,13 +71,14 @@ pub fn Font.parse(move data: Vec<u8>) -> Font fails { FontError } {
         }
     }
     let upem = be16(d, head + 18)
-    if best == 0 || upem == 0 { fail .NotTrueType }
+    if best == 0 || upem == 0 { fail .Unreadable }
+    let cff: Option<Cff> = if quadratic { .None } else { .Some(Cff.read(d, cff_at)?) }
     let long_loca = be16(d, head + 50) != 0
     let glyphs = be16(d, maxp + 4)
     let h_metrics = be16(d, hhea + 34)
     let ascent = sbe16(d, hhea + 4).to_f64()
     let descent = -sbe16(d, hhea + 6).to_f64()
-    Font { data: move data, glyf, loca, hmtx, cmap: best, cmap_format: best_format, long_loca, glyphs, h_metrics, upem: upem.to_f64(), ascent, descent }
+    Font { data: move data, glyf, loca, hmtx, cmap: best, cmap_format: best_format, long_loca, glyphs, h_metrics, cff, upem: upem.to_f64(), ascent, descent }
 }
 
 /// The font a `Style` names by number. 0 is this one.
@@ -147,6 +152,10 @@ pub fn Font.outline(f: Font, text: str, size: f64, x: f64, y: f64, mut out: svg.
 priv fn Font.glyph_outline(f: Font, glyph: u64, tf: svg.Transform, depth: u64, mut out: svg.PathBuf) {
     if glyph >= f.glyphs || depth > MAX_COMPOSITE_DEPTH { return }
     let d = f.data.view_of()
+    if f.cff is .Some(c) {
+        Cff.outline(c, d, glyph, tf, mut out)
+        return
+    }
     let from = if f.long_loca { be32(d, f.loca + glyph * 4) } else { be16(d, f.loca + glyph * 2) * 2 }
     let to = if f.long_loca { be32(d, f.loca + glyph * 4 + 4) } else { be16(d, f.loca + glyph * 2 + 2) * 2 }
     if to <= from { return }

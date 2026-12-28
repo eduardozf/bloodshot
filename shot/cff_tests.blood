@@ -1,0 +1,316 @@
+namespace shot
+
+/// What a made-up font holds. Charstrings are written out, as in "10 20 rmoveto 5 hlineto endchar".
+priv struct Made {
+    glyphs: Vec<str>
+    shared: Vec<str> = []
+    /// The subroutines of each font dictionary.
+    own: Vec<Vec<str>> = []
+    /// Which dictionary each glyph has. A font with none isn't CID-keyed.
+    select: Vec<u8> = []
+    names: Vec<u8> = []
+    kind: i64 = 2
+}
+
+priv fn opcode(word: str) -> Vec<u8> {
+    match word {
+        "hstem" => [1], "vstem" => [3], "vmoveto" => [4], "rlineto" => [5], "hlineto" => [6], "vlineto" => [7], "rrcurveto" => [8]
+        "callsubr" => [10], "return" => [11], "endchar" => [14], "hstemhm" => [18], "hintmask" => [19], "cntrmask" => [20]
+        "rmoveto" => [21], "hmoveto" => [22], "vstemhm" => [23], "rcurveline" => [24], "rlinecurve" => [25], "vvcurveto" => [26], "hhcurveto" => [27]
+        "callgsubr" => [29], "vhcurveto" => [30], "hvcurveto" => [31]
+        "hflex" => [12, 34], "flex" => [12, 35], "hflex1" => [12, 36], "flex1" => [12, 37], "add" => [12, 10]
+        _ => []
+    }
+}
+
+/// "half" is 0.5, and "=7" is the byte 7.
+priv fn assemble(text: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        if word == "half" { out.push_bytes([255, 0, 0, 128, 0]); continue }
+        if word.starts_with("=") { out.push_byte((std.num.parse_u64(word[1..word.len()].clone()) ?? 0).to_u8()); continue }
+        let op = opcode(word)
+        if !op.is_empty() { out.push_bytes(op.view_of()); continue }
+        out.push_byte(28)
+        out.push_u16_be((std.num.parse_i64(word) ?? 0).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn index_of(items: Vec<Vec<u8>>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u16_be(items.len().to_u16())
+    if !items.is_empty() {
+        out.push_byte(4)
+        let at: u64 = 1
+        out.push_u32_be(1)
+        for i in items { at += i.len(); out.push_u32_be(at.to_u32()) }
+        for i in items { out.push_bytes(i.view_of()) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn programs(texts: Vec<str>) -> Vec<u8> {
+    let all: Vec<Vec<u8>> = []
+    for t in texts { all.push(assemble(t)) }
+    index_of(all)
+}
+
+/// Dictionary entries, whose numbers always take the same room.
+priv fn entries(list: Vec<(Vec<i64>, Vec<u8>)>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for (numbers, op) in list {
+        for n in numbers { out.push_byte(29); out.push_u32_be(n.to_u32()) }
+        out.push_bytes(op.view_of())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn cff_table(m: Made) -> Vec<u8> {
+    let keyed = !m.select.is_empty()
+    let glyphs = programs(m.glyphs)
+    let shared = programs(m.shared)
+    let size = entries([([0], [19])]).len()
+    let places: Vec<i64> = [0, 0, 0, 0, 0]
+    let out = std.bytes.Bytes.new()
+    // The first time round finds out where everything goes.
+    for _ in 0..2u64 {
+        let top: Vec<(Vec<i64>, Vec<u8>)> = []
+        if keyed { top.push(([1, 2, 0], [12, 30])); top.push(([places[3]], [12, 36])); top.push(([places[1]], [12, 37])) }
+        else { top.push(([size.to_i64(), places[4]], [18])) }
+        if !m.names.is_empty() { top.push(([places[0]], [15])) }
+        top.push(([places[2]], [17]))
+        top.push(([m.kind], [12, 6]))
+        out.clear()
+        out.push_bytes([1, 0, 4, 4])
+        out.push_bytes(index_of([[84]]).view_of())
+        out.push_bytes(index_of([entries(top)]).view_of())
+        out.push_bytes(index_of([]).view_of())
+        out.push_bytes(shared.view_of())
+        places[0] = out.len().to_i64()
+        out.push_bytes(m.names.view_of())
+        places[1] = out.len().to_i64()
+        out.push_bytes(m.select.view_of())
+        places[2] = out.len().to_i64()
+        out.push_bytes(glyphs.view_of())
+        places[3] = out.len().to_i64()
+        let dicts: Vec<Vec<u8>> = []
+        let rest = std.bytes.Bytes.new()
+        // Private dictionaries come after the ones that name them, each with its subroutines behind it.
+        let after = places[3] + if keyed { (3 + (m.own.len() + 1) * 4 + m.own.len() * 11).to_i64() } else { 0 }
+        for own in m.own {
+            let at = after + rest.len().to_i64()
+            if dicts.is_empty() { places[4] = at }
+            dicts.push(entries([([size.to_i64(), at], [18])]))
+            rest.push_bytes(entries([([size.to_i64()], [19])]).view_of())
+            rest.push_bytes(programs(own).view_of())
+        }
+        if keyed { out.push_bytes(index_of(dicts).view_of()) }
+        out.push_bytes(rest.view_of())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// A font file with glyphs for the letters from A, each 500 wide, after the first one. `outlines` are the tables that draw them.
+priv fn font_with(kind: str, count: u64, move outlines: Vec<(str, Vec<u8>)>) -> Vec<u8> {
+    let head: Vec<u8> = Vec.filled(54, 0)
+    head[18] = 3
+    head[19] = 0xE8
+    let hhea: Vec<u8> = Vec.filled(36, 0)
+    hhea[35] = 1
+    let cmap = std.bytes.Bytes.new()
+    for n in [0u16, 1, 3, 10, 0, 12, 12, 0] { cmap.push_u16_be(n) }
+    for n in [28u32, 0, 1, 65, 63 + count.to_u32(), 1] { cmap.push_u32_be(n) }
+    let tables: Vec<(str, Vec<u8>)> = [("cmap", std.bytes.Bytes.into_vec(move cmap)), ("head", move head), ("hhea", move hhea), ("hmtx", [1, 0xF4, 0, 0]), ("maxp", [0, 0, 0x50, 0, (count / 256).to_u8(), (count % 256).to_u8()])]
+    for t in move outlines { tables.push(move t) }
+    let out = std.bytes.Bytes.new()
+    out.push_str(kind)
+    for n in [tables.len().to_u16(), 0, 0, 0] { out.push_u16_be(n) }
+    let at = 12 + tables.len() * 16
+    for t in tables {
+        out.push_str(t.0)
+        for n in [0u32, at.to_u32(), t.1.len().to_u32()] { out.push_u32_be(n) }
+        at += t.1.len()
+    }
+    for t in tables { out.push_bytes(t.1.view_of()) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn font_file(m: Made) -> Vec<u8> { font_with("OTTO", m.glyphs.len(), [("CFF ", cff_table(m))]) }
+
+/// The outline of `text` in font units, upwards as in the charstrings.
+priv fn drawn(f: Font, text: str) -> str {
+    let path = svg.path_buf_new(16)
+    let _ = f.outline(text, f.upem, 0.0, 0.0, mut path)
+    let out = ""
+    for c in path.cmds {
+        match c {
+            .Move { x, y } => out.push("M$x ${0.0 - y} ")
+            .Line { x, y } => out.push("L$x ${0.0 - y} ")
+            .Quad { cx, cy, x, y } => out.push("Q$cx ${0.0 - cy} $x ${0.0 - y} ")
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => out.push("C$c1x ${0.0 - c1y} $c2x ${0.0 - c2y} $x ${0.0 - y} ")
+            .Close => out.push("Z")
+        }
+    }
+    out.replace(".0 ", " ")
+}
+
+/// The outline of a glyph that is only `code`.
+priv fn traced(code: str) -> str fails { FontError } { drawn(Font.parse(font_file(Made { glyphs: ["endchar", code.clone()], own: [[]] }))?, "A") }
+priv fn readable(move file: Vec<u8>) -> bool { try { let _ = Font.parse(move file)?; true } catch { FontError.Unreadable => false } }
+
+/// `d` with byte `at` changed to `to`.
+priv fn with_byte(d: Vec<u8>, at: u64, to: u8) -> Vec<u8> {
+    let out = d.clone()
+    if at < out.len() { out[at] = to }
+    move out
+}
+
+test "every operator that draws" {
+    // What fontTools draws for the same ones.
+    let all: Vec<(str, str)> = [
+        ("100 10 20 rmoveto 30 40 5 -6 rlineto endchar", "M10 20 L40 60 L45 54 Z")
+        ("100 10 hmoveto 5 6 7 hlineto 100 vmoveto 5 6 7 8 vlineto endchar", "M10 0 L15 0 L15 6 L22 6 ZM22 106 L22 111 L28 111 L28 118 L36 118 Z")
+        ("half 0 rmoveto 1 2 3 4 5 6 7 8 9 10 11 12 rrcurveto endchar", "M0.5 0 C1.5 2 4.5 6 9.5 12 C16.5 20 25.5 30 36.5 42 Z")
+        ("0 hmoveto 1 2 3 4 5 6 7 8 rcurveline 1 2 3 4 5 6 7 8 rlinecurve endchar", "M0 0 C1 2 4 6 9 12 L16 20 L17 22 C20 26 25 32 32 40 Z")
+        ("0 hmoveto 1 2 3 4 vvcurveto 9 1 2 3 4 5 6 7 8 vvcurveto endchar", "M0 0 C0 1 2 4 2 8 C11 9 13 12 13 16 C13 21 19 28 19 36 Z")
+        ("0 hmoveto 1 2 3 4 hhcurveto 9 1 2 3 4 5 6 7 8 hhcurveto endchar", "M0 0 C1 0 3 3 7 3 C8 12 10 15 14 15 C19 15 25 22 33 22 Z")
+        ("0 hmoveto 1 2 3 4 hvcurveto 1 2 3 4 5 6 7 8 9 hvcurveto endchar", "M0 0 C1 0 3 3 3 7 C4 7 6 10 6 14 C6 19 12 26 20 35 Z")
+        ("0 hmoveto 1 2 3 4 5 vhcurveto 1 2 3 4 5 6 7 8 vhcurveto endchar", "M0 0 C0 1 2 4 6 9 C6 10 8 13 12 13 C17 13 23 20 23 28 Z")
+        ("0 hmoveto 1 2 3 4 5 6 7 hflex 1 2 3 4 5 6 7 8 9 hflex1 endchar", "M0 0 C1 0 3 3 7 3 C12 3 18 0 25 0 C26 2 29 6 34 6 C40 6 47 14 56 0 Z")
+        ("0 hmoveto 1 2 3 4 5 6 7 8 9 10 11 12 50 flex endchar", "M0 0 C1 2 4 6 9 12 C16 20 25 30 36 42 Z")
+        ("0 hmoveto 11 2 3 4 5 6 7 8 9 10 1 flex1 1 2 3 4 5 6 7 8 9 10 11 flex1 endchar", "M0 0 C11 2 14 6 19 12 C26 20 35 30 36 0 C37 2 40 6 45 12 C52 20 61 30 36 41 Z")
+    ]
+    for (code, want) in all { assert traced(code)? == want }
+}
+
+test "hints leave no trace" {
+    // Nine hints take two bytes of a mask, which would close the glyph and draw if they were read as operators.
+    // The last three come without an operator of their own, and the first number is the width.
+    let code = "100 1 2 3 4 5 6 hstemhm 1 2 3 4 5 6 vstem 1 2 3 4 5 6 hintmask =14 =5 10 20 rmoveto cntrmask =14 =5 30 40 rlineto endchar"
+    assert traced(code)? == "M10 20 L40 60 Z"
+}
+
+test "text in such a font is measured and set like any other" {
+    let f = Font.parse(font_file(Made { glyphs: ["endchar", "10 hmoveto 10 10 10 hlineto endchar", "20 hmoveto 10 10 10 hlineto endchar"], own: [[]] }))?
+    assert f.width("AB", 100.0) == 100.0 && f.glyph(66) == 2 && f.glyph(67) == 0
+    assert drawn(f, "AB") == "M10 0 L20 0 L20 10 L30 10 ZM520 0 L530 0 L530 10 L540 10 Z"
+}
+
+test "subroutines call each other and go back" {
+    // Numbers count from the middle: with fewer than 1240 subroutines, -107 is the first.
+    let m = Made { glyphs: ["endchar", "10 -107 callsubr 5 hlineto endchar"], shared: ["20 rmoveto return", "7 vlineto endchar"], own: [["-107 callgsubr -106 callsubr 6 hlineto -106 callgsubr"]] }
+    m.own[0].push("8 vlineto")
+    assert drawn(Font.parse(font_file(m))?, "A") == "M10 20 L10 28 L16 28 L16 35 Z"
+    // With more, the middle is further off.
+    for (count, middle) in [(1239u64, 107u64), (1240, 1131), (33900, 32768)] {
+        let many: Vec<str> = Vec.filled(count, "")
+        many[middle] = "3 4 rlineto endchar"
+        let f = Font.parse(font_file(Made { glyphs: ["endchar", "0 hmoveto 0 callgsubr"], shared: move many, own: [[]] }))?
+        assert drawn(f, "A") == "M0 0 L3 4 Z"
+    }
+}
+
+test "a CID-keyed font takes subroutines from the glyph's own dictionary" {
+    let glyph = "0 hmoveto -107 callsubr endchar"
+    // Glyphs 1 and 3 have the second one. The first way of writing that has a byte for each glyph, the other has ranges of them.
+    let ways: Vec<Vec<u8>> = [[0, 0, 1, 0, 1], [3, 0, 3, 0, 0, 1, 0, 2, 0, 0, 3, 1, 0, 4]]
+    for select in ways {
+        let f = Font.parse(font_file(Made { glyphs: ["endchar", glyph.clone(), glyph.clone(), glyph.clone()], own: [["5 hlineto return"], ["6 vlineto return"]], select: select.clone() }))?
+        assert drawn(f, "ABC") == "M0 0 L0 6 ZM500 0 L505 0 ZM1000 0 L1000 6 Z"
+    }
+}
+
+test "a letter can be put together from two others" {
+    // The last four numbers say where the accent goes, and which letter and accent it is by their standard codes: A and acute.
+    let m = Made { glyphs: ["endchar", "100 200 65 194 endchar", "5 hmoveto 6 hlineto endchar", "7 vmoveto 8 vlineto endchar"], own: [[]] }
+    // Each is found by its name's number, 34 and 125 here. The names are listed one by one or in ranges.
+    let ways: Vec<Vec<u8>> = [[0, 0, 1, 0, 34, 0, 125], [1, 0, 1, 0, 0, 34, 0, 0, 125, 0], [2, 0, 1, 0, 0, 0, 34, 0, 0, 0, 125, 0, 0]]
+    for names in ways {
+        m.names = names.clone()
+        assert drawn(Font.parse(font_file(m))?, "A") == "M5 0 L11 0 ZM100 207 L100 215 Z"
+    }
+    // A font without a list of names has them in the standard's own order.
+    m.names = []
+    m.glyphs[1] = "100 200 33 32 endchar"
+    assert drawn(Font.parse(font_file(m))?, "A") == "M5 0 L11 0 Z"
+    // One that is made of itself is left at that.
+    m.names = [0, 0, 34, 0, 125, 0, 1]
+    m.glyphs[1] = "1 hmoveto 2 hlineto 100 200 65 194 endchar"
+    assert drawn(Font.parse(font_file(m))?, "A") == "M1 0 L3 0 ZM1 0 L3 0 ZM105 200 L111 200 Z"
+}
+
+test "a glyph that makes no sense ends there" {
+    let ways: Vec<(str, str)> = [
+        // Operators that aren't known, a missing end, subroutines that aren't there, and a mask past the end.
+        ("0 hmoveto 5 hlineto 1 2 add 6 hlineto endchar", "M0 0 L5 0 Z"), ("0 hmoveto 5 hlineto =2 6 hlineto endchar", "M0 0 L5 0 Z")
+        ("0 hmoveto 5 hlineto", "M0 0 L5 0 Z"), ("0 hmoveto 5 hlineto =28", "M0 0 L5 0 Z"), ("0 hmoveto 5 hlineto =12", "M0 0 L5 0 Z")
+        ("0 hmoveto 5 hlineto callsubr 6 hlineto endchar", "M0 0 L5 0 Z"), ("0 hmoveto 5 hlineto 9 callsubr 6 hlineto endchar", "M0 0 L5 0 L11 0 Z")
+        ("0 hmoveto -32768 callgsubr 6 hlineto endchar", "M0 0 L6 0 Z"), ("0 hmoveto 5 hlineto 1 1 hintmask", "M0 0 L5 0 Z")
+        // Operators with too few numbers.
+        ("rmoveto hmoveto vmoveto rlineto hlineto rrcurveto rcurveline rlinecurve vvcurveto hhcurveto vhcurveto hvcurveto endchar", ""), ("5 rmoveto 1 rlineto 1 rlinecurve 1 2 3 vhcurveto endchar", "")
+        // Drawing without a move first, and going past where numbers reach.
+        ("5 hlineto endchar", "M0 0 L5 0 Z"), ("32767 hmoveto 32767 32767 hlineto endchar", "M32767 0 L32768 0 L32768 32767 Z")
+    ]
+    for (code, want) in ways { assert traced(code)? == want }
+    let many = ""
+    for _ in 0..49u64 { many.push("1 ") }
+    assert traced("0 hmoveto $many hlineto endchar")? == ""
+}
+
+test "subroutines that would never end stop" {
+    // One that calls itself, and nine that each draw a line and call the next one twenty times.
+    let itself = Font.parse(font_file(Made { glyphs: ["endchar", "0 hmoveto -107 callgsubr"], shared: ["5 hlineto -107 callgsubr"], own: [[]] }))?
+    let chain: Vec<str> = []
+    for i in 0..9i64 {
+        let calls = "1 hlineto "
+        for _ in 0..20u64 { calls.push("${i - 106} callgsubr ") }
+        chain.push(calls)
+    }
+    let tree = Font.parse(font_file(Made { glyphs: ["endchar", "0 hmoveto -107 callgsubr"], shared: move chain, own: [[]] }))?
+    assert drawn(itself, "A") == "M0 0 L5 0 L10 0 L15 0 L20 0 L25 0 L30 0 L35 0 L40 0 L45 0 L50 0 Z"
+    let path = svg.path_buf_new(16)
+    let _ = tree.outline("A", 1000.0, 0.0, 0.0, mut path)
+    // Each line takes some sixty steps, with the calls after it.
+    assert path.cmds.len() > MAX_STEPS / 70 && path.cmds.len() < MAX_STEPS / 50
+}
+
+test "fonts that can't be read are refused, not guessed at" {
+    let good = Made { glyphs: ["endchar", "0 hmoveto 5 hlineto endchar"], shared: ["return"], own: [["return"]] }
+    let file = font_file(good)
+    assert readable(file.clone())
+    // The table is the last thing in the file. Its first byte is its version, and CFF2 has 2 there.
+    let at = file.len() - cff_table(good).len()
+    assert file[at] == 1 && !readable(with_byte(file, at, 2))
+    // Its header, then a name, then the row of its one top dictionary.
+    assert !readable(with_byte(file, at + 2, 200)) && !readable(with_byte(file, at + 6, 9)) && !readable(with_byte(file, at + 6, 0))
+    // Without its table, it isn't a font with outlines at all.
+    assert !readable(with_byte(file, 12 + 5 * 16, 0))
+    // Type 1 charstrings, and no glyphs.
+    assert !readable(font_file(Made { kind: 1, ..good.clone() })) && !readable(font_file(Made { glyphs: [], ..good.clone() }))
+    // A CID-keyed font whose glyphs' dictionaries are listed in a way that isn't known.
+    assert !readable(font_file(Made { select: [2, 0, 0], ..good.clone() })) && readable(font_file(Made { select: [0, 0, 0], ..good.clone() }))
+    // Cut short anywhere.
+    let whole = file.len()
+    for n in 0..whole { assert !readable(file.view_of()[0..n].to_vec()) }
+}
+
+test "damaged fonts never trap or go on for ever" (seed: u64, mut random: std.Tape) {
+    let keyed = random.pick(2) == 1
+    let m = Made { glyphs: ["endchar", "10 20 rmoveto -107 callsubr 1 2 hstemhm 3 4 hintmask =7 5 6 7 hlineto endchar", "100 200 65 194 endchar"], shared: ["1 2 3 4 5 6 rrcurveto return"], own: [["-107 callgsubr 1 2 3 4 vvcurveto"], ["7 vlineto return"]], names: [1, 0, 34, 0, 0, 125, 0] }
+    if keyed { m.select = [0, 0, 1, 0] }
+    let file = font_file(m)
+    for _ in 0..40u64 {
+        let bad = file.clone()
+        for _ in 0..random.pick(4) + 1 {
+            let at = random.pick(bad.len())
+            // Bytes that mean the most: ends, long numbers, calls, masks and the largest and smallest.
+            bad[at] = if random.pick(2) == 0 { random.pick(256).to_u8() } else { [0u8, 1, 10, 11, 12, 14, 19, 28, 29, 30, 127, 128, 254, 255][random.pick(14)] }
+        }
+        let f = try { Font.parse(move bad)? } catch { FontError.Unreadable => continue }
+        let path = svg.path_buf_new(16)
+        let _ = f.outline("ABC", 100.0, 0.0, 0.0, mut path)
+        assert path.cmds.len() < 3 * MAX_STEPS
+    }
+}

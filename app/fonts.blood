@@ -18,26 +18,26 @@ priv fn leading_number(s: str) -> Option<i64> {
     if some { .Some(n) } else { .None }
 }
 
-/// The plainest file of each family, by name, from what `fc-list` prints: family, index, weight,
-/// slant, width and file on each line.
+/// The plainest file of each family that can be read, by name, from what `fc-list` prints: family,
+/// format, index, weight, slant, width and file on each line.
 priv fn plain_fonts(listed: str) -> Vec<(str, str)> {
     let best: Vec<(str, str)> = []
     let odd: Vec<i64> = []
     for line in listed.split("\n") {
         let v = line.split("\t")
-        // Only the first font of a collection can be read.
-        if v.len() != 6 || v[0].is_empty() || v[1] != "0" { continue }
-        let far = leading_number(v[2]) ?? 80
-        far = std.num.max(far - 80, 80 - far) + (leading_number(v[3]) ?? 0) * 10
-        let wide = leading_number(v[4]) ?? 100
+        // Only the first font of a collection can be read, and no Type 1 or bitmap fonts.
+        if v.len() != 7 || v[0].is_empty() || v[1] != "TrueType" && v[1] != "CFF" || v[2] != "0" { continue }
+        let far = leading_number(v[3]) ?? 80
+        far = std.num.max(far - 80, 80 - far) + (leading_number(v[4]) ?? 0) * 10
+        let wide = leading_number(v[5]) ?? 100
         far += std.num.max(wide - 100, 100 - wide) * 5
         let at = best.len()
         for i in 0..best.len() { if best[i].0 == v[0] { at = i } }
         if at == best.len() {
-            best.push((v[0].clone(), v[5].clone()))
+            best.push((v[0].clone(), v[6].clone()))
             odd.push(far)
         } else if far < odd[at] {
-            best[at] = (v[0].clone(), v[5].clone())
+            best[at] = (v[0].clone(), v[6].clone())
             odd[at] = far
         }
     }
@@ -45,15 +45,19 @@ priv fn plain_fonts(listed: str) -> Vec<(str, str)> {
     move best
 }
 
-/// Every TrueType family with letters like ours in it.
+/// Every TrueType and OpenType family with letters like ours in it.
 pub fn find_fonts() -> Vec<(str, str)> needs { std.sys.Process } {
     let cmd = std.sys.command("fc-list")
-    for a in [":fontformat=TrueType:variable=false:charset=61 e9", "--format", r"%{family[0]}\t%{index}\t%{weight}\t%{slant}\t%{width}\t%{file}\n"] { std.sys.arg(mut cmd, a) }
+    for a in [":variable=false:charset=61 e9", "--format", r"%{family[0]}\t%{fontformat}\t%{index}\t%{weight}\t%{slant}\t%{width}\t%{file}\n"] { std.sys.arg(mut cmd, a) }
     let out = try { std.sys.Process.run(cmd)?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
     plain_fonts(out)
 }
 
-test "each family is offered once, in its plainest cut" {
-    let got = plain_fonts("Lato\t0\t47,5\t0\t100\t/thin\nLato\t0\t80\t100\t100\t/italic\nLato\t0\t80\t0\t100\t/plain\nLato\t0\t200\t0\t100\t/bold\nUming\t1\t80\t0\t100\t/x.ttc\nArimo\t0\t200\t0\t100\t/arimo\nbroken\n")
-    assert got == [("Arimo", "/arimo"), ("Lato", "/plain")]
+test "each family that can be read is offered once, in its plainest cut" {
+    let lines: Vec<str> = [
+        "Lato\tTrueType\t0\t47,5\t0\t100\t/thin", "Lato\tTrueType\t0\t80\t100\t100\t/italic", "Lato\tTrueType\t0\t80\t0\t100\t/plain", "Lato\tTrueType\t0\t200\t0\t100\t/bold"
+        "Fira Sans\tCFF\t0\t200\t0\t100\t/bold.otf", "Fira Sans\tCFF\t0\t80\t0\t100\t/fira.otf"
+        "Uming\tTrueType\t1\t80\t0\t100\t/x.ttc", "Arimo\tTrueType\t0\t200\t0\t100\t/arimo", "Courier\tType 1\t0\t80\t0\t100\t/courier.pfb", "Fixed\tPCF\t0\t80\t0\t100\t/fixed.pcf", "broken"
+    ]
+    assert plain_fonts(std.text.join(lines, "\n")) == [("Arimo", "/arimo"), ("Fira Sans", "/fira.otf"), ("Lato", "/plain")]
 }

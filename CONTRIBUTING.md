@@ -56,7 +56,7 @@ Wayland hides other programs' windows, so only X11 windows can be picked, and ke
 
 ## Good to know
 
-- Text is set in Inter Medium (`assets/fonts`, SIL Open Font License, hints and layout tables taken out), which `install.sh` puts in `~/.local/share/bloodshot`. `BLOODSHOT_FONT=/path/to.ttf` tries another. It has to be TrueType; OpenType fonts with CFF outlines aren't read.
+- Text is set in Inter Medium (`assets/fonts`, SIL Open Font License, hints and layout tables taken out), which `install.sh` puts in `~/.local/share/bloodshot`. `BLOODSHOT_FONT=/path/to/font` tries another. It can be TrueType, or OpenType with CFF outlines, but not CFF2.
 - The extension only loads on versions of GNOME it was tried on, 46 to 51. For a new one, add it to `gnome/metadata.json` and run `e2e/gnome_container.sh fedora:46 still steps` with an image that has it. Keep it there if both pass.
 
 ## Making a release

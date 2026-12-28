@@ -1,0 +1,458 @@
+namespace shot
+
+// The outlines in OpenType fonts that aren't TrueType. Their "CFF " table holds a small program for
+// each glyph, a Type 2 charstring, that moves a pen. Adobe's Technical Notes 5176 and 5177 describe
+// both. Sizes and widths come from the tables such a font shares with TrueType, so the ones in here,
+// FontMatrix too, aren't looked at.
+
+/// The most numbers and operators a glyph can take, with its subroutines. The longest charstring the
+/// format allows has as many bytes, and subroutines that call each other would never end without it.
+priv const MAX_STEPS: u64 = 65535
+/// How deep subroutines can call each other, and how many numbers can wait for an operator. Both are the format's own.
+priv const MAX_CALLS: u64 = 10
+priv const MAX_NUMBERS: u64 = 48
+/// The most font dictionaries a glyph can choose from, as it does so with one byte.
+priv const MAX_DICTS: u64 = 256
+/// Real dictionaries have a few hundred bytes.
+priv const MAX_DICT_BYTES: u64 = 65536
+/// As far as a charstring's numbers reach.
+priv const FAR: f64 = 32768.0
+
+// Operators in dictionaries. The ones after byte 12 are written 0x0C...
+priv const CHARSET: u64 = 15
+priv const CHARSTRINGS: u64 = 17
+priv const PRIVATE: u64 = 18
+priv const SUBRS: u64 = 19
+priv const CHARSTRING_TYPE: u64 = 0x0C06
+priv const ROS: u64 = 0x0C1E
+priv const FD_ARRAY: u64 = 0x0C24
+priv const FD_SELECT: u64 = 0x0C25
+
+/// The character codes with a glyph in Adobe's standard encoding, first and last. In this order the
+/// glyphs are the first ones of the format's standard strings, after `.notdef`.
+priv const STANDARD_CODES: [(u64, u64); 14] = [(32, 126), (161, 175), (177, 180), (182, 189), (191, 191), (193, 200), (202, 203), (205, 208), (225, 225), (227, 227), (232, 235), (241, 241), (245, 245), (248, 251)]
+
+/// A number of `n` bytes. Those outside the file are zero.
+priv fn be(d: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for i in at..at + n { v = v << 8 | if i < d.len() { d[i].to_u64() } else { 0 } }
+    v
+}
+
+/// A row of byte strings: charstrings, subroutines or dictionaries.
+@derive(Copy)
+priv struct Index { count: u64 = 0, offsets: u64 = 0, size: u64 = 0 }
+
+priv fn Index.read(d: [u8], at: u64) -> Index fails { FontError } {
+    let x = Index { count: be16(d, at), offsets: at + 3, size: be(d, at + 2, 1) }
+    if at + 2 > d.len() { fail .Unreadable }
+    if x.count == 0 { return Index { offsets: at + 2 } }
+    let end = x.end(d)
+    // Offsets count from 1, so with a last one of 0 the list of them isn't all there.
+    if x.size == 0 || x.size > 4 || end > d.len() || end < x.offsets + (x.count + 1) * x.size { fail .Unreadable }
+    x
+}
+
+priv fn Index.start(x: Index, d: [u8], i: u64) -> u64 { x.offsets + (x.count + 1) * x.size - 1 + be(d, x.offsets + i * x.size, x.size) }
+
+/// Where whatever follows it begins.
+priv fn Index.end(x: Index, d: [u8]) -> u64 { if x.count == 0 { x.offsets } else { x.start(d, x.count) } }
+
+/// Where item `i` begins and ends. One that isn't there is empty.
+priv fn Index.item(x: Index, d: [u8], i: u64) -> (u64, u64) {
+    if i >= x.count { return (0, 0) }
+    let from = x.start(d, i)
+    let to = x.start(d, i + 1)
+    if from > to || to > d.len() { (0, 0) } else { (from, to) }
+}
+
+/// The subroutine a charstring means by `n`. Small numbers are the shortest to write, so they count from the middle.
+priv fn Index.subroutine(x: Index, d: [u8], n: f64) -> (u64, u64) {
+    let middle: i64 = if x.count < 1240 { 107 } else if x.count < 33900 { 1131 } else { 32768 }
+    let i = n.to_i64() + middle
+    if i < 0 { (0, 0) } else { x.item(d, i.to_u64()) }
+}
+
+/// The whole number that begins with byte `b`, and where what's after it begins. Dictionaries and
+/// charstrings write these alike. `at` is after `b`.
+priv fn whole_number(d: [u8], b: u64, at: u64) -> (i64, u64) {
+    if b == 28 { return (sbe16(d, at), at + 2) }
+    let v = b.to_i64()
+    if b < 247 { return (v - 139, at) }
+    let low = be(d, at, 1).to_i64()
+    (if b < 251 { (v - 247) * 256 + low + 108 } else { (251 - v) * 256 - low - 108 }, at + 1)
+}
+
+/// The last two numbers before operator `op` in a dictionary. No operator that matters here has more.
+priv fn dict_entry(d: [u8], dict: (u64, u64), op: u64) -> Option<(u64, u64)> {
+    let (at, end) = dict
+    if end - at > MAX_DICT_BYTES { return .None }
+    let last: (i64, i64) = (0, 0)
+    while at < end {
+        let b = be(d, at, 1)
+        at += 1
+        if b < 22 {
+            let found = b
+            if b == 12 {
+                found = 0x0C00 | be(d, at, 1)
+                at += 1
+            }
+            // They're sizes and places, so none is below zero.
+            if found == op { return .Some((std.num.max(last.0, 0).to_u64(), std.num.max(last.1, 0).to_u64())) }
+            last = (0, 0)
+            continue
+        }
+        let n: i64 = 0
+        if b == 29 {
+            n = be(d, at, 4).to_i64()
+            at += 4
+        } else if b == 30 {
+            // A fraction, which ends with a half byte of 15.
+            while at < end && d[at] & 15 != 15 && d[at] >> 4 != 15 { at += 1 }
+            at += 1
+        } else {
+            let (whole, next) = whole_number(d, b, at)
+            n = whole
+            at = next
+        }
+        last = (last.1, n)
+    }
+    .None
+}
+
+priv struct Cff {
+    glyphs: Index
+    /// The subroutines for every glyph.
+    shared: Index
+    /// The subroutines for some glyphs, by font dictionary. A font that isn't CID-keyed has one.
+    own: Vec<Index> = []
+    /// Where it says which font dictionary a glyph has, in a CID-keyed font. 0 in others.
+    select: u64 = 0
+    /// Where it says what each glyph is called.
+    names: u64 = 0
+}
+
+pub fn Cff.read(d: [u8], base: u64) -> Cff fails { FontError } {
+    if be(d, base, 1) != 1 { fail .Unreadable }
+    let tops = Index.read(d, Index.read(d, base + be(d, base + 2, 1))?.end(d))?
+    let strings = Index.read(d, tops.end(d))?
+    let top = tops.item(d, 0)
+    let at = (dict_entry(d, top, CHARSTRINGS) ?? (0, 0)).1
+    let kind = (dict_entry(d, top, CHARSTRING_TYPE) ?? (0, 2)).1
+    if at == 0 || kind != 2 { fail .Unreadable }
+    let c = Cff { glyphs: Index.read(d, base + at)?, shared: Index.read(d, strings.end(d))? }
+    if c.glyphs.count == 0 { fail .Unreadable }
+    let names = (dict_entry(d, top, CHARSET) ?? (0, 0)).1
+    // Up to 2, it's one of the format's own lists.
+    c.names = if names > 2 { base + names } else { names }
+    if dict_entry(d, top, ROS) is .None {
+        c.own.push(own_subroutines(d, base, top)?)
+        return move c
+    }
+    let select = (dict_entry(d, top, FD_SELECT) ?? (0, 0)).1
+    let array = (dict_entry(d, top, FD_ARRAY) ?? (0, 0)).1
+    if select == 0 || array == 0 { fail .Unreadable }
+    c.select = base + select
+    let way = be(d, c.select, 1)
+    if way != 0 && way != 3 { fail .Unreadable }
+    let dicts = Index.read(d, base + array)?
+    if dicts.count == 0 || dicts.count > MAX_DICTS { fail .Unreadable }
+    for i in 0..dicts.count { c.own.push(own_subroutines(d, base, dicts.item(d, i))?) }
+    move c
+}
+
+priv fn own_subroutines(d: [u8], base: u64, dict: (u64, u64)) -> Index fails { FontError } {
+    let .Some((size, offset)) = dict_entry(d, dict, PRIVATE) else { return Index {} }
+    let at = base + offset
+    if at + size > d.len() { fail .Unreadable }
+    // This place counts from the private dictionary's own.
+    let .Some((_, subrs)) = dict_entry(d, (at, at + size), SUBRS) else { return Index {} }
+    Index.read(d, at + subrs)?
+}
+
+/// The subroutines that only `glyph` and those with the same font dictionary use.
+priv fn Cff.own_of(c: Cff, d: [u8], glyph: u64) -> Index {
+    let i: u64 = 0
+    if c.select != 0 && be(d, c.select, 1) == 0 { i = be(d, c.select + 1 + glyph, 1) }
+    else if c.select != 0 {
+        // Ranges of glyphs: the first one and the dictionary. The next range's first glyph ends each.
+        for k in 0..be16(d, c.select + 1) {
+            let at = c.select + 3 + k * 3
+            if glyph < be16(d, at + 3) {
+                i = be(d, at + 2, 1)
+                break
+            }
+        }
+    }
+    if i < c.own.len() { c.own[i] } else { Index {} }
+}
+
+/// The glyph for a character code in Adobe's standard encoding.
+priv fn Cff.standard_glyph(c: Cff, d: [u8], code: u64) -> Option<u64> {
+    let name: u64 = 1
+    let known = false
+    for (first, last) in STANDARD_CODES {
+        if code < first { break }
+        known = code <= last
+        name += if known { code - first } else { last - first + 1 }
+        if known { break }
+    }
+    // In the first of the format's own lists every glyph is in its place. The others have no letters.
+    if !known || c.names == 1 || c.names == 2 { return .None }
+    if c.names == 0 { return .Some(name) }
+    let format = be(d, c.names, 1)
+    if format > 2 { return .None }
+    let at = c.names + 1
+    let glyph: u64 = 1
+    while glyph < c.glyphs.count {
+        let first = be16(d, at)
+        let more = be(d, at + 2, format)
+        if name >= first && name <= first + more { return .Some(glyph + name - first) }
+        glyph += more + 1
+        at += 2 + format
+    }
+    .None
+}
+
+/// Appends a glyph to `out`. One that's damaged ends where it stops making sense.
+pub fn Cff.outline(c: Cff, d: [u8], glyph: u64, tf: svg.Transform, mut out: svg.PathBuf) {
+    let p = Pen { tf }
+    if !c.run(d, glyph, mut p, mut out) || p.numbers.len() < 4 || c.select != 0 { return }
+    // Four numbers left at the end put a letter together: where the accent goes, the letter and the accent.
+    let parts: [(f64, f64, f64); 2] = [(p.last(2), 0.0, 0.0), (p.last(1), p.last(4), p.last(3))]
+    for (code, x, y) in parts {
+        let .Some(g) = c.standard_glyph(d, std.num.clamp(code, 0.0, 255.0).to_u64()) else { continue }
+        // Those can't be put together themselves, so it goes no deeper.
+        let part = Pen { tf, x, y, left: p.left }
+        let _ = c.run(d, g, mut part, mut out)
+        p.left = part.left
+    }
+}
+
+/// Runs a glyph's charstring. False if it didn't come to its end.
+priv fn Cff.run(c: Cff, d: [u8], glyph: u64, mut p: Pen, mut out: svg.PathBuf) -> bool {
+    let own = c.own_of(d, glyph)
+    p.enter(c.glyphs.item(d, glyph))
+    let ended = false
+    let sound = true
+    while sound && !ended && p.left > 0 {
+        p.left -= 1
+        // One that stops without saying so goes back like any other.
+        let b = if p.next < p.end { p.byte(d) } else { 11 }
+        match b {
+            10 => sound = p.call(d, own)
+            29 => sound = p.call(d, c.shared)
+            11 => sound = p.back()
+            14 => ended = true
+            19 | 20 => {
+                // One bit for each hint. The last of them may come right before it, without an operator.
+                p.hint()
+                p.next += (p.hints + 7) / 8
+            }
+            12 => sound = p.draw(0x0C00 | p.byte(d), mut out)
+            _ => sound = if b == 28 || b >= 32 { p.number(d, b) } else { p.draw(b, mut out) }
+        }
+    }
+    p.close(mut out)
+    ended
+}
+
+/// What a charstring moves: where it is, in font units, and the numbers its next operator takes.
+priv struct Pen {
+    tf: svg.Transform
+    x: f64 = 0.0
+    y: f64 = 0.0
+    open: bool = false
+    numbers: Vec<f64> = []
+    hints: u64 = 0
+    /// Where what runs now goes on and where it ends, and the same for those that called it.
+    next: u64 = 0
+    end: u64 = 0
+    callers: Vec<(u64, u64)> = []
+    left: u64 = MAX_STEPS
+}
+
+priv fn Pen.enter(mut p: Pen, code: (u64, u64)) {
+    p.next = code.0
+    p.end = code.1
+}
+
+priv fn Pen.byte(mut p: Pen, d: [u8]) -> u64 {
+    p.next += 1
+    be(d, p.next - 1, 1)
+}
+
+/// Goes on with the subroutine in `x` that the last number means. False if that's too deep.
+priv fn Pen.call(mut p: Pen, d: [u8], x: Index) -> bool {
+    if p.callers.len() == MAX_CALLS || p.numbers.is_empty() { return false }
+    p.callers.push((p.next, p.end))
+    p.enter(x.subroutine(d, p.last(1)))
+    p.numbers.truncate(p.numbers.len() - 1)
+    true
+}
+
+/// Goes back to what called it. False if nothing did.
+priv fn Pen.back(mut p: Pen) -> bool {
+    let n = p.callers.len()
+    if n == 0 { return false }
+    p.enter(p.callers[n - 1])
+    p.callers.truncate(n - 1)
+    true
+}
+
+/// Takes the number that begins with byte `b`. False if there are too many.
+priv fn Pen.number(mut p: Pen, d: [u8], b: u64) -> bool {
+    if p.numbers.len() == MAX_NUMBERS { return false }
+    if b == 255 {
+        p.numbers.push(sbe16(d, p.next).to_f64() + be16(d, p.next + 2).to_f64() / 65536.0)
+        p.next += 4
+        return true
+    }
+    let (n, next) = whole_number(d, b, p.next)
+    p.numbers.push(n.to_f64())
+    p.next = next
+    true
+}
+
+/// Number `i`, and the one `n` from the end. Ones that aren't there are zero.
+priv fn Pen.at(p: Pen, i: u64) -> f64 { if i < p.numbers.len() { p.numbers[i] } else { 0.0 } }
+priv fn Pen.last(p: Pen, n: u64) -> f64 { if n <= p.numbers.len() { p.numbers[p.numbers.len() - n] } else { 0.0 } }
+
+/// Hints are only counted. The first number of the first operator can be the glyph's width, which makes them odd.
+priv fn Pen.hint(mut p: Pen) {
+    p.hints += p.numbers.len() / 2
+    p.numbers.clear()
+}
+
+/// Does what operator `op` asks. False if it's none that draws.
+priv fn Pen.draw(mut p: Pen, op: u64, mut out: svg.PathBuf) -> bool {
+    let n = p.numbers.len()
+    match op {
+        1 | 3 | 18 | 23 => p.hint()
+        // Moves take their numbers from the end, as a width can come before them.
+        4 => p.lift(0.0, p.last(1), mut out)
+        21 => p.lift(p.last(2), p.last(1), mut out)
+        22 => p.lift(p.last(1), 0.0, mut out)
+        5 => p.lines(0, n, mut out)
+        6 | 7 => for i in 0..n { if (i % 2 == 0) == (op == 6) { p.line(p.at(i), 0.0, mut out) } else { p.line(0.0, p.at(i), mut out) } }
+        8 => p.curves(0, n, mut out)
+        24 => {
+            let line = std.num.max(n, 2) - 2
+            p.curves(0, line, mut out)
+            p.lines(line, n, mut out)
+        }
+        25 => {
+            let curve = std.num.max(n, 6) - 6
+            p.lines(0, curve, mut out)
+            p.curves(curve, n, mut out)
+        }
+        26 | 27 => p.straight_curves(op == 27, mut out)
+        30 | 31 => p.turning_curves(op == 31, mut out)
+        0x0C22 | 0x0C23 | 0x0C24 | 0x0C25 => p.flex(op, mut out)
+        _ => return false
+    }
+    p.numbers.clear()
+    true
+}
+
+/// Moves by (`dx`, `dy`), and answers where that is in the picture.
+priv fn Pen.go(mut p: Pen, dx: f64, dy: f64) -> svg.Pt {
+    p.x = std.num.clamp(p.x + dx, -FAR, FAR)
+    p.y = std.num.clamp(p.y + dy, -FAR, FAR)
+    p.tf.apply(p.x, p.y)
+}
+
+priv fn Pen.close(mut p: Pen, mut out: svg.PathBuf) {
+    if p.open { out.close() }
+    p.open = false
+}
+
+/// Moves without drawing.
+priv fn Pen.lift(mut p: Pen, dx: f64, dy: f64, mut out: svg.PathBuf) {
+    p.close(mut out)
+    let _ = p.go(dx, dy)
+}
+
+/// Puts the pen down where it is, unless it is already.
+priv fn Pen.press(mut p: Pen, mut out: svg.PathBuf) {
+    if p.open { return }
+    let q = p.go(0.0, 0.0)
+    out.move_to(q.x, q.y)
+    p.open = true
+}
+
+priv fn Pen.line(mut p: Pen, dx: f64, dy: f64, mut out: svg.PathBuf) {
+    p.press(mut out)
+    let q = p.go(dx, dy)
+    out.line_to(q.x, q.y)
+}
+
+priv fn Pen.curve(mut p: Pen, a: (f64, f64), b: (f64, f64), c: (f64, f64), mut out: svg.PathBuf) {
+    p.press(mut out)
+    let q = p.go(a.0, a.1)
+    let r = p.go(b.0, b.1)
+    let s = p.go(c.0, c.1)
+    out.cubic_to(q.x, q.y, r.x, r.y, s.x, s.y)
+}
+
+/// Lines and curves from numbers `from` to `to`.
+priv fn Pen.lines(mut p: Pen, from: u64, to: u64, mut out: svg.PathBuf) {
+    for k in 0..(to - from) / 2 { p.line(p.at(from + k * 2), p.at(from + k * 2 + 1), mut out) }
+}
+priv fn Pen.curves(mut p: Pen, from: u64, to: u64, mut out: svg.PathBuf) {
+    for k in 0..(to - from) / 6 {
+        let i = from + k * 6
+        p.curve((p.at(i), p.at(i + 1)), (p.at(i + 2), p.at(i + 3)), (p.at(i + 4), p.at(i + 5)), mut out)
+    }
+}
+
+/// Curves that begin and end level (hhcurveto), or upright (vvcurveto). The first may begin otherwise.
+priv fn Pen.straight_curves(mut p: Pen, level: bool, mut out: svg.PathBuf) {
+    let from = p.numbers.len() % 2
+    let aside = if from == 1 { p.at(0) } else { 0.0 }
+    for k in 0..(p.numbers.len() - from) / 4 {
+        let i = from + k * 4
+        let b = (p.at(i + 1), p.at(i + 2))
+        if level { p.curve((p.at(i), aside), b, (p.at(i + 3), 0.0), mut out) } else { p.curve((aside, p.at(i)), b, (0.0, p.at(i + 3)), mut out) }
+        aside = 0.0
+    }
+}
+
+/// Curves that begin level and end upright, or the other way round, in turns (hvcurveto and vhcurveto). The last may end otherwise.
+priv fn Pen.turning_curves(mut p: Pen, first_level: bool, mut out: svg.PathBuf) {
+    let n = p.numbers.len()
+    let level = first_level
+    for k in 0..n / 4 {
+        let i = k * 4
+        let b = (p.at(i + 1), p.at(i + 2))
+        let aside = if n - i == 5 { p.at(i + 4) } else { 0.0 }
+        if level { p.curve((p.at(i), 0.0), b, (aside, p.at(i + 3)), mut out) } else { p.curve((0.0, p.at(i)), b, (p.at(i + 3), aside), mut out) }
+        level = !level
+    }
+}
+
+/// Two curves so shallow that they may be drawn as a line at small sizes. Here they're always curves.
+priv fn Pen.flex(mut p: Pen, op: u64, mut out: svg.PathBuf) {
+    let v: [f64; 11] = [p.at(0), p.at(1), p.at(2), p.at(3), p.at(4), p.at(5), p.at(6), p.at(7), p.at(8), p.at(9), p.at(10)]
+    match op {
+        // hflex: level at both ends and in the middle.
+        0x0C22 => {
+            p.curve((v[0], 0.0), (v[1], v[2]), (v[3], 0.0), mut out)
+            p.curve((v[4], 0.0), (v[5], -v[2]), (v[6], 0.0), mut out)
+        }
+        // hflex1: level in the middle, and it ends as high as it began.
+        0x0C24 => {
+            p.curve((v[0], v[1]), (v[2], v[3]), (v[4], 0.0), mut out)
+            p.curve((v[5], 0.0), (v[6], v[7]), (v[8], -(v[1] + v[3] + v[7])), mut out)
+        }
+        // flex1: it ends as high as it began if it's wider than high, or else as far across.
+        0x0C25 => {
+            let dx = v[0] + v[2] + v[4] + v[6] + v[8]
+            let dy = v[1] + v[3] + v[5] + v[7] + v[9]
+            p.curve((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), mut out)
+            p.curve((v[6], v[7]), (v[8], v[9]), if std.f64.abs(dx) > std.f64.abs(dy) { (v[10], -dy) } else { (-dx, v[10]) }, mut out)
+        }
+        // flex: written in full.
+        _ => p.curves(0, 12, mut out)
+    }
+}

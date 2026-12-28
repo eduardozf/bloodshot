@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## Unreleased
+
+- OpenType fonts with CFF outlines, as most `.otf` files have, can be used too: they're in the text tool's list and in the settings, and `BLOODSHOT_FONT` takes them.
+
 ## 0.4.0 – 2026-12-27
 
 - **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.

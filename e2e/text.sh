@@ -6,8 +6,9 @@ setxkbmap us -variant intl
 mkdir -p "$HOME/.config/bloodshot"
 echo 'close-after-copy = no' > "$HOME/.config/bloodshot/config"
 convert -size 800x500 xc:'#E9EDF1' "$HOME/wall.png"
-# One font to choose, unlike the one texts start in, whatever else is installed.
+# Two fonts to choose, unlike the one texts start in, whatever else is installed. The first has CFF outlines.
 OTHER=$(fc-list ':family=DejaVu Sans:style=Book' file | sed -n '1s/: *$//p'); mkdir "$HOME/fonts"; cp "$OTHER" "$HOME/fonts/" || bad "DejaVu Sans is missing"
+CFF=$(cd "$(dirname "$0")" && pwd)/fonts/name-keyed.otf; cp "$CFF" "$HOME/fonts/" || bad "the CFF font is missing"
 echo "<fontconfig><dir>$HOME/fonts</dir><cachedir>$HOME/font-cache</cachedir></fontconfig>" > "$HOME/fonts.conf"; export FONTCONFIG_FILE="$HOME/fonts.conf"
 conf() { sed -n "s/^$1 = //p" "$HOME/.config/bloodshot/config"; }
 is_conf() { [ "$(conf "$1")" = "$2" ]; }
@@ -94,6 +95,13 @@ click $((X+530)) $((Y+142)); sleep 0.3; click $((X+400)) $((Y+319)); wait_for is
 xdotool windowfocus "$S" key Escape; gone "Bloodshot settings"
 fresh "$HOME/fixed.png"; differ "$HOME/fixed.png" "$HOME/large.png" && differ "$HOME/fixed.png" "$HOME/plain.png" && ok "the size, too" || bad "the size from the settings isn't used"
 xdotool key Escape 9; wait_for is_conf last-text-size 46 && fresh "$HOME/fixed-2.png" && same_picture "$HOME/fixed.png" "$HOME/fixed-2.png" && ok "a choice in the editor doesn't change them" || bad "settings: $(conf text-size), $(conf last-text-size)"
+
+# A font with CFF outlines, from the list and as the one texts start in. Both must draw the same.
+click $((cx-42)) $strip; sleep 0.4; snap text-9-cff; click $((cx-42)) $((last-28)); wait_for is_conf last-text-font "Bloodshot Check" && ok "a font with CFF outlines is in the list" || bad "CFF font: $(conf last-text-font)"
+again "$HOME/cff.png"; got=$(convert "$HOME/cff.png" -resize 400% png:- | tesseract - - --psm 11 2>/dev/null | tr -d '[:space:]')
+[ "$got" = Font ] && differ "$HOME/cff.png" "$HOME/fixed.png" && ok "and its letters can be read" || bad "CFF letters: $got"
+INTER=$BLOODSHOT_FONT; export BLOODSHOT_FONT="$CFF"; fresh "$HOME/own.png"; snap text-10-cff; export BLOODSHOT_FONT="$INTER"
+same_picture "$HOME/cff.png" "$HOME/own.png" && ok "BLOODSHOT_FONT takes it, too" || bad "BLOODSHOT_FONT with CFF outlines"
 kill -0 $APP 2>/dev/null && ok "it's still running" || bad "crashed"
 "$BIN" quit
 exit $FAILS
