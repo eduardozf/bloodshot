@@ -1,5 +1,5 @@
 """Drives Bloodshot in a hidden GNOME session with real key presses and pointer moves."""
-import glob, os, shutil, subprocess, sys, time
+import glob, os, select, shutil, subprocess, sys, time
 import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib
@@ -72,17 +72,19 @@ print("display", os.environ["DISPLAY"], flush=True)
 # What GNOME hands its frames to. Without it, every picture comes from the portal, and Bloodshot
 # doesn't say so. So the checks only begin once a frame has come through.
 helper = os.path.join(os.path.dirname(os.path.realpath(BIN)), "bloodshot-frame")
-def framed():
+def framed(by):
+    """Whether the helper hands over a frame before then. One that says nothing mustn't hold this up."""
     if not os.path.exists(helper): return False
     p = subprocess.Popen([helper, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         p.stdin.write(b"0 0 64 64\n0 0 0 64 64 0 0 0 0\n"); p.stdin.flush()
-        return p.stdout.read(1) == b"\1"
+        return bool(select.select([p.stdout], [], [], max(0, by - time.monotonic()))[0]) and p.stdout.read(1) == b"\1"
     except BrokenPipeError: return False  # it has given up already
     finally: p.kill(); p.wait()
 if not os.environ.get("NO_FRAMES"):
     start(["sh", os.path.join(here, "video.sh")], "video.log")
-    if not until(framed, 15):
+    by = time.monotonic() + 15
+    if not until(lambda: framed(by), 15):
         print(f"no frames from GNOME through {helper}\n" + open(f"{T}/video.log").read()[-3000:])
         for p in reversed(kids): p.terminate()
         sys.exit(2)
