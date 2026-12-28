@@ -801,6 +801,8 @@ pub fn Editor.is_typing(e: Editor) -> bool { e.typing != 0 }
 pub fn Editor.add_overlay(mut e: Editor, move im: svg.Canvas) {
     let w = im.width.to_f64()
     let h = im.height.to_f64()
+    // One can be dropped while a text is typed. From then on, keys are for the picture.
+    e.finish_typing()
     e.doc.checkpoint()
     let value = e.doc.store(move im)
     let r = e.doc.now.crop

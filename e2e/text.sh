@@ -64,6 +64,12 @@ xdotool key ctrl+shift+r; sleep 0.3; copy "$HOME/merged.png"; convert -size 80x8
 xclip -selection clipboard -t image/png -i "$HOME/red.png"; xdotool key ctrl+v; sleep 0.4; xdotool key Escape; copy "$HOME/pasted.png"
 ! same_picture "$HOME/merged.png" "$HOME/pasted.png" && ok "a picture can be pasted after merging" || bad "pasting after merging"
 
+# A picture dropped while typing is what the next keys are for.
+xdotool key t; click $((cx-200)) $((cy+100)); xdotool type 'gamma delta'; xdotool key ctrl+shift+Left; copy "$HOME/typed.png"
+convert -size 60x40 xc:'#00AA00' "$HOME/drop.png"; [ "$(timeout 10 python3 "$(dirname "$0")/dnd.py" source "$HOME/drop.png" "$W")" = accepted ] || bad "drop while typing"
+sleep 0.3; xdotool windowfocus "$W"; copy "$HOME/dropped.png"; xdotool key Delete; copy "$HOME/left.png"
+! same_picture "$HOME/typed.png" "$HOME/dropped.png" && same_picture "$HOME/typed.png" "$HOME/left.png" && ok "Delete after a drop takes the picture, not the text" || bad "dropping while typing"
+
 # The font and its size. Their controls lie in the strip over the tools, and the lists open upwards.
 # Every picture has the same text at the same place, so only its font and size can make it differ.
 fresh() { "$BIN" quit; gone Bloodshot; start; xdotool key t; click $((cx-200)) $((cy-100)); xdotool type Font; copy "$1"; }
