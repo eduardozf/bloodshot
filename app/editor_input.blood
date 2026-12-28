@@ -173,9 +173,9 @@ priv fn Editor.press_canvas(mut e: Editor, mods: u32, f: shot.Font, cfg: Config)
 priv fn Editor.point_cursor(mut e: Editor, f: shot.Font, ix: f64, iy: f64, slop: f64, twice: bool, extend: bool) -> bool {
     let .Some(i) = e.doc.index_of(e.typing) else { return false }
     if !(e.doc.now.objects[i].part_at(f, ix, iy, slop) is .Some(.All | .Body)) { return false }
-    let at = e.doc.now.objects[i].text_index(f, ix, iy)
-    if twice && !extend { e.cursor = shot.word_at(e.doc.now.objects[i].text, at) }
+    if twice && !extend { e.cursor = e.doc.now.objects[i].word_under(f, ix, iy) }
     else {
+        let at = e.doc.now.objects[i].text_index(f, ix, iy)
         e.cursor = shot.Cursor { at, from: if extend { e.cursor.from } else { at } }
         e.drag = .Mark
     }

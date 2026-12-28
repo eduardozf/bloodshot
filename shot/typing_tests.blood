@@ -53,3 +53,12 @@ test "a click finds the place whose cursor is drawn there" {
     assert o.text_index(f, -50.0, -50.0) == 0 && o.text_index(f, 900.0, 900.0) == 11
     assert o.marked(f, Cursor { at: 11, from: 3 }).len() == 3 && o.marked(f, Cursor.to(3)).is_empty()
 }
+
+test "a double click takes the word under it, on either half of a letter" {
+    let f = even_letters()
+    let o = labelled("m test")
+    let (x, y) = o.text_spot(f, 0)
+    let (next, _) = o.text_spot(f, 1)
+    for part in [0.1f64, 0.9] { assert o.word_under(f, x + (next - x) * part, y + 3.0).range() == (0, 1) }
+    assert o.word_under(f, 900.0, y + 3.0).range() == (2, 6)
+}

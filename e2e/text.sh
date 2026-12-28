@@ -3,9 +3,12 @@
 # read back through the clipboard.
 N=34; . "$(dirname "$0")/desktop.sh"
 setxkbmap us -variant intl
-mkdir -p "$HOME/.config/bloodshot" "$HOME/.local/share/fonts"; cp "$BLOODSHOT_FONT" "$HOME/.local/share/fonts/"
+mkdir -p "$HOME/.config/bloodshot"
 echo 'close-after-copy = no' > "$HOME/.config/bloodshot/config"
 convert -size 800x500 xc:'#E9EDF1' "$HOME/wall.png"
+# One font to choose, unlike the one texts start in, whatever else is installed.
+OTHER=$(fc-list ':family=DejaVu Sans:style=Book' file | sed -n '1s/: *$//p'); mkdir "$HOME/fonts"; cp "$OTHER" "$HOME/fonts/" || bad "DejaVu Sans is missing"
+echo "<fontconfig><dir>$HOME/fonts</dir><cachedir>$HOME/font-cache</cachedir></fontconfig>" > "$HOME/fonts.conf"; export FONTCONFIG_FILE="$HOME/fonts.conf"
 conf() { sed -n "s/^$1 = //p" "$HOME/.config/bloodshot/config"; }
 is_conf() { [ "$(conf "$1")" = "$2" ]; }
 holds() { [ "$(timeout 2 xclip -selection clipboard -o 2>/dev/null)" = "$1" ]; }
@@ -71,7 +74,7 @@ click $((cx+42)) $strip; sleep 0.2; snap text-4-sizes; click $((cx+42)) $last
 wait_for is_conf last-text-size 60 && ok "a size from the list is remembered" || bad "size: $(conf last-text-size)"
 again "$HOME/large.png"; differ "$HOME/plain.png" "$HOME/large.png" && ok "and the next text has it" || bad "size not used"
 click $((cx-42)) $strip; sleep 0.4; snap text-5-fonts; click $((cx-42)) $last; sleep 0.4
-FONT=$(conf last-text-font); [ -n "$FONT" ] && [ "$FONT" != Default ] && ok "a font is remembered, $FONT" || bad "font: $FONT"
+FONT=$(conf last-text-font); [ "$FONT" = "DejaVu Sans" ] && ok "a font is remembered, $FONT" || bad "font: $FONT"
 again "$HOME/chosen.png"; snap text-6-chosen; differ "$HOME/large.png" "$HOME/chosen.png" && ok "and the next text has it" || bad "font not used"
 fresh "$HOME/again.png"; same_picture "$HOME/chosen.png" "$HOME/again.png" && ok "the next start begins with both" || bad "font or size forgotten"
 

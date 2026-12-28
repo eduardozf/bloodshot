@@ -83,7 +83,13 @@ pub fn Object.text_spot(o: Object, f: Font, i: u64) -> (f64, f64) {
 }
 
 /// The place in the text nearest to a point.
-pub fn Object.text_index(o: Object, f: Font, x: f64, y: f64) -> u64 {
+pub fn Object.text_index(o: Object, f: Font, x: f64, y: f64) -> u64 { o.place_at(f, x, y, 0.5) }
+
+/// The word under a point, selected.
+pub fn Object.word_under(o: Object, f: Font, x: f64, y: f64) -> Cursor { word_at(o.text, o.place_at(f, x, y, 1.0)) }
+
+/// The place in the text for a point, where `share` is as in `line_index`.
+priv fn Object.place_at(o: Object, f: Font, x: f64, y: f64, share: f64) -> u64 {
     let size = o.text_size()
     let b = o.text_box(f)
     let line = std.f64.floor((y - b.y - o.text_pad() / 2.0) / (size * 1.25))
@@ -92,18 +98,19 @@ pub fn Object.text_index(o: Object, f: Font, x: f64, y: f64) -> u64 {
         i = line_end(o.text, i) + 1
         line -= 1.0
     }
-    o.line_index(f, i, x - b.x - o.text_pad())
+    o.line_index(f, i, x - b.x - o.text_pad(), share)
 }
 
-/// The place in the line that begins at `from` nearest to `x`, counted from its first letter.
-priv fn Object.line_index(o: Object, f: Font, from: u64, x: f64) -> u64 {
+/// The place in the line that begins at `from` for an `x` counted from its first letter. A letter
+/// is passed once `share` of it is, so half of it gives the nearest place and all of it the letter itself.
+priv fn Object.line_index(o: Object, f: Font, from: u64, x: f64, share: f64) -> u64 {
     let end = line_end(o.text, from)
     let i = from
     let pen = 0.0
     while i < end {
         let next = after(o.text, i)
         let w = f.face(o.style.font).width(o.text[i..next], o.text_size())
-        if x < pen + w / 2.0 { return i }
+        if x < pen + w * share { return i }
         pen += w
         i = next
     }
@@ -135,8 +142,8 @@ priv fn Object.step_line(o: Object, f: Font, c: Cursor, up: bool, extend: bool) 
     let from = line_start(o.text, c.at)
     let end = line_end(o.text, c.at)
     let x = c.goal ?? f.face(o.style.font).width(o.text[from..c.at], o.text_size())
-    let at = if up { if from == 0 { 0 } else { o.line_index(f, line_start(o.text, from - 1), x) } }
-        else { if end == o.text.len() { end } else { o.line_index(f, end + 1, x) } }
+    let at = if up { if from == 0 { 0 } else { o.line_index(f, line_start(o.text, from - 1), x, 0.5) } }
+        else { if end == o.text.len() { end } else { o.line_index(f, end + 1, x, 0.5) } }
     Cursor { at, from: if extend { c.from } else { at }, goal: .Some(x) }
 }
 

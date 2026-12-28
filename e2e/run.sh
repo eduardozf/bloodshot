@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the end-to-end checks side by side, each on its own virtual display. Needs Xvfb, xauth, openbox,
-# xdotool, setxkbmap, xclip, ImageMagick, xterm, tesseract, zbar-tools, qrencode, picom, stalonetray, sway,
+# xdotool, setxkbmap, xclip, ImageMagick, xterm, DejaVu Sans, tesseract, zbar-tools, qrencode, picom, stalonetray, sway,
 # grim, foot, python3-xlib, python3-dbus, python3-gi
 # and gnome-keyring. Usage: BIN=/path/to/bloodshot e2e/run.sh
 here=$(cd "$(dirname "$0")" && pwd); logs=$(mktemp -d); export BIN="${BIN:-$here/../build/bloodshot}" OUT="${OUT:-/tmp/bs-out}"
