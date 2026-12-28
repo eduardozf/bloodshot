@@ -2,8 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
-## Unreleased
+## 0.4.0 – 2026-12-27
 
+- **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.
 - Accents typed with a dead key go to their letter: ´ and e make é. The Compose key and input methods such as IBus work too, in the editor and in the settings.
 - The text tool has lists for the font and the size of a text, and the next text begins with what you chose last. Under **Text** in the settings you can choose a font and size that every capture begins with instead.
 - While you type a text, the arrow keys, Home and End move through it. Select with Shift or by dragging, or double-click a word. Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V work on the selected text. To move the text itself, press Esc first.

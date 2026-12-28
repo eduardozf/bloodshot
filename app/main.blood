@@ -1,6 +1,6 @@
 namespace bloodshot
 
-pub const VERSION: str = "0.3.2"
+pub const VERSION: str = "0.4.0"
 
 priv const HELP: str = "Bloodshot takes, marks up and shares screenshots.
 
