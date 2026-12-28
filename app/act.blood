@@ -17,6 +17,9 @@ pub enum Act {
     NextFill, NextHead, NextBlur, Sketch, Cap, Back, Tail, Reroll
     Measure { vertical: bool }
     ShowBackdrop
+    ShowFonts, ShowTextSizes
+    /// A row of the list that's open.
+    Choose(u64)
     Backdrop(shot.Backdrop)
     ShowSize
     Scale(u8)
@@ -81,7 +84,7 @@ pub fn Quick.key(q: Quick) -> str {
 @derive(Copy, Eq, Show)
 pub enum Flag { AutoCopy, AutoSave, KeepThumb, Downscale, JoinLines, Notify, LegacyArea, ScrollUp, OnTop, HideTray, CloseOnCopy, Guides, Sound, Freeze, Updates }
 @derive(Copy, Eq, Show)
-pub enum Choice { AfterArea, EscDoes, Format, WindowShadow }
+pub enum Choice { AfterArea, EscDoes, Format, WindowShadow, TextFont, TextSize }
 @derive(Copy, Eq, Show)
 pub enum Setting { Folder, Template, OcrLanguage, Endpoint, Region, Bucket, AccessKey, SecretKey, PublicUrl }
 

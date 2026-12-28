@@ -208,6 +208,70 @@ pub fn Ui.button(mut u: Ui, f: shot.Font, label: str, x: f64, y: f64, h: f64, ac
     r.right()
 }
 
+/// How wide `select` makes a control.
+pub fn select_width(f: shot.Font, label: str) -> f64 { std.f64.ceil(f.width(label, 13.0)) + 38.0 }
+
+/// A control that shows what's chosen and opens the list of what else there is.
+pub fn Ui.select(mut u: Ui, f: shot.Font, label: str, r: shot.Rect, act: Act, open: bool, tip: str) {
+    let hot = u.over(r)
+    u.p.rect(r, 7.0, if hot || open { LIFT } else { PANEL })
+    u.p.border(r, 7.0, 1.0, if open { ACCENT } else { LINE })
+    let y = r.y + r.h / 2.0
+    let _ = u.text(f, label, 13.0, r.x + 11.0, y + 4.5, TEXT)
+    u.p.line(r.right() - 19.0, y - 2.0, r.right() - 15.0, y + 2.0, 1.5, MUTED)
+    u.p.line(r.right() - 15.0, y + 2.0, r.right() - 11.0, y - 2.0, 1.5, MUTED)
+    if hot && !open && !tip.is_empty() { u.tip = tip.clone(); u.tip_at = r }
+    u.hits.push(Hit { r, act })
+}
+
+priv const ITEM: f64 = 28.0
+priv const ITEMS_SHOWN: u64 = 10
+
+/// An open list of choices, of which some may have to be scrolled to.
+pub struct List {
+    pub items: Vec<str>
+    /// The one chosen now, or a number past the end.
+    priv on: u64
+    priv top: u64
+}
+
+pub fn List.new(move items: Vec<str>, on: str) -> List {
+    let at = items.len()
+    for i in 0..items.len() { if items[i] == on { at = i } }
+    let l = List { items: move items, on: at, top: 0 }
+    if at < l.items.len() { l.top = std.num.min(std.num.max(at, 4) - 4, l.last_top(ITEMS_SHOWN)) }
+    move l
+}
+
+priv fn List.last_top(l: List, shown: u64) -> u64 { std.num.max(l.items.len(), shown) - shown }
+
+pub fn List.scroll(mut l: List, up: bool) {
+    l.top = if up { std.num.max(l.top, 3) - 3 } else { l.top + 3 }
+}
+
+/// Draws it `w` wide with a corner at (`x`, `y`): the lower left one if it goes `up`. It gets no
+/// taller than `room`. Its rows ask for `Act.Choose`.
+pub fn List.draw(mut l: List, mut u: Ui, f: shot.Font, x: f64, y: f64, w: f64, room: f64, up: bool) {
+    let shown = std.num.clamp(std.f64.max((room - 8.0) / ITEM, 1.0).to_u64(), 1, std.num.max(std.num.min(l.items.len(), ITEMS_SHOWN), 1))
+    l.top = std.num.min(l.top, l.last_top(shown))
+    let h = shown.to_f64() * ITEM + 8.0
+    let all = shot.Rect { x, y: if up { y - h } else { y }, w, h }
+    u.panel(all, 9.0)
+    let more = l.items.len() > shown
+    for k in 0..std.num.min(shown, l.items.len()) {
+        let i = l.top + k
+        let r = shot.Rect { x: x + 4.0, y: all.y + 4.0 + k.to_f64() * ITEM, w: w - (if more { 14.0 } else { 8.0 }), h: ITEM }
+        if i == l.on { u.p.rect(r, 6.0, ACCENT) } else if u.over(r) { u.p.rect(r, 6.0, LIFT) }
+        let _ = u.text(f, fit_text(f, l.items[i], 13.0, r.w - 16.0), 13.0, r.x + 8.0, r.y + 18.5, TEXT)
+        u.hits.push(Hit { r, act: .Choose(i) })
+    }
+    if more {
+        let n = l.items.len().to_f64()
+        let track = h - 12.0
+        u.p.rect(shot.Rect { x: all.right() - 8.0, y: all.y + 6.0 + track * l.top.to_f64() / n, w: 4.0, h: track * shown.to_f64() / n }, 2.0, MUTED)
+    }
+}
+
 pub fn Ui.toggle(mut u: Ui, x: f64, y: f64, on: bool, act: Act) {
     let r = shot.Rect { x, y, w: 38.0, h: 22.0 }
     u.p.rect(r, 11.0, if on { ACCENT } else { LINE })

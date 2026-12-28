@@ -34,6 +34,8 @@ priv enum Drag {
     Edge { side: u8, moved: bool }
     /// The selection as a whole, held at a point in it.
     Carry { x: f64, y: f64, moved: bool }
+    /// Selecting part of the text being typed.
+    Mark
     /// A slider that begins at `x` and is `w` long.
     Slide { knob: Knob, x: f64, w: f64 }
     Zoom { x: f64, y: f64 }
@@ -47,7 +49,7 @@ priv enum Drag {
 priv enum Probe { Off, Measure { vertical: bool }, Guide { vertical: bool } }
 
 @derive(Copy, Eq)
-priv enum Popover { Closed, Size, Backdrop }
+priv enum Popover { Closed, Size, Backdrop, Fonts, TextSizes }
 
 /// The drawn picture, and where and how large it was.
 priv struct View { ox: f64, oy: f64, zoom: f64, canvas: svg.Canvas }
@@ -87,6 +89,10 @@ pub struct Editor {
     priv upright: bool
     priv popover: Popover
     priv typing: u64
+    priv cursor: shot.Cursor
+    /// What an open popover offers for texts, and the control it belongs to.
+    priv list: List
+    priv list_at: shot.Rect
     priv styles: Vec<shot.Style>
     priv held: Option<shot.Object>
     priv mx: f64
@@ -96,6 +102,8 @@ pub struct Editor {
     priv shift: bool
     priv hits: Vec<Hit>
     priv last_click: u64
+    priv last_x: f64
+    priv last_y: f64
     priv number: str
 }
 
@@ -123,8 +131,8 @@ pub fn Editor.open(c: Conn, move doc: shot.Doc, cfg: Config, styles: Vec<shot.St
     Editor {
         win: move win, doc: move doc, tool: .None, sel: .None, picked: 0, clip: "", say: ""
         flat: svg.Canvas { width: 0, height: 0, pixels: [] }, view: [], under: [], tools: [], shown: [], bar_dirty: false, backing: [], frame: shot.Rect {}, stale: true
-        zoom: 1.0, ox: 0.0, oy: 0.0, fitted: true, drag: .Idle, probe: .Off, upright: false, popover: .Closed, typing: 0
-        styles: styles.clone(), held: .None, mx: -1.0, my: -1.0, space: false, zed: false, shift: false, hits: [], last_click: 0, number: ""
+        zoom: 1.0, ox: 0.0, oy: 0.0, fitted: true, drag: .Idle, probe: .Off, upright: false, popover: .Closed, typing: 0, cursor: shot.Cursor {}, list: List.new([], ""), list_at: shot.Rect {}
+        styles: styles.clone(), held: .None, mx: -1.0, my: -1.0, space: false, zed: false, shift: false, hits: [], last_click: 0, last_x: 0.0, last_y: 0.0, number: ""
     }
 }
 
@@ -237,6 +245,13 @@ pub fn Editor.style(e: Editor) -> shot.Style {
     shot.Style {}
 }
 
+/// How the next text looks at first.
+pub fn Editor.next_text(e: Editor) -> shot.Style { e.styles[kind_index(.Text)] }
+pub fn Editor.set_next_text(mut e: Editor, s: shot.Style) {
+    e.styles[kind_index(.Text)] = s
+    e.win.dirty = true
+}
+
 /// Changes the picked object's style, and remembers it for the next object of that kind.
 pub fn Editor.restyle(mut e: Editor, s: shot.Style) {
     let .Some(k) = e.focus() else { return }
@@ -288,12 +303,16 @@ pub fn Editor.draw(mut e: Editor, c: Conn, f: shot.Font, cfg: Config) needs { Xl
     e.draw_bar(mut u, f, cfg)
     e.draw_tools(mut u, f, cfg)
     if e.popover is .Size { e.draw_size(mut u, f) }
+    if e.lists() { e.list.draw(mut u, f, e.list_at.x, e.list_at.y - 8.0, std.f64.max(e.list_at.w, if e.popover is .Fonts { 230.0 } else { 0.0 }), e.list_at.y - BAR - 16.0, true) }
     if e.drag is .Idle { u.finish_tip(f) }
     e.hits = std.mem.take(mut u.hits)
     c.present_changes(e.win, u.p.into_canvas(), mut e.shown)
     e.win.dirty = false
     e.bar_dirty = false
 }
+
+/// Whether a list to choose from for a text is open.
+pub fn Editor.lists(e: Editor) -> bool { e.popover is .Fonts | .TextSizes && e.focus() == Option.Some(shot.Kind.Text) }
 
 priv const TOOLS: u64 = 140
 
@@ -466,6 +485,7 @@ pub fn Editor.pointer(e: Editor, f: shot.Font) -> u32 {
         .Slide { .. } => return HAND
         .Pan { .. } | .Move { .. } | .Carry { .. } => return MOVE
         .Handle { id } => return handle_shape(id)
+        .Mark => return BEAM
         .Edge { side, .. } => return side_shape(side)
         _ => return CROSS_HAIR
     }
@@ -490,15 +510,11 @@ priv fn handle_shape(id: u8) -> u32 { match id % 20 { 0 => 134, 1 => 14, 2 => 13
 
 priv fn Editor.draw_caret(e: Editor, mut u: Ui, f: shot.Font, i: u64) {
     let size = e.doc.now.objects[i].text_size()
-    let b = e.doc.now.objects[i].text_box(f)
-    let pad = if e.doc.now.objects[i].style.back { size * 0.45 } else { 0.0 }
-    let lines = e.doc.now.objects[i].text.split("\n")
-    let n = lines.len()
-    let x = b.x + pad + f.width(lines[n - 1], size)
-    let y = b.y + pad / 2.0 + size * 1.25 * (n - 1).to_f64()
+    let (x, y) = e.doc.now.objects[i].text_spot(f, e.cursor.at)
     let (x0, y0) = e.scr(x + 1.0, y + size * 0.1)
     let (_, y1) = e.scr(x, y + size * 1.2)
     let ink = if e.doc.now.objects[i].style.back { shot.ink_on(e.doc.now.objects[i].style.color) } else { ACCENT }
+    for r in e.doc.now.objects[i].marked(f, e.cursor) { u.p.rect(e.sel_on_screen(r), 2.0, ink.with_alpha(0.35)) }
     u.p.line(x0, y0, x0, y1, 2.0, ink)
 }
 
@@ -626,8 +642,11 @@ priv fn Editor.draw_strip(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
     let s = e.style()
     let paints = !(k is .Blur | .Erase | .Spotlight | .Overlay)
     let extras = style_options(k, s)
-    let sized = !(k is .Erase | .Guide | .Ruler | .Overlay)
+    let sized = !(k is .Erase | .Guide | .Ruler | .Overlay | .Text)
+    let font = fit_text(f, face_name(f, s.font), 13.0, 120.0)
+    let pixels = "${std.f64.round(shot.text_pixels(s.size)).to_u64()} px"
     let w = 16.0 + (if paints { 200.0 } else { 0.0 }) + (if sized { 122.0 } else { 0.0 }) + (if k is .Ruler { 68.0 + 146.0 + std.f64.ceil(f.width("Threshold", 12.0)) } else { 0.0 })
+    if k is .Text { w += select_width(f, font) + select_width(f, pixels) + 14.0 }
     for x in extras { w += std.f64.ceil(f.width(x.0, 13.0)) + 24.0 }
     if e.picked != 0 { w += 34.0 }
     if w < 40.0 { return }
@@ -637,6 +656,14 @@ priv fn Editor.draw_strip(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
     if paints { cx = swatches(mut u, cx, y + 2.0, s.color) }
     if sized {
         if k is .Spotlight { cx = level(mut u, f, "", cx, y + 2.0, .Shade, e.doc.now.shade) } else { cx = level(mut u, f, "", cx, y + 2.0, .Size, s.size) }
+    }
+    if k is .Text {
+        let r = shot.Rect { x: cx, y: y + 2.0, w: select_width(f, font), h: 30.0 }
+        let q = shot.Rect { x: r.right() + 6.0, y: r.y, w: select_width(f, pixels), h: 30.0 }
+        u.select(f, font, r, .ShowFonts, e.popover is .Fonts, "Font")
+        u.select(f, pixels, q, .ShowTextSizes, e.popover is .TextSizes, "Size  1 to 9")
+        e.list_at = if e.popover is .Fonts { r } else { q }
+        cx = q.right() + 8.0
     }
     if k is .Ruler {
         u.icon_button(.Upright, shot.Rect { x: cx, y: y + 2.0, w: 30.0, h: 30.0 }, .Measure { vertical: true }, e.upright, "Measure down  1")
@@ -648,6 +675,9 @@ priv fn Editor.draw_strip(mut e: Editor, mut u: Ui, f: shot.Font, cfg: Config) {
     for q in extras { cx = u.button(f, q.0, cx, y + 2.0, 30.0, q.1, q.2, "") + 4.0 }
     if e.picked != 0 { u.icon_button(.Close, shot.Rect { x: cx, y: y + 2.0, w: 30.0, h: 30.0 }, .Delete, false, "Delete") }
 }
+
+/// What a font for texts is called in the list of them.
+priv fn face_name(f: shot.Font, n: u64) -> str { if n == 0 { STANDARD } else { f.face(n).name.clone() } }
 
 priv fn Editor.draw_backdrops(e: Editor, mut u: Ui, f: shot.Font, y: f64) {
     let full = e.win.w.to_f64()

@@ -158,6 +158,8 @@ cd bloodshot
 | Ctrl+C | Copy the edited picture |
 | Ctrl+Shift+C | Copy just the selected annotation, to paste it in the editor with Ctrl+V. With none selected, or a blur or eraser mark, copy the picture. |
 | Ctrl+V | Paste that annotation, or the picture on the clipboard |
+| Arrow keys, Home, End while typing | Move through the text, and select with Shift |
+| Ctrl+A, Ctrl+C, Ctrl+X while typing | Select all of the text, copy or cut what's selected |
 | Ctrl+S | Save |
 | Ctrl+O | Read text or a QR code from the selection or the edited picture |
 | Ctrl+Shift+S | Save the current picture as a new file |

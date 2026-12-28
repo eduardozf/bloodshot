@@ -16,6 +16,10 @@ pub struct Font {
     pub upem: f64
     pub ascent: f64
     pub descent: f64
+    /// What it's called, unless it's the one Bloodshot starts with.
+    pub name: str = ""
+    /// Other fonts that texts are set in. They only ever get more, so a number in a `Style` keeps its meaning.
+    pub faces: Vec<Font> = []
 }
 
 @derive(Copy, Eq, Show)
@@ -70,6 +74,15 @@ pub fn Font.parse(move data: Vec<u8>) -> Font fails { FontError } {
     let ascent = sbe16(d, hhea + 4).to_f64()
     let descent = -sbe16(d, hhea + 6).to_f64()
     Font { data: move data, glyf, loca, hmtx, cmap: best, cmap_format: best_format, long_loca, glyphs, h_metrics, upem: upem.to_f64(), ascent, descent }
+}
+
+/// The font a `Style` names by number. 0 is this one.
+pub fn Font.face(f: Font, n: u64) -> view Font from { f } { if n > 0 && n <= f.faces.len() { f.faces[n - 1] } else { f } }
+
+/// Adds a font for texts, and answers its number.
+pub fn Font.add_face(mut f: Font, move other: Font) -> u64 {
+    f.faces.push(move other)
+    f.faces.len()
 }
 
 pub fn Font.glyph(f: Font, cp: u32) -> u64 {

@@ -1,6 +1,8 @@
 namespace bloodshot
 
-priv const PAGES: [str; 5] = ["General", "Capture", "Saving", "Shortcuts", "Upload"]
+priv const PAGES: [str; 6] = ["General", "Capture", "Saving", "Shortcuts", "Upload", "Text"]
+/// The choice that leaves it to the editor what texts begin as.
+pub const LAST_USED: str = "Last used"
 
 /// The preferences window. Changes apply as they are made; there is nothing to confirm.
 pub struct Settings {
@@ -9,6 +11,10 @@ pub struct Settings {
     pub field: Option<Setting>
     /// Which shortcut is waiting for its keys.
     pub recording: Option<u8>
+    /// The list that's open, for which choice, and the top of it.
+    priv list: Option<Choice>
+    priv rows: List
+    priv list_y: f64
     priv hits: Vec<Hit>
     priv mx: f64
     priv my: f64
@@ -18,7 +24,7 @@ pub fn Settings.open(c: Conn, page: u8) -> Settings needs { Xlib, std.Unsafe } {
     let m = c.monitor()
     let win = c.window("Bloodshot settings", .Dialog, m.x + (m.w - 600) / 2, m.y + (m.h - 600) / 2, 600, 600, false)
     c.show(win)
-    Settings { win: move win, page, field: .None, recording: .None, hits: [], mx: -1.0, my: -1.0 }
+    Settings { win: move win, page, field: .None, recording: .None, list: .None, rows: List.new([], ""), list_y: 0.0, hits: [], mx: -1.0, my: -1.0 }
 }
 
 priv fn heading(mut u: Ui, f: shot.Font, y: f64, label: str, note: str) {
@@ -34,14 +40,8 @@ priv fn switch_row(mut u: Ui, f: shot.Font, cfg: Config, mut y: f64, flag: Flag,
 
 priv fn choice_row(mut u: Ui, f: shot.Font, mut y: f64, which: Choice, label: str, value: str) {
     heading(mut u, f, y, label, "")
-    let w = f.width(value, 13.0) + 44.0
-    let r = shot.Rect { x: 568.0 - w, y: y - 15.0, w, h: 30.0 }
-    u.p.rect(r, 7.0, if u.over(r) { LIFT } else { PANEL })
-    u.p.border(r, 7.0, 1.0, LINE)
-    let _ = u.text(f, value, 13.0, r.x + 12.0, y + 4.5, TEXT)
-    u.p.line(r.right() - 20.0, y - 2.0, r.right() - 16.0, y + 2.0, 1.5, MUTED)
-    u.p.line(r.right() - 16.0, y + 2.0, r.right() - 12.0, y - 2.0, 1.5, MUTED)
-    u.hits.push(Hit { r, act: .Cycle(which) })
+    let w = select_width(f, value)
+    u.select(f, value, shot.Rect { x: 568.0 - w, y: y - 15.0, w, h: 30.0 }, .Cycle(which), false, "")
     y += 44.0
 }
 
@@ -86,7 +86,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
     u.p.clear(INK)
     u.mark(24.0, 15.0, 34.0, ACCENT, ACCENT)
     let x = 70.0
-    for i in 0..5u8 { x = u.button(f, PAGES[i.to_u64()], x, 16.0, 32.0, .Page(i), s.page == i, "") + 6.0 }
+    for i in 0..6u8 { x = u.button(f, PAGES[i.to_u64()], x, 16.0, 32.0, .Page(i), s.page == i, "") + 6.0 }
     u.p.rect(shot.Rect { x: 0.0, y: 63.0, w: s.win.w.to_f64(), h: 1.0 }, 0.0, ACCENT)
     u.drips(0.0, 63.5, [(41.0, 19.0, 6.0), (54.0, 9.0, 4.5), (22.0, 11.0, 5.0)], ACCENT)
     let y = 98.0
@@ -128,8 +128,10 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             switch_row(mut u, f, cfg, mut y, .Downscale, "Save at half size", "For screens that draw everything twice as large.")
         }
         3 => s.draw_shortcuts(mut u, f, cfg, y)
-        _ => s.draw_uploads(mut u, f, cfg, links, y)
+        4 => s.draw_uploads(mut u, f, cfg, links, y)
+        _ => s.draw_text(mut u, f, cfg, y)
     }
+    if s.list.is_some() { s.rows.draw(mut u, f, 328.0, s.list_y, 240.0, s.win.h.to_f64() - s.list_y - 12.0, false) }
     u.finish_tip(f)
     s.hits = std.mem.take(mut u.hits)
     c.present(s.win, u.p.canvas)
@@ -150,6 +152,34 @@ priv fn Settings.draw_shortcuts(s: Settings, mut u: Ui, f: shot.Font, cfg: Confi
         y += 37.0
     }
     let _ = u.text(f, if on_wayland() { "On Wayland, set shortcuts in your desktop's keyboard settings instead." } else { "Backspace clears a shortcut. Esc keeps the old one." }, 11.5, 32.0, y + 6.0, MUTED)
+}
+
+priv fn Settings.draw_text(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, top: f64) {
+    let y = top
+    choice_row(mut u, f, mut y, .TextFont, "Font", if cfg.text_font.is_empty() { LAST_USED } else { fit_text(f, cfg.text_font, 13.0, 300.0) })
+    choice_row(mut u, f, mut y, .TextSize, "Size", if cfg.text_size == 0 { LAST_USED } else { "${cfg.text_size} px" })
+    let _ = u.text(f, "What the text tool begins with in every capture. “Last used” is what you last chose", 11.5, 32.0, y, MUTED)
+    let _ = u.text(f, "in the editor.", 11.5, 32.0, y + 17.0, MUTED)
+}
+
+/// Opens the list of what there is to choose from.
+pub fn Settings.open_list(mut s: Settings, which: Choice, move items: Vec<str>, now: str) {
+    s.rows = List.new(move items, if now.is_empty() { LAST_USED } else { now })
+    s.list_y = if which is .TextFont { 117.0 } else { 161.0 }
+    s.list = .Some(which)
+    s.win.dirty = true
+}
+
+/// Takes over a row of the list, which closes it.
+priv fn Settings.choose(mut s: Settings, i: u64, mut cfg: Config) {
+    let was = s.list
+    s.list = .None
+    if i >= s.rows.items.len() { return }
+    match was {
+        .Some(.TextFont) => cfg.text_font = if i == 0 { "" } else { s.rows.items[i].clone() }
+        .Some(.TextSize) => cfg.text_size = if i == 0 { 0 } else { TEXT_SIZES[i - 1] }
+        _ => {}
+    }
 }
 
 priv fn Settings.draw_uploads(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, links: Vec<str>, top: f64) {
@@ -194,7 +224,7 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
         }
         LEAVE => s.mx = -1.0
         CLIENT_MESSAGE => if ev.word(40) == c.atoms.wm_protocols { return .Dismiss }
-        BUTTON_PRESS => if ev.detail() == 1 { return s.on_click(ev, mut cfg) }
+        BUTTON_PRESS => if ev.detail() == 1 { return s.on_click(ev, mut cfg) } else if ev.detail() == 4 || ev.detail() == 5 { s.rows.scroll(ev.detail() == 4) }
         KEY_PRESS => return s.on_key(ev, mut cfg)
         _ => {}
     }
@@ -204,6 +234,12 @@ pub fn Settings.on_event(mut s: Settings, c: Conn, ev: Event, mut cfg: Config) -
 priv fn Settings.on_click(mut s: Settings, ev: Event, mut cfg: Config) -> Act {
     let act = act_at(s.hits.view_of(), ev.x().to_f64(), ev.y().to_f64())
     s.field = .None
+    if s.list.is_some() {
+        // A click beside the list only closes it.
+        if act is .Choose(i) { s.choose(i, mut cfg); return act }
+        if !(act is .Nothing) { s.list = .None }
+        return .None
+    }
     if s.recording.is_some() && !(act is .Record(_)) { return .Record(255) }
     match act {
         .Page(p) => s.page = p
@@ -216,6 +252,11 @@ priv fn Settings.on_click(mut s: Settings, ev: Event, mut cfg: Config) -> Act {
         .Cycle(.AfterArea) => cfg.to_thumb = !cfg.to_thumb
         .Cycle(.EscDoes) => cfg.esc = (cfg.esc + 1) % 4
         .Cycle(.Format) => cfg.format = (cfg.format + 1) % 4
+        .Cycle(.TextSize) => {
+            let items: Vec<str> = [LAST_USED]
+            for n in TEXT_SIZES { items.push("$n px") }
+            s.open_list(.TextSize, move items, if cfg.text_size == 0 { "" } else { "${cfg.text_size} px" })
+        }
         .Cycle(.WindowShadow) => cfg.window_shadow = (cfg.window_shadow + 1) % 3
         _ => return act
     }
@@ -227,6 +268,7 @@ priv fn Settings.on_key(mut s: Settings, ev: Event, mut cfg: Config) -> Act need
     let (sym, typed) = ev.key()
     let ctrl = ev.mods() & CTRL != 0
     if ctrl && lower(sym) == 'w' { return .Dismiss }
+    if s.list.is_some() && sym == K_ESC { s.list = .None; return .None }
     let .Some(w) = s.field else { return if sym == K_ESC { .Dismiss } else { .None } }
     let i = setting_index(w)
     if ctrl && lower(sym) == 'v' { return .PasteImage }

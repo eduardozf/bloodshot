@@ -5,6 +5,7 @@ convert -size 1280x800 xc:white -fill '#123456' -draw 'rectangle 200,200 499,399
 display -window root "$HOME/wall.png"
 clip() { timeout 5 xclip -selection clipboard -t image/png -o > "$HOME/clip.png" 2>/dev/null; size_of "$HOME/clip.png"; }
 words() { timeout 5 xclip -selection clipboard -o 2>/dev/null; }
+has_words() { case "$(words)" in *"$1"*) return 0;; esac; return 1; }
 conf() { sed -n "s/^$1 = //p" "$HOME/.config/bloodshot/config"; }
 "$BIN" 2> "$HOME/log" & APP=$!; sleep 1
 "$BIN" area; window "Bloodshot capture" >/dev/null; sleep 0.2; xdotool mousemove 200 200; sleep 0.1; xdotool keydown z; sleep 0.3; snap key-1-zoom; xdotool keyup z
@@ -15,7 +16,7 @@ place "$W"; xdotool mousemove $((X+WIDTH/2)) $((Y+HEIGHT/2)); sleep 0.1; xdotool
 "$BIN" "$HOME/wall.png"; sleep 0.8; W=$(window Bloodshot); place "$W"
 xdotool key Right; xdotool mousemove $((X+WIDTH/2-170)) $((Y+HEIGHT/2-80)); sleep 0.2; snap key-2-ruler; xdotool click 1 key Escape alt+s; click $((X+WIDTH/2)) $((Y+HEIGHT/2)); xdotool key alt+s; sleep 0.2
 xdotool key m; drag $((X+WIDTH/2+60)) $((Y+HEIGHT/2-90)) $((X+WIDTH/2+200)) $((Y+HEIGHT/2-30)); sleep 0.3; snap key-3-loupe
-xdotool key Escape Escape v; drag $((X+WIDTH/2+40)) $((Y+HEIGHT/2-110)) $((X+WIDTH/2+290)) $((Y+HEIGHT/2-40)); xdotool key ctrl+o; sleep 2.5; case "$(words)" in *"Second line of text"*) ok "Ctrl+O reads the selected part";; *) bad "ocr in editor: $(words)";; esac
+xdotool key Escape Escape v; drag $((X+WIDTH/2+40)) $((Y+HEIGHT/2-110)) $((X+WIDTH/2+290)) $((Y+HEIGHT/2-40)); xdotool key ctrl+o; wait_for has_words "Second line of text" && ok "Ctrl+O reads the selected part" || bad "ocr in editor: $(words)"
 xdotool key ctrl+shift+s; D=$(window "Save capture") && ok "Save As opens a dialog" || bad "save as"
 sleep 0.8; xdotool key --window "$D" ctrl+a 2>/dev/null; xdotool windowfocus "$D" 2>/dev/null; xdotool key Escape; gone "Save capture"
 printf 'not a picture' > "$HOME/broken.png"; "$BIN" "$HOME/broken.png"; sleep 0.5; kill -0 $APP && ok "a broken file is refused calmly" || bad "crashed: $(cat "$HOME/log")"

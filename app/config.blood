@@ -25,6 +25,11 @@ pub struct Config {
     /// How different two colours must be for the ruler to stop between them.
     pub threshold: u8 = 26
     pub more_tools: bool = false
+    /// The font and the pixel size every capture's texts begin with. Empty and 0 stand for the last used.
+    pub text_font: str = ""
+    pub text_size: u64 = 0
+    pub last_font: str = ""
+    pub last_size: u64 = 26
     pub count: u64 = 1
     /// The newer version not to be told about again.
     pub skip: str = ""
@@ -84,6 +89,16 @@ pub fn Config.defaults(home: str) -> Config {
 
 priv fn small(v: str, max: u64) -> u8 { std.num.min(std.num.parse_u64(v) ?? 0, max).to_u8() }
 
+/// A pixel size texts can have.
+priv fn sized(v: str, other: u64) -> u64 {
+    let n = std.num.parse_u64(v) ?? 0
+    if n == 0 { other } else { std.num.clamp(n, 10, 410) }
+}
+
+/// The font and size the next text begins with.
+pub fn Config.next_font(c: Config) -> str { if c.text_font.is_empty() { c.last_font.clone() } else { c.text_font.clone() } }
+pub fn Config.next_size(c: Config) -> u64 { if c.text_size == 0 { c.last_size } else { c.text_size } }
+
 /// Applies one file over the defaults. Unknown keys and bad values are skipped.
 pub fn Config.apply(mut c: Config, text: str) {
     for line in text.split("\n") {
@@ -106,6 +121,10 @@ pub fn Config.apply(mut c: Config, text: str) {
             "scroll-limit" => c.scroll_limit = std.num.clamp(std.num.parse_u64(v) ?? 20_000, 1000, 200_000)
             "ruler-threshold" => c.threshold = small(v, 80)
             "more-tools" => c.more_tools = v == "yes"
+            "text-font" => c.text_font = v.clone()
+            "text-size" => c.text_size = sized(v, 0)
+            "last-text-font" => c.last_font = v.clone()
+            "last-text-size" => c.last_size = sized(v, 26)
             "skip-version" => c.skip = v.clone()
             "count" => c.count = std.num.parse_u64(v) ?? 1
             _ => {}
@@ -123,6 +142,7 @@ pub fn Config.dump(c: Config) -> str {
     out.push("escape = ${c.esc}\nformat = ${c.format}\nwindow-shadow = ${c.window_shadow}\n")
     out.push("color-format = ${c.color_format.key()}\ncontrast = ${if c.apca { "apca" } else { "wcag" }}\n")
     out.push("scroll-limit = ${c.scroll_limit}\nruler-threshold = ${c.threshold}\n")
+    out.push("text-font = ${c.text_font}\ntext-size = ${c.text_size}\nlast-text-font = ${c.last_font}\nlast-text-size = ${c.last_size}\n")
     out.push("more-tools = ${if c.more_tools { "yes" } else { "no" }}\ncount = ${c.count}\nskip-version = ${c.skip}\n")
     out
 }
@@ -251,6 +271,21 @@ test "copying closes the capture unless told otherwise" {
     assert c.on(.CloseOnCopy)
     c.apply("close-after-copy = no\n")
     assert !c.on(.CloseOnCopy) && c.on(.KeepThumb)
+}
+
+test "texts begin as the last one was, unless the settings say otherwise" {
+    let c = Config.defaults("/home/x")
+    assert c.next_font().is_empty() && c.next_size() == 26
+    c.last_font = "Lato"
+    c.last_size = 40
+    let b = Config.defaults("/home/x")
+    b.apply(c.dump())
+    assert b.next_font() == "Lato" && b.next_size() == 40
+    b.apply("text-font = DejaVu Sans\ntext-size = 18\n")
+    b.last_size = 60
+    assert b.next_font() == "DejaVu Sans" && b.next_size() == 18
+    b.apply("text-font =\ntext-size = 0\nlast-text-size = 9999")
+    assert b.next_font() == "Lato" && b.next_size() == 410
 }
 
 test "a damaged settings file falls back to safe values" {
