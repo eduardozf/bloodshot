@@ -118,6 +118,7 @@ pub struct App {
     priv tray: Vec<Win>
     priv pending: Option<Pending>
     priv scroll: Vec<Scroll>
+    priv watch: Vec<Watch>
     priv last_area: Option<shot.Rect>
     priv jobs: Vec<Job>
     priv links: Vec<str>
@@ -147,7 +148,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
         origin: origin_of(path), path, restart: false, have: VERSION, look_at: std.sys.Clock.wall().ns + LOOK_FIRST, news: .None, notice: [], download: ""
         c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], keyboard: 0, plain: 0, fonts: []
-        tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
+        tray: [], pending: .None, scroll: [], watch: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
     app.bind_keys(true)
     if !app.cfg.on(.HideTray) { app.join_tray() }
@@ -279,6 +280,8 @@ priv fn App.open_settings(mut a: App, page: u8) needs { Desktop } {
 
 /// Gets our windows out of the way, then captures once the desktop has redrawn underneath.
 priv fn App.start(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs { Desktop } {
+    // The same command again is how a shortcut ends it.
+    if !a.watch.is_empty() { if grab is .Scrolling { a.end_watch(.Done) }; return }
     if !a.overlay.is_empty() || !a.scroll.is_empty() { return }
     if grab is .Append && a.docs.is_empty() { a.nothing_yet(); return }
     // Some desktops fade closing windows out. GNOME does that only to real windows.
@@ -351,7 +354,7 @@ priv fn App.take(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs 
 }
 
 /// The screen as it is now, with how many of its pixels make one X pixel.
-priv fn App.screen(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
+pub fn App.screen(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
     let (w, h) = a.c.size()
     a.full = .None
     a.raw = []
@@ -377,13 +380,13 @@ priv fn App.screen(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
     .Some(move small)
 }
 
-priv fn App.no_screen(mut a: App) needs { Desktop } {
+pub fn App.no_screen(mut a: App) needs { Desktop } {
     if a.refused { a.say("Bloodshot isn't allowed to capture the screen", "Ask again", .Run(.Area)); return }
     a.say(if on_wayland() { "Couldn't capture the screen. Install grim or a desktop portal." } else { "Couldn't capture the screen" }, "", .None)
 }
 
 /// Cuts a region out of a screen picture, from the sharp original when there is one.
-priv fn App.cut(a: App, screen: svg.Canvas, r: shot.Rect) -> Option<svg.Canvas> {
+pub fn App.cut(a: App, screen: svg.Canvas, r: shot.Rect) -> Option<svg.Canvas> {
     try {
         match a.full {
             .Some(im) => {
@@ -419,7 +422,7 @@ priv fn App.deliver_region(mut a: App, s: svg.Canvas, r: shot.Rect, window: bool
 }
 
 priv fn App.pick_area(mut a: App, purpose: Purpose, move then: Vec<shot.After>, pick_window: bool) needs { Desktop } {
-    if !a.overlay.is_empty() { return }
+    if !a.overlay.is_empty() || !a.watch.is_empty() { return }
     a.drop_notice()
     if a.park() {
         a.wipe()
@@ -544,7 +547,7 @@ priv fn App.aim(mut a: App, m: Area) -> bool needs { Desktop } {
     a.unpack() && a.camera[0].aim(m)
 }
 
-priv fn App.drop_camera(mut a: App) needs { Desktop } {
+pub fn App.drop_camera(mut a: App) needs { Desktop } {
     a.resting = Resting {}
     let k = try { a.camera.pop()? } catch { std.NotFound { .. } => return }
     (move k).close()
@@ -754,6 +757,7 @@ priv fn App.picked(mut a: App, r: shot.Rect) needs { Desktop } {
     let live = o.live
     let purpose = o.purpose
     let then = o.then.clone()
+    if purpose is .Scroll { up } && on_wayland() { a.picked_page(move o, r, up); return }
     let im: Option<svg.Canvas> = .None
     if live { im = a.glimpse(r, .Some(move o), purpose is .Take && !by_window, then) } else {
         im = a.cut(o.shot, r)
@@ -788,6 +792,19 @@ priv fn App.picked(mut a: App, r: shot.Rect) needs { Desktop } {
     a.forget_asking()
 }
 
+/// The part to scroll is known. Its pictures are still to come: the one there may be only tells how
+/// large they'll be.
+priv fn App.picked_page(mut a: App, move o: Overlay, r: shot.Rect, up: bool) needs { Desktop } {
+    let size: Option<(u64, u64)> = if o.live { .None } else if a.cut(o.shot, r) is .Some(p) { .Some((p.width, p.height)) } else { .None }
+    let then = o.then.clone()
+    a.close_picker(o)
+    a.full = .None
+    a.raw = []
+    a.signed = false
+    a.release()
+    a.start_watch(area_of(r), size, up, move then)
+}
+
 /// Whether a capture is to be copied, or saved, right away.
 priv fn App.keeps(a: App, then: Vec<shot.After>, what: shot.After) -> bool {
     if then.is_empty() { a.cfg.on(if what is .Copy { .AutoCopy } else { .AutoSave }) } else { then.contains(what) }
@@ -816,7 +833,7 @@ priv fn App.click(mut a: App) needs { Desktop } {
 }
 
 /// Puts a finished capture where the settings, or the command, want it.
-priv fn App.deliver(mut a: App, move im: svg.Canvas, move then: Vec<shot.After>) needs { Desktop } {
+pub fn App.deliver(mut a: App, move im: svg.Canvas, move then: Vec<shot.After>) needs { Desktop } {
     a.release()
     a.click()
     let thumb_im = im.clone()
@@ -1068,7 +1085,7 @@ priv fn App.notice_act(mut a: App, act: Act) needs { Desktop } {
 
 /// Shows the news when it isn't in the way of anything, and answers when to come back.
 priv fn App.tend_updates(mut a: App, now: u64) -> u64 needs { Desktop } {
-    let free = a.overlay.is_empty() && a.scroll.is_empty() && a.pending.is_none() && a.menu.is_empty()
+    let free = a.overlay.is_empty() && a.scroll.is_empty() && a.watch.is_empty() && a.pending.is_none() && a.menu.is_empty()
     if free && a.notice.is_empty() && a.news is .Some(n) && (n.asked || a.editor.is_empty()) {
         a.notice = [Notice.open(a.c, a.f, n, VERSION, a.origin.can_install())]
     }
@@ -1475,7 +1492,6 @@ priv fn with_shadow(im: svg.Canvas, white: bool) -> svg.Canvas {
 // Scrolling captures.
 
 priv fn App.start_scroll(mut a: App, r: shot.Rect, up: bool, move then: Vec<shot.After>) needs { Desktop } {
-    if on_wayland() { a.say("Scrolling captures need an X11 session", "", .None); return }
     let area = Area { x: r.x.to_i32(), y: r.y.to_i32(), w: r.w.to_i32(), h: r.h.to_i32() }
     let _ = Xlib.warp(a.c.d, 0, a.c.root, 0, 0, 0, 0, area.x + area.w / 2, area.y + area.h / 2)
     a.c.bind(Hotkey { sym: K_ESC, mods: 0 }, true)
@@ -1603,6 +1619,7 @@ priv fn App.dispatch(mut a: App, ev: Event) needs { Desktop } {
         return
     }
     if w == a.home.id { a.home_event(ev); return }
+    if a.prompt_event(ev) { return }
     if !a.overlay.is_empty() && a.overlay[0].owns_event(ev) { a.picker_event(ev); return }
     if !a.menu.is_empty() && a.menu_event(ev) { return }
     if !a.tray.is_empty() && w == a.tray[0].id { a.tray_event(ev); return }
@@ -1786,6 +1803,8 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
 }
 
 priv fn App.hotkey(mut a: App, ev: Event) needs { Desktop } {
+    // On Wayland that's only heard over an X program.
+    if !a.watch.is_empty() && ev.plain_key() == K_ESC { a.end_watch(.Done); return }
     if !a.scroll.is_empty() {
         if ev.plain_key() == K_ESC { a.end_scroll(.Done) }
         return
@@ -1910,11 +1929,12 @@ pub fn App.tick(mut a: App) -> i32 needs { Desktop } {
         } else { next = std.num.min(next, p.due) }
     }
     if a.overlay.is_empty() { a.release() }
-    if a.tidy is .Some(at) && a.overlay.is_empty() && a.scroll.is_empty() {
+    if a.tidy is .Some(at) && a.overlay.is_empty() && a.scroll.is_empty() && a.watch.is_empty() {
         if now >= at { a.pack_one() }
         if a.tidy is .Some(t) { next = std.num.min(next, t) }
     }
     a.tend_scroll(now, mut next)
+    a.tend_watch(now, mut next)
     a.tend_jobs(now, mut next)
     a.heed_typed()
     let _ = a.write_settings()
@@ -1968,6 +1988,7 @@ pub fn App.draw(mut a: App) -> bool needs { Desktop } {
     if !a.thumb.is_empty() && a.thumb[0].win.dirty { a.thumb[0].draw(c, a.f, a.cfg); any = true }
     if !a.notice.is_empty() && a.notice[0].win.dirty { a.notice[0].draw(c, a.f); any = true }
     if !a.toast.is_empty() && a.toast[0].win.dirty { a.toast[0].draw(c, a.f); any = true }
+    if a.draw_prompt() { any = true }
     if !a.menu.is_empty() && a.menu[0].win.dirty { a.menu[0].draw(c, a.f); any = true }
     if !a.tray.is_empty() && a.tray[0].dirty { draw_tray(mut a.tray[0], c); any = true }
     a.point()
@@ -2001,6 +2022,7 @@ priv fn App.point(mut a: App) needs { Xlib } {
         let k = a.notice[0].pointer()
         c.point(mut a.notice[0].win, k)
     }
+    a.point_prompt()
     // A message goes away when it's clicked, and some do more.
     if !a.toast.is_empty() { c.point(mut a.toast[0].win, HAND) }
     if !a.tray.is_empty() { c.point(mut a.tray[0], HAND) }

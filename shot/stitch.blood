@@ -50,21 +50,87 @@ priv fn is_flat(r: [u8]) -> bool {
 
 pub fn Stitcher.push(mut s: Stitcher, frame: svg.Canvas) -> StitchStep {
     if frame.width != s.width || frame.height != s.frame_h { return .Lost }
-    let h = s.frame_h
-    let w = s.width
     let now = frame.pixels.view_of()
     if now.eq(s.last.view_of()) { return .Still }
+    let (top, bottom) = s.margins(now)
+    let shift = best_shift(s.last.view_of(), now, s.width, top, s.frame_h - bottom)
+    if shift == 0 { return .Lost }
+    s.add(now, shift, top, bottom, 0)
+}
+
+/// Like `push`, for a page that someone scrolls by hand: a little, a lot, or back again. `Still`
+/// also means that the picture has all of it already. After `Lost` nothing is lost yet: the place
+/// is found again once the page is back near it. The frame's first `hidden` rows show something
+/// that lies over the page.
+pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> StitchStep {
+    if frame.width != s.width || frame.height != s.frame_h { return .Lost }
+    let h = s.frame_h
+    let now = frame.pixels.view_of()
+    if now.eq(s.last.view_of()) { return .Still }
+    let (top, bottom) = s.margins(now)
+    let from = std.num.max(top, hidden)
+    let to = h - bottom
+    if to <= from { return .Lost }
+    let marks = row_marks(now, s.width, from, to)
+    // Less in common than a few lines of text proves nothing.
+    let least = std.num.min(64, h / 4)
+    let before = row_marks(s.last.view_of(), s.width, from, to)
+    let here: Option<bool> = .None
+    for (at, sure) in likely(before, marks, least) {
+        if at == 0 { here = .Some(sure); break }
+        let (good, bad) = compared(s.last.view_of(), from, to, now, s.width, from, to, at)
+        // Half may differ, as something may have loaded or lit up meanwhile.
+        if good < 4 || good < bad { continue }
+        if at < 0 { return .Still }
+        let shift = at.to_u64()
+        // What's below the middle is taken again. Some screens draw the pointer into the picture, and
+        // so most copies of it go.
+        return s.add(now, shift, top, bottom, std.num.max((h - from) / 2, shift) - shift)
+    }
+    if here == .Some(true) && s.in_place(now, hidden) {
+        let _ = s.add(now, 0, top, bottom, (h - std.num.max(s.sticky_top, hidden)) / 2)
+        return .Still
+    }
+    // Back by more than a whole frame.
+    for (at, sure) in likely(row_marks(s.rows.view_of(), s.width, 0, s.height), marks, least) {
+        let (good, bad) = compared(s.rows.view_of(), 0, s.height, now, s.width, from, to, at - from.to_i64())
+        if sure && good >= 4 && good >= bad { return .Still }
+    }
+    // A caret may blink next to the only words there are.
+    let same: u64 = 0
+    for i in 0..marks.len() { if marks[i] == before[i] { same += 1 } }
+    if here.is_some() || same * 20 >= marks.len() * 19 { .Still } else { .Lost }
+}
+
+/// Whether the page is where it was, and only shows something else there: a large picture that has
+/// loaded, or a caret. Bars that stay put say nothing about that, and aren't known before the page
+/// has moved once, so until then hardly anything may differ.
+priv fn Stitcher.in_place(s: Stitcher, now: [u8], hidden: u64) -> bool {
+    let from = std.num.max(s.sticky_top, hidden)
+    let to = s.frame_h - s.sticky_bottom
+    let (good, bad) = compared(s.last.view_of(), from, to, now, s.width, from, to, 0)
+    good >= 4 && (if s.height == s.frame_h { good >= bad * 19 } else { good * 3 >= bad })
+}
+
+/// How many rows at the top and the bottom stay put while the rest moves.
+priv fn Stitcher.margins(s: Stitcher, now: [u8]) -> (u64, u64) {
+    let h = s.frame_h
+    let w = s.width
     let top: u64 = 0
     while top < h / 3 && row(s.last.view_of(), w, top).eq(row(now, w, top)) { top += 1 }
     let bottom: u64 = 0
     while bottom < h / 3 && row(s.last.view_of(), w, h - 1 - bottom).eq(row(now, w, h - 1 - bottom)) { bottom += 1 }
     // A flat margin matches by accident; only rows with something in them prove a sticky bar.
-    top = sticky(now, w, 0, top, false)
-    bottom = sticky(now, w, h - bottom, bottom, true)
-    let shift = best_shift(s.last.view_of(), now, w, top, h - bottom)
-    if shift == 0 { return .Lost }
-    if s.rows.len() == s.last.len() { s.sticky_top = top; s.sticky_bottom = bottom }
-    let foot = std.num.max(s.sticky_bottom, bottom)
+    (sticky(now, w, 0, top, false), sticky(now, w, h - bottom, bottom, true))
+}
+
+/// Takes in a frame that shows the page `shift` rows further down. The last `fresh` rows there were
+/// are taken again, as they look now.
+priv fn Stitcher.add(mut s: Stitcher, now: [u8], shift: u64, top: u64, bottom: u64, fresh: u64) -> StitchStep {
+    let h = s.frame_h
+    let w = s.width
+    if shift > 0 && s.rows.len() == s.last.len() { s.sticky_top = top; s.sticky_bottom = bottom }
+    let foot = std.num.max(std.num.max(s.sticky_bottom, bottom), fresh)
     // The old footer is cut off, the new rows go in, and the footer returns at the end.
     let keep = s.height - foot
     if keep + shift + foot > s.max_height { return .Full }
@@ -73,6 +139,99 @@ pub fn Stitcher.push(mut s: Stitcher, frame: svg.Canvas) -> StitchStep {
     s.height = keep + shift + foot
     s.last = now.to_vec()
     .Added { rows: shift }
+}
+
+/// A number for each row that tells it from others, or 0 for one with nothing in it.
+priv fn row_marks(px: [u8], w: u64, from: u64, to: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(to - from)
+    for y in from..to {
+        let r = row(px, w, y)
+        out.push(if is_flat(r) { 0 } else { std.hash.xxh64(r, 0) | 1 })
+    }
+    move out
+}
+
+/// How far down `page` the rows of `part` may begin, likeliest first, with `least` rows or more in
+/// both. It goes by rows that `page` has only once. Trying every distance instead takes too long to
+/// keep up with a hand on the wheel. In a table each row may be there more than once, and only
+/// several together tell the place. Half of all that tells it has to agree: lines of a table look
+/// alike, and a page that went too far must not pass for one that's still near. For the page being
+/// where it was a sixth will do, as a film may play in it, but then it comes with a `false`.
+priv fn likely(page: Vec<u64>, part: Vec<u64>, least: u64) -> Vec<(i64, bool)> {
+    let long = runs(page)
+    let (one, many) = (places(page), places(long))
+    let votes: Map<i64, u64> = Map.new()
+    vote(mut votes, one, part)
+    vote(mut votes, many, runs(part))
+    let out: Vec<(i64, bool)> = []
+    for _ in 0..6u64 {
+        let best: i64 = 0
+        let most: u64 = 0
+        for by in votes.keys() { if (votes.lookup(by) ?? 0) > most { most = votes.lookup(by) ?? 0; best = by } }
+        if most < 4 { break }
+        let _ = votes.remove(best)
+        let lo = std.num.max(best, 0).to_u64()
+        let hi = std.num.min(best + part.len().to_i64(), page.len().to_i64()).to_u64()
+        if hi < lo + least { continue }
+        let all = telling(one, page, lo, hi) + telling(many, long, lo, std.num.max(hi + 1, lo + RUN) - RUN)
+        if most * 2 >= all || best == 0 && most * 6 >= all { out.push((best, most * 2 >= all)) }
+    }
+    move out
+}
+
+/// Where each mark is, or `MAX` if it's there more than once.
+priv fn places(marks: Vec<u64>) -> Map<u64, u64> {
+    let out: Map<u64, u64> = Map.new()
+    for i in 0..marks.len() { if marks[i] != 0 { out.insert(marks[i], if out.contains(marks[i]) { std.u64.MAX } else { i }) } }
+    move out
+}
+
+/// How many of the marks `lo..hi` are there only once.
+priv fn telling(at: Map<u64, u64>, marks: Vec<u64>, lo: u64, hi: u64) -> u64 {
+    let n: u64 = 0
+    for i in lo..hi { if (at.lookup(marks[i]) ?? std.u64.MAX) == i { n += 1 } }
+    n
+}
+
+priv fn vote(mut votes: Map<i64, u64>, at: Map<u64, u64>, part: Vec<u64>) {
+    for i in 0..part.len() {
+        let place = if part[i] == 0 { std.u64.MAX } else { at.lookup(part[i]) ?? std.u64.MAX }
+        if place == std.u64.MAX { continue }
+        let by = place.to_i64() - i.to_i64()
+        votes.insert(by, (votes.lookup(by) ?? 0) + 1)
+    }
+}
+
+/// How many rows a run has: enough for a line of text and the gap after it.
+priv const RUN: u64 = 16
+
+/// A number for each run of rows, made of theirs, or 0 for one with nothing in it.
+priv fn runs(marks: Vec<u64>) -> Vec<u64> {
+    let all = Vec.filled<u8>(marks.len() * 8, 0)
+    let out: Vec<u64> = []
+    let full: u64 = 0
+    for i in 0..marks.len() {
+        std.bytes.store_u64_le(mut all.items, i * 8, marks[i])
+        if marks[i] != 0 { full += 1 }
+        if i + 1 < RUN { continue }
+        out.push(if full == 0 { 0 } else { std.hash.xxh64(all.view_of()[(i + 1 - RUN) * 8..(i + 1) * 8], 0) | 1 })
+        if marks[i + 1 - RUN] != 0 { full -= 1 }
+    }
+    move out
+}
+
+/// How many of `part`'s rows `from..to` are the same as those `by` rows further down in `page`, and
+/// how many aren't, leaving out empty ones and those that would lie outside `lo..hi` there.
+priv fn compared(page: [u8], lo: u64, hi: u64, part: [u8], w: u64, from: u64, to: u64, by: i64) -> (u64, u64) {
+    let good: u64 = 0
+    let bad: u64 = 0
+    for y in from..to {
+        let at = y.to_i64() + by
+        if at < lo.to_i64() || at >= hi.to_i64() { continue }
+        let r = row(part, w, y)
+        if !same_row(row(page, w, at.to_u64()), r) { bad += 1 } else if !is_flat(r) { good += 1 }
+    }
+    (good, bad)
 }
 
 priv fn sticky(px: [u8], w: u64, from: u64, count: u64, at_end: bool) -> u64 {

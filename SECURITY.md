@@ -6,7 +6,7 @@ Fixes go into the latest release only.
 
 ## What Bloodshot touches
 
-- **Your screen**, when you ask for a capture. On GNOME it also keeps a screen recording ready through PipeWire; GNOME shows its recording sign while a picture is taken.
+- **Your screen**, when you ask for a capture. On GNOME it also keeps a screen recording ready through PipeWire; GNOME shows its recording sign while a picture is taken, and for as long as you scroll in a scrolling capture.
 - **Files:** captures in the folder you chose, and settings in `~/.config/bloodshot`, readable only by you. If you set up uploads, the secret key of your bucket goes to your desktop's keyring. If there is no keyring, or it can't be used or stays locked, the key is in the settings too, as plain text.
 - **The network:** only for uploads you set up yourself, and for new versions. Shortly after it starts and then once a day, or every 15 minutes until that works, an installed Bloodshot asks GitHub which version is the newest, without sending anything about you or your computer beyond what any request shows, such as your address. **Tell me about new versions** in the settings turns that off. There is no telemetry.
 - **Its own program**, when you click **Download and install**. Both download buttons verify an Ed25519 signature with a public key built into the installed program. The signature covers the requested version, package filename, byte count and SHA-256 digest. A missing or invalid signature stops the update before the file is saved, unpacked or run. For the `.deb`, the privileged helper accepts only a version, downloads its own copy and runs the system’s installed verifier before reading package metadata. Verification works locally without a GitHub login.

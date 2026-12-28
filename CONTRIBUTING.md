@@ -48,6 +48,8 @@ Bloodshot's windows run through XWayland.
 - **Sway, Hyprland and similar:** `grim` takes the picture first and the picker shows it.
 - **Elsewhere:** the desktop portal.
 
+A scrolling capture only watches there, since nothing but the desktop can turn the wheel. The person scrolls, and `app/watch.blood` hands each new picture of the area to the stitcher in `shot/stitch.blood`, which finds out how far the page went, or came back. The pictures come from `bloodshot-frame` on GNOME, which shows its recording sign for that long, from `grim` where there is one, and from the desktop portal elsewhere. The portal takes the whole screen each time, so there one has to scroll slowly.
+
 Wayland hides other programs' windows, so only X11 windows can be picked, and keeps shortcuts to itself, so they're set in the desktop's settings.
 
 ## What's next

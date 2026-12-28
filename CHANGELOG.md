@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## Unreleased
+
+- Scrolling captures work on Wayland too. Drag over the part that scrolls, then scroll through the page yourself while Bloodshot joins the pictures. Press **Done**, or the shortcut for a scrolling capture again, when you have all of it.
+
 ## 0.4.0 – 2026-12-27
 
 - **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.
