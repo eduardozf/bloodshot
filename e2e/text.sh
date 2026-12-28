@@ -9,6 +9,12 @@ convert -size 800x500 xc:'#E9EDF1' "$HOME/wall.png"
 # Two fonts to choose, unlike the one texts start in, whatever else is installed. The first has CFF outlines.
 OTHER=$(fc-list ':family=DejaVu Sans:style=Book' file | sed -n '1s/: *$//p'); mkdir "$HOME/fonts"; cp "$OTHER" "$HOME/fonts/" || bad "DejaVu Sans is missing"
 CFF=$(cd "$(dirname "$0")" && pwd)/fonts/name-keyed.otf; cp "$CFF" "$HOME/fonts/" || bad "the CFF font is missing"
+# Only its CFF table, which fc-list offers as a font called BloodshotCheck. It can't be read, so it mustn't be in the list.
+python3 -c 'import struct, sys
+d = open(sys.argv[1], "rb").read()
+for i in range(struct.unpack(">H", d[4:6])[0]):
+    tag, _, at, size = struct.unpack(">4sIII", d[12 + i * 16:28 + i * 16])
+    if tag == b"CFF ": open(sys.argv[2], "wb").write(d[at:at + size])' "$CFF" "$HOME/fonts/bare.cff"
 echo "<fontconfig><dir>$HOME/fonts</dir><cachedir>$HOME/font-cache</cachedir></fontconfig>" > "$HOME/fonts.conf"; export FONTCONFIG_FILE="$HOME/fonts.conf"
 conf() { sed -n "s/^$1 = //p" "$HOME/.config/bloodshot/config"; }
 is_conf() { [ "$(conf "$1")" = "$2" ]; }

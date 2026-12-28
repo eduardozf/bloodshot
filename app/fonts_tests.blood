@@ -45,3 +45,20 @@ test "OpenType fonts with CFF outlines are read, name-keyed and CID-keyed" {
         assert shape(b, "한") == (5, 8, [52.0, -826.0, 885.0, 58.0])
     }
 }
+
+test "each family that can be read is offered once, in its plainest cut" {
+    let lines: Vec<str> = [
+        "Lato\tTrueType\t0\t47,5\t0\t100\t/thin", "Lato\tTrueType\t0\t80\t100\t100\t/italic", "Lato\tTrueType\t0\t80\t0\t100\t/plain", "Lato\tTrueType\t0\t200\t0\t100\t/bold"
+        "Fira Sans\tCFF\t0\t200\t0\t100\t/bold.otf", "Fira Sans\tCFF\t0\t80\t0\t100\t/fira.otf"
+        "Uming\tTrueType\t1\t80\t0\t100\t/x.ttc", "Arimo\tTrueType\t0\t200\t0\t100\t/arimo", "Courier\tType 1\t0\t80\t0\t100\t/courier.pfb", "Fixed\tPCF\t0\t80\t0\t100\t/fixed.pcf", "broken"
+        // A web font and a bare CFF table are no use, however plain. The file of the last one is gone.
+        "Karla\tTrueType\t0\t80\t0\t100\t/karla.woff", "Karla\tTrueType\t0\t200\t0\t100\t/karla.ttf", "Karla\tTrueType\t0\t80\t0\t100\t/karla.woff2"
+        "Bare\tCFF\t0\t80\t0\t100\t/bare.cff", "Gone\tCFF\t0\t80\t0\t100\t/gone.otf"
+    ]
+    provide { std.sys.MemFs } {
+        for path in ["/thin", "/italic", "/plain", "/bold", "/arimo", "/karla.ttf"] { std.sys.Fs.write(path, [0, 1, 0, 0, 0, 9])? }
+        for (path, start) in [("/bold.otf", "OTTO"), ("/fira.otf", "OTTO"), ("/x.ttc", "ttcf"), ("/karla.woff", "wOFF"), ("/karla.woff2", "wOF2")] { std.sys.Fs.write(path, std.bytes.of_str(start))? }
+        std.sys.Fs.write("/bare.cff", [1, 0, 4, 1, 0, 1])?
+        assert plain_fonts(std.text.join(lines, "\n")) == [("Arimo", "/arimo"), ("Fira Sans", "/fira.otf"), ("Karla", "/karla.ttf"), ("Lato", "/plain")]
+    }
+}
