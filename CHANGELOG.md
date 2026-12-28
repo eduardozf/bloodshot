@@ -4,7 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 
 ## Unreleased
 
-- OpenType fonts with CFF outlines, as most `.otf` files have, can be used too: they're in the text tool's list and in the settings, and `BLOODSHOT_FONT` takes them.
+- OpenType fonts with CFF outlines, as most `.otf` files have, can be used too: they're in the text tool's list and in the settings, and `BLOODSHOT_FONT` takes them. A damaged TrueType font can no longer make Bloodshot hang.
 
 ## 0.4.0 – 2026-12-27
 

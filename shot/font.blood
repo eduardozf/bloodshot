@@ -28,6 +28,9 @@ pub struct Font {
 pub enum FontError { Unreadable }
 
 priv const MAX_COMPOSITE_DEPTH: u64 = 6
+/// The most points a glyph can take with all it's put together from, each part being one more. One
+/// outline has 65536 at most, but parts made of parts could go on for ever.
+priv const MAX_POINTS: u64 = 131072
 
 priv fn be16(d: [u8], at: u64) -> u64 {
     if at + 2 > d.len() { return 0 }
@@ -143,13 +146,16 @@ pub fn Font.outline(f: Font, text: str, size: f64, x: f64, y: f64, mut out: svg.
     let pen = x
     for c in text.chars() {
         let g = f.glyph(c)
-        f.glyph_outline(g, svg.Transform { a: scale, b: 0.0, c: 0.0, d: -scale, e: pen, f: y }, 0, mut out)
+        let left = MAX_POINTS
+        f.glyph_outline(g, svg.Transform { a: scale, b: 0.0, c: 0.0, d: -scale, e: pen, f: y }, 0, mut left, mut out)
         pen += f.advance(g) * scale
     }
     pen
 }
 
-priv fn Font.glyph_outline(f: Font, glyph: u64, tf: svg.Transform, depth: u64, mut out: svg.PathBuf) {
+priv fn Font.glyph_outline(f: Font, glyph: u64, tf: svg.Transform, depth: u64, mut left: u64, mut out: svg.PathBuf) {
+    if left == 0 { return }
+    left -= 1
     if glyph >= f.glyphs || depth > MAX_COMPOSITE_DEPTH { return }
     let d = f.data.view_of()
     if f.cff is .Some(c) {
@@ -161,13 +167,13 @@ priv fn Font.glyph_outline(f: Font, glyph: u64, tf: svg.Transform, depth: u64, m
     if to <= from { return }
     let at = f.glyf + from
     let contours = sbe16(d, at)
-    if contours >= 0 { simple_outline(d, at, contours.to_u64(), tf, mut out) } else { f.composite_outline(at + 10, tf, depth, mut out) }
+    if contours >= 0 { simple_outline(d, at, contours.to_u64(), tf, mut left, mut out) } else { f.composite_outline(at + 10, tf, depth, mut left, mut out) }
 }
 
 priv fn f2dot14(d: [u8], at: u64) -> f64 { sbe16(d, at).to_f64() / 16384.0 }
 priv fn s8(v: u8) -> i64 { if v >= 128 { v.to_i64() - 256 } else { v.to_i64() } }
 
-priv fn Font.composite_outline(f: Font, start: u64, tf: svg.Transform, depth: u64, mut out: svg.PathBuf) {
+priv fn Font.composite_outline(f: Font, start: u64, tf: svg.Transform, depth: u64, mut left: u64, mut out: svg.PathBuf) {
     let d = f.data.view_of()
     let p = start
     for _ in 0..64u64 {
@@ -200,7 +206,7 @@ priv fn Font.composite_outline(f: Font, start: u64, tf: svg.Transform, depth: u6
             m.d = f2dot14(d, p + 6)
             p += 8
         }
-        f.glyph_outline(glyph, svg.tf_mul(tf, m), depth + 1, mut out)
+        f.glyph_outline(glyph, svg.tf_mul(tf, m), depth + 1, mut left, mut out)
         if flags & 32 == 0 { return }
     }
 }
@@ -208,10 +214,13 @@ priv fn Font.composite_outline(f: Font, start: u64, tf: svg.Transform, depth: u6
 @derive(Copy)
 priv struct GlyphPoint { x: f64, y: f64, on: bool }
 
-priv fn simple_outline(d: [u8], at: u64, contours: u64, tf: svg.Transform, mut out: svg.PathBuf) {
+priv fn simple_outline(d: [u8], at: u64, contours: u64, tf: svg.Transform, mut left: u64, mut out: svg.PathBuf) {
     if contours == 0 { return }
     let ends = at + 10
     let count = be16(d, ends + contours * 2 - 2) + 1
+    if count > left { left = 0 }
+    if left == 0 { return }
+    left -= count
     let p = ends + contours * 2
     p += 2 + be16(d, p)
     let flags: Vec<u8> = Vec.with_capacity(count)

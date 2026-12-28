@@ -1,0 +1,14 @@
+namespace shot
+
+test "a TrueType glyph made of itself many times over stops" {
+    // The A is sixty-four copies of itself: the first flag says another one follows, the second that it's moved by the two bytes after its number.
+    let a = std.bytes.Bytes.new()
+    for n in [0xFFFFu16, 0, 0, 0, 0] { a.push_u16_be(n) }
+    for i in 0..64u64 {
+        a.push_u16_be(if i < 63 { 0x22 } else { 2 })
+        for n in [1u16, 0x0101] { a.push_u16_be(n) }
+    }
+    let end = a.len() / 2
+    let f = Font.parse(font_with("true", 2, [("glyf", std.bytes.Bytes.into_vec(move a)), ("loca", [0, 0, 0, 0, (end / 256).to_u8(), (end % 256).to_u8()])]))?
+    assert drawn(f, "A").is_empty() && f.width("A", 100.0) == 50.0
+}
