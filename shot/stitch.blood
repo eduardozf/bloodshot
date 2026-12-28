@@ -72,15 +72,10 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
     let to = h - bottom
     if to <= from { return .Lost }
     let marks = row_marks(now, s.width, from, to)
-    // Less in common than a few lines of text proves nothing.
-    let least = std.num.min(64, h / 4)
     let before = row_marks(s.last.view_of(), s.width, from, to)
     let here: Option<bool> = .None
-    for (at, sure) in likely(before, marks, least) {
+    for (at, sure) in likely(before, marks, h) {
         if at == 0 { here = .Some(sure); break }
-        let (good, bad) = compared(s.last.view_of(), from, to, now, s.width, from, to, at)
-        // Half may differ, as something may have loaded or lit up meanwhile.
-        if good < 4 || good < bad { continue }
         if at < 0 { return .Still }
         let shift = at.to_u64()
         // What's below the middle is taken again. Some screens draw the pointer into the picture, and
@@ -92,10 +87,7 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
         return .Still
     }
     // Back by more than a whole frame.
-    for (at, sure) in likely(row_marks(s.rows.view_of(), s.width, 0, s.height), marks, least) {
-        let (good, bad) = compared(s.rows.view_of(), 0, s.height, now, s.width, from, to, at - from.to_i64())
-        if sure && good >= 4 && good >= bad { return .Still }
-    }
+    for (_, sure) in likely(row_marks(s.rows.view_of(), s.width, 0, s.height), marks, h) { if sure { return .Still } }
     // A caret may blink next to the only words there are.
     let same: u64 = 0
     for i in 0..marks.len() { if marks[i] == before[i] { same += 1 } }
@@ -151,32 +143,61 @@ priv fn row_marks(px: [u8], w: u64, from: u64, to: u64) -> Vec<u64> {
     move out
 }
 
-/// How far down `page` the rows of `part` may begin, likeliest first, with `least` rows or more in
-/// both. It goes by rows that `page` has only once. Trying every distance instead takes too long to
-/// keep up with a hand on the wheel. In a table each row may be there more than once, and only
-/// several together tell the place. Half of all that tells it has to agree: lines of a table look
-/// alike, and a page that went too far must not pass for one that's still near. For the page being
-/// where it was a sixth will do, as a film may play in it, but then it comes with a `false`.
-priv fn likely(page: Vec<u64>, part: Vec<u64>, least: u64) -> Vec<(i64, bool)> {
-    let long = runs(page)
-    let (one, many) = (places(page), places(long))
+/// How far down `page` the rows of `part`, from a view of `h` rows, may begin, likeliest first. It
+/// goes by rows that `page` has only once. Trying every distance instead takes too long to keep up
+/// with a hand on the wheel. In a table each row may be there more than once, and only several
+/// together tell the place. For the page being where it was less will do, as a film may play in it,
+/// but then it comes with a `false`.
+priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
     let votes: Map<i64, u64> = Map.new()
-    vote(mut votes, one, part)
-    vote(mut votes, many, runs(part))
+    vote(mut votes, places(page), part)
+    vote(mut votes, places(runs(page)), runs(part))
     let out: Vec<(i64, bool)> = []
+    let first: u64 = 0
     for _ in 0..6u64 {
-        let best: i64 = 0
-        let most: u64 = 0
-        for by in votes.keys() { if (votes.lookup(by) ?? 0) > most { most = votes.lookup(by) ?? 0; best = by } }
+        let (best, most) = most_voted(votes)
         if most < 4 { break }
         let _ = votes.remove(best)
+        let next = if first == 0 { most_voted(votes).1 } else { first }
+        first = std.num.max(first, most)
         let lo = std.num.max(best, 0).to_u64()
         let hi = std.num.min(best + part.len().to_i64(), page.len().to_i64()).to_u64()
-        if hi < lo + least { continue }
-        let all = telling(one, page, lo, hi) + telling(many, long, lo, std.num.max(hi + 1, lo + RUN) - RUN)
-        if most * 2 >= all || best == 0 && most * 6 >= all { out.push((best, most * 2 >= all)) }
+        // Less in common than a few lines of text proves nothing.
+        if hi < lo + std.num.min(64, h / 4) { continue }
+        let against = differing(page, part, best, lo, hi)
+        // With hardly a row that's there only once, all of a large part being the same will do.
+        let same = against == 0 && hi - lo >= std.num.max(h / 2, std.num.min(96, h * 2 / 3))
+        let sure = same || stands_out(most, next, against / 3, h)
+        if sure || best == 0 && stands_out(most, next, against / 6, h) { out.push((best, sure)) }
     }
     move out
+}
+
+/// Whether the votes for a place mean that the page is there, with `next` for the best other place.
+/// Lines of a table look alike, and a page that went too far must not pass for one that's still
+/// near: rows would be missing without a word. But there other places get many votes as well. Where
+/// the page really is, one stands out, even if a picture has loaded meanwhile. The more differs,
+/// the more votes it takes.
+priv fn stands_out(votes: u64, next: u64, more: u64, h: u64) -> bool { votes >= next * 3 && votes >= std.num.min(48, h / 3) + more }
+
+priv fn most_voted(votes: Map<i64, u64>) -> (i64, u64) {
+    let best: i64 = 0
+    let most: u64 = 0
+    for by in votes.keys() { if (votes.lookup(by) ?? 0) > most { most = votes.lookup(by) ?? 0; best = by } }
+    (best, most)
+}
+
+/// How many rows and runs of `page`'s `lo..hi` aren't the same in `part`, if that begins `by` rows
+/// further down.
+priv fn differing(page: Vec<u64>, part: Vec<u64>, by: i64, lo: u64, hi: u64) -> u64 {
+    let n: u64 = 0
+    // The end of the last row that differs: every run with that row in it does, too.
+    let last: u64 = 0
+    for i in lo..hi {
+        if page[i] != part[(i.to_i64() - by).to_u64()] { n += 1; last = i + 1 }
+        if last > 0 && i + 1 >= lo + RUN && i + 1 < last + RUN { n += 1 }
+    }
+    n
 }
 
 /// Where each mark is, or `MAX` if it's there more than once.
@@ -184,13 +205,6 @@ priv fn places(marks: Vec<u64>) -> Map<u64, u64> {
     let out: Map<u64, u64> = Map.new()
     for i in 0..marks.len() { if marks[i] != 0 { out.insert(marks[i], if out.contains(marks[i]) { std.u64.MAX } else { i }) } }
     move out
-}
-
-/// How many of the marks `lo..hi` are there only once.
-priv fn telling(at: Map<u64, u64>, marks: Vec<u64>, lo: u64, hi: u64) -> u64 {
-    let n: u64 = 0
-    for i in lo..hi { if (at.lookup(marks[i]) ?? std.u64.MAX) == i { n += 1 } }
-    n
 }
 
 priv fn vote(mut votes: Map<i64, u64>, at: Map<u64, u64>, part: Vec<u64>) {

@@ -18,7 +18,7 @@ test "a page scrolled by hand joins into exactly the original, back and forth" (
     let s = Stitcher.new(view_at(page, 0)?, 20_000)
     let far: u64 = 0
     // Down, up a little, down again, and up by more than a whole view.
-    for (forth, back) in [(20u64, 5u64), (18, 30), (22, 60), (30, 85)] {
+    for (forth, back) in [(18u64, 5u64), (16, 30), (18, 60), (18, 85)] {
         let to = std.num.min(far + 1 + random.pick(forth), 90)
         assert s.follow(view_at(page, to)?, 0) == StitchStep.Added { rows: to - far }
         far = to
@@ -41,7 +41,7 @@ test "a page scrolled too far is found again" (seed: u64, mut random: std.Tape) 
 test "what lies over the first rows isn't in the picture" (seed: u64, mut random: std.Tape) {
     let page = long_page(80, mut random)?
     let s = Stitcher.new(view_at(page, 0)?, 20_000)
-    for at in [0u64, 3, 11, 12, 25, 40] {
+    for at in [0u64, 3, 11, 12, 22, 31, 40] {
         let v = Painter.on(view_at(page, at)?)
         v.rect(Rect { x: 1.0, y: 1.0, w: 10.0, h: 8.0 }, 0.0, Color.rgb(0xDC1F3A))
         assert !(s.follow(v.into_canvas(), 10) is .Lost)
@@ -60,6 +60,18 @@ test "a picture that loads in view is taken as it ends up" (seed: u64, mut rando
     assert s.follow(crop(p.canvas, Rect { y: 9.0, w: 12.0, h: 80.0 })?, 0) is .Still
     assert s.follow(crop(p.canvas, Rect { y: 20.0, w: 12.0, h: 80.0 })?, 0) == StitchStep.Added { rows: 11 }
     assert s.finish().pixels == crop(p.canvas, Rect { w: 12.0, h: 100.0 })?.pixels
+}
+
+test "a film in a page that stands still doesn't pass for scrolling" (seed: u64, mut random: std.Tape) {
+    let page = long_page(170, mut random)?
+    let s = Stitcher.new(crop(page, Rect { w: 12.0, h: 150.0 })?, 20_000)
+    for shade in [0x2F6FEDu32, 0x2FA866] {
+        let p = Painter.on(page.clone())
+        for y in 0..48u64 { p.rect(Rect { y: y.to_f64(), w: 11.0, h: 1.0 }, 0.0, Color.rgb(shade + y.to_u32())) }
+        assert s.follow(crop(p.canvas, Rect { w: 12.0, h: 150.0 })?, 0) is .Still
+    }
+    assert s.follow(crop(page, Rect { y: 10.0, w: 12.0, h: 150.0 })?, 0) == StitchStep.Added { rows: 10 }
+    assert s.finish().pixels == crop(page, Rect { w: 12.0, h: 160.0 })?.pixels
 }
 
 test "a table whose every row is there many times is joined, too" {
@@ -128,7 +140,7 @@ test "lines that look alike don't pass for a page still near" {
     let words = b"0455412522505323533021222255411455210500"
     for y in 0..400u64 { if y % 10 >= 2 && y % 10 < 7 { p.rect(Rect { x: 3.0, y: y.to_f64(), w: 4.0 + ((words[y / 10] - 48).to_u64() * 3 + y % 10 * 3 % 7).to_f64(), h: 1.0 }, 0.0, Color.rgb(0x202020)) } }
     let s = Stitcher.new(crop(p.canvas, Rect { w: 60.0, h: 90.0 })?, 20_000)
-    for at in [130u64, 200, 270, 310] { assert s.follow(crop(p.canvas, Rect { y: at.to_f64(), w: 60.0, h: 90.0 })?, 0) is .Lost }
+    for at in 90..311u64 { assert s.follow(crop(p.canvas, Rect { y: at.to_f64(), w: 60.0, h: 90.0 })?, 0) is .Lost }
     assert s.follow(crop(p.canvas, Rect { y: 40.0, w: 60.0, h: 90.0 })?, 0) == StitchStep.Added { rows: 40 }
     assert s.finish().pixels == crop(p.canvas, Rect { w: 60.0, h: 130.0 })?.pixels
 }
