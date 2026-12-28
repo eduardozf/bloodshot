@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## Unreleased
+
+- Bloodshot can be built as a Flatpak, with Tesseract, ZBar and curl inside. In its sandbox, captures on Wayland come from the desktop's portal, and it can't set up the GNOME extension or the Print key by itself. [What it may do, and what it can't](packaging/flatpak/README.md). It isn't on Flathub.
+
 ## 0.4.0 – 2026-12-27
 
 - **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.

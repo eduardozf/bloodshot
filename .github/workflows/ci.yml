@@ -70,3 +70,20 @@ jobs:
       # Newer GNOMEs write pictures in a sandbox of their own, which Ubuntu's runners forbid.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: e2e/gnome_container.sh ${{ matrix.image }} still steps copy text menu ruler scroll
+
+  flatpak:
+    name: The Flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Both what builds it and what runs it make sandboxes, which Ubuntu's runners forbid.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: >-
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends
+          flatpak flatpak-builder elfutils librsvg2-common desktop-file-utils
+      - name: Fetch its sources, then build it without the network
+        run: packaging/flatpak/build.sh
+      - name: Capture through the portal, in GNOME
+        run: e2e/flatpak.sh ubuntu:24.04

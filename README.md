@@ -136,6 +136,8 @@ cd bloodshot
 ./install.sh --autostart
 ```
 
+It can also be built [as a Flatpak](packaging/flatpak/README.md), which can do less.
+
 </details>
 
 ## Shortcuts

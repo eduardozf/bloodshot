@@ -11,6 +11,7 @@ Bug reports, ideas and pull requests are welcome. For anything bigger than a fix
 | `frames` | `bloodshot-frame`, which takes pictures through PipeWire on GNOME |
 | `gnome` | The GNOME Shell extension that freezes the screen and hears shortcuts over open menus |
 | `e2e` | Tests that drive the real program on hidden displays |
+| `packaging` | The `.deb`, the Arch package and the [Flatpak](packaging/flatpak/README.md) |
 | `bench` | The comparison with other tools |
 
 ## Building and testing
@@ -33,6 +34,8 @@ CI runs the unit tests, `e2e/run.sh` and the main GNOME checks on every pull req
 
 Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container. `e2e/packages.sh` installs, sets up and removes the `.deb` on Ubuntu and the Arch package, in Docker too. What goes where in a package is in `packaging/tree.sh`.
 
+`packaging/flatpak/build.sh` builds the Flatpak, and `e2e/flatpak.sh` tries it in a hidden GNOME, in Docker. What differs in its sandbox is in `app/sandbox.blood`.
+
 To check for unused code, duplication, dependency cycles and complex functions, install [Bandage 0.2.1](https://github.com/anveld-dev/bandage/releases/tag/v0.2.1) on your `PATH` and run both checks from the workspace root.
 
 ```sh
@@ -46,7 +49,7 @@ Bloodshot's windows run through XWayland.
 
 - **GNOME:** the extension shows a still picture of the screen, the picker opens over it, and `bloodshot-frame` takes the area through PipeWire. GNOME shows its recording sign for that moment, but it's never in the picture. Without the extension, the picker lies over a picture the helper took of the whole desktop, with the real top bar put back in afterwards. Without the helper, or if anything goes wrong with it, pictures come from the desktop portal.
 - **Sway, Hyprland and similar:** `grim` takes the picture first and the picker shows it.
-- **Elsewhere:** the desktop portal.
+- **Elsewhere, and in the Flatpak:** the desktop portal.
 
 Wayland hides other programs' windows, so only X11 windows can be picked, and keeps shortcuts to itself, so they're set in the desktop's settings.
 
@@ -61,7 +64,7 @@ Wayland hides other programs' windows, so only X11 windows can be picked, and ke
 
 ## Making a release
 
-Change `VERSION` in `app/main.blood` and describe it in `CHANGELOG.md`. After merging, a repository admin pushes a tag such as `v0.3.2` at the current tip of `main`. Use three decimal numbers of up to six digits each without leading zeroes. The protected `publish.yml` workflow checks the tag, runs CI and builds with read-only access. A separate job in the `release` environment verifies GitHub provenance and signs each file with the preinstalled OpenSSL on the hosted runner. The job checks the public key against the pin in `app/verify.blood` and verifies all signatures before publishing. Keep the protected main branch, admin-only `v*` and `main` tags, tag-only `release` environment and immutable releases enabled.
+Change `VERSION` in `app/main.blood`, describe it in `CHANGELOG.md`, and add a `<release>` for it to the metainfo in `packaging/flatpak`. After merging, a repository admin pushes a tag such as `v0.3.2` at the current tip of `main`. Use three decimal numbers of up to six digits each without leading zeroes. The protected `publish.yml` workflow checks the tag, runs CI and builds with read-only access. A separate job in the `release` environment verifies GitHub provenance and signs each file with the preinstalled OpenSSL on the hosted runner. The job checks the public key against the pin in `app/verify.blood` and verifies all signatures before publishing. Keep the protected main branch, admin-only `v*` and `main` tags, tag-only `release` environment and immutable releases enabled.
 
 The Ed25519 private key is the `BLOODSHOT_UPDATE_KEY` environment secret (PEM). Keep it out of builds, tests, repository secrets and release assets. Treat any workflow that can run on a protected release tag with that environment as trusted. To rotate the key, ship a transition version signed by the current key that also trusts the next one, then switch signers. If the key is lost or compromised, stop publishing and distribute a fresh trusted installation through the manual instructions.
 

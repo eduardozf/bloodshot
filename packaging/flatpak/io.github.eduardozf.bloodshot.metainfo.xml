@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.eduardozf.bloodshot</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND OFL-1.1</project_license>
+  <name>Bloodshot</name>
+  <summary>Capture, mark up and share screenshots</summary>
+  <developer id="io.github.eduardozf">
+    <name>eduardozf</name>
+  </developer>
+  <description>
+    <p>Press a key, drag, let go. Bloodshot captures an area, a window or the whole screen, and opens it in an editor made for pointing at things.</p>
+    <ul>
+      <li>Arrows, text, shapes, numbered steps, a highlighter, a spotlight and a magnifier, all of which can be moved and resized later</li>
+      <li>Blur whatever nobody should see</li>
+      <li>Measure gaps and buttons to the pixel, and pick colours with their contrast</li>
+      <li>Copy the text or the QR code out of anything on the screen</li>
+      <li>Keep a capture on top of other windows, or put it on a backdrop</li>
+      <li>Upload to your own S3-compatible bucket</li>
+    </ul>
+    <p>There is no account and no telemetry.</p>
+  </description>
+  <launchable type="desktop-id">io.github.eduardozf.bloodshot.desktop</launchable>
+  <url type="homepage">https://github.com/eduardozf/bloodshot</url>
+  <url type="bugtracker">https://github.com/eduardozf/bloodshot/issues</url>
+  <url type="vcs-browser">https://github.com/eduardozf/bloodshot</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A capture in the editor</caption>
+      <image>https://raw.githubusercontent.com/eduardozf/bloodshot/v0.4.0/assets/readme/editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Measuring to the pixel</caption>
+      <image>https://raw.githubusercontent.com/eduardozf/bloodshot/v0.4.0/assets/readme/measure.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#f0c4cc</color>
+    <color type="primary" scheme_preference="dark">#5c0a18</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.4.0" date="2026-12-27">
+      <url type="details">https://github.com/eduardozf/bloodshot/releases/tag/v0.4.0</url>
+    </release>
+  </releases>
+</component>

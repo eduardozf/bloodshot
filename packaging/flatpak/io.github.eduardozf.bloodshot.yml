@@ -1,0 +1,212 @@
+# Builds Bloodshot as a Flatpak, from the working copy this file is in. Once its sources are fetched
+# it needs no network. packaging/flatpak/build.sh runs it, and packaging/flatpak/README.md says why
+# it asks for what it asks for, and why this file can't go to Flathub.
+id: io.github.eduardozf.bloodshot
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+separate-locales: false
+command: bloodshot
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm22
+rename-desktop-file: bloodshot.desktop
+rename-icon: bloodshot
+finish-args:
+  # Its windows are X11 windows, on Wayland too. Pictures of the screen come from the portal there.
+  - --socket=x11
+  # Flathub wants this wherever x11 is. Only the file dialogs make use of it.
+  - --share=ipc
+  # Uploads to the user's own bucket.
+  - --share=network
+  # Captures are saved to Bloodshot in it. GNOME's portal writes every picture of the screen to it, too,
+  # and unless the folder is let in, Bloodshot could read those but not delete them.
+  - --filesystem=xdg-pictures:create
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.a'
+  - '*.la'
+modules:
+  - name: leptonica
+    config-opts:
+      - --disable-static
+      - --disable-programs
+      - --without-giflib
+      - --without-jpeg
+      - --without-libtiff
+      - --without-libwebp
+      - --without-libwebpmux
+      - --without-libopenjpeg
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+        sha256: c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+
+  - name: tesseract
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DBUILD_TESTS=OFF
+      - -DGRAPHICS_DISABLED=ON
+      - -DDISABLE_ARCHIVE=ON
+      - -DDISABLE_CURL=ON
+      - -DDISABLE_TIFF=ON
+      - -DOPENMP_BUILD=OFF
+      - -DINSTALL_CONFIGS=OFF
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      # Without this it looks for its languages in whatever folder it's started from.
+      - -DTESSDATA_PREFIX=/app/share
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.6.tar.gz
+        sha256: 0344a7f4dee60cb59aa3898537db71e704657e7ed5d1ab3d4abf21f15c8a6cdd
+
+  # Nothing can be added to an installed Flatpak, so what isn't here can't be read.
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/tessdata *.traineddata
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.eduardozf.bloodshot/tessdata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/deu.traineddata
+        sha256: 19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/fra.traineddata
+        sha256: ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/ita.traineddata
+        sha256: b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/por.traineddata
+        sha256: c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/spa.traineddata
+        sha256: 6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/rus.traineddata
+        sha256: e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/jpn.traineddata
+        sha256: 1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/kor.traineddata
+        sha256: 6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/chi_sim.traineddata
+        sha256: a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/LICENSE
+        sha256: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+
+  # Only for zbarimg, which reads nothing but Bloodshot's own PNG files here.
+  - name: imagemagick
+    config-opts:
+      - --disable-static
+      - --disable-docs
+      - --disable-openmp
+      - --without-utilities
+      - --without-magick-plus-plus
+      - --without-perl
+      - --without-modules
+      - --without-x
+      - --without-bzlib
+      - --without-zip
+      - --without-zstd
+      - --without-lzma
+      - --without-djvu
+      - --without-fontconfig
+      - --without-freetype
+      - --without-raqm
+      - --without-pango
+      - --without-heic
+      - --without-jbig
+      - --without-jpeg
+      - --without-jxl
+      - --without-lcms
+      - --without-openexr
+      - --without-openjp2
+      - --without-raw
+      - --without-rsvg
+      - --without-tiff
+      - --without-webp
+      - --without-wmf
+      - --without-xml
+    sources:
+      - type: archive
+        url: https://github.com/ImageMagick/ImageMagick/archive/refs/tags/7.1.2-39.tar.gz
+        sha256: 963130f248a8282fc5caa3cb65b1dada8cd6092229b08976839a24c9ee5a5f74
+
+  - name: zbar
+    buildsystem: meson
+    config-opts:
+      - -Dlibrary_type=shared
+      - -Dimagemagick=enabled
+      - -Dvideo=false
+      - -Dx11=disabled
+      - -Dxshm=disabled
+      - -Dxv=disabled
+      - -Ddbus=disabled
+      - -Djpeg=disabled
+      - -Dnls=disabled
+      - -Djava=disabled
+      - -Dgtk=no
+      - -Dgir=false
+      - -Dpython=no
+      - -Dqt=false
+      - -Dbuild_tests=false
+      - -Ddoc=false
+    sources:
+      - type: archive
+        url: https://github.com/mchehab/zbar/archive/refs/tags/0.23.95.tar.gz
+        sha256: 3bad3fe7b8764c6e2131cba91d40e22567a1365352914b62b55247b49124ed33
+
+  - name: bloodshot
+    buildsystem: simple
+    subdir: bloodshot
+    build-options:
+      append-path: /usr/lib/sdk/llvm22/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+      env:
+        BLOOD_OFFLINE: '1'
+        BLOOD_PKG_CACHE: /run/build/bloodshot/packages
+        # package.lock names Blood's repository. This is a copy of it, at the same commit.
+        BLOOD_PKG_OFFICIAL_REPO: /run/build/bloodshot/blood-source
+    build-commands:
+      - ../blood/blood pkg fetch
+      - ../blood/blood build bloodshot.main --release -o out/bloodshot
+      - install -Dm755 out/bloodshot -t /app/bin
+      - install -Dm644 assets/fonts/Inter-Medium.ttf -t /app/share/bloodshot
+      - install -Dm644 assets/bloodshot.desktop -t /app/share/applications
+      - install -Dm644 assets/bloodshot.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 packaging/flatpak/io.github.eduardozf.bloodshot.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 LICENSE assets/fonts/Inter-LICENSE.txt -t /app/share/licenses/io.github.eduardozf.bloodshot/bloodshot
+      # Blood's standard library is part of the program.
+      - install -Dm644 ../blood/LICENSE ../blood/THIRD-PARTY-NOTICES.md ../blood/UNICODE-LICENSE.txt -t /app/share/licenses/io.github.eduardozf.bloodshot/blood
+    sources:
+      - type: dir
+        path: ../..
+        dest: bloodshot
+        skip:
+          - .git
+          - .blood
+          - build
+      - type: archive
+        url: https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+        sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+        dest: blood
+        strip-components: 0
+      - type: git
+        url: https://github.com/anomalyco/blood.git
+        tag: v0.0.25
+        commit: 427981f4d5a53da52eaa1f70b75170bd23c2de46
+        dest: blood-source

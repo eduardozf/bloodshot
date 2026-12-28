@@ -15,7 +15,7 @@ rm -rf "$at"
 mkdir -p "$at/bin" "$at/licenses"
 install -m 755 build/bloodshot build/bloodshot-frame "$at/bin/"
 cp -r assets gnome packaging install.sh shortcuts.sh LICENSE README.md "$at/"
-rm -r "$at/assets/readme"
+rm -r "$at/assets/readme" "$at/packaging/flatpak"
 # Blood's standard library is part of the programs.
 from=$(dirname "$(readlink -f "$(command -v blood)")")
 for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$from/$f" "$at/licenses/blood-$f"; done
