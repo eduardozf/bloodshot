@@ -108,8 +108,8 @@ priv fn event_loop(mut app: App, c: Conn) needs { Desktop } {
 }
 
 /// Gives a command to the copy that's already running, if there is one.
-priv fn hand_over(d: Display, command: str) -> bool needs { Xlib } {
-    let running = Xlib.get_owner(d, intern(d, "_BLOODSHOT_S${Xlib.default_screen(d)}"))
+priv fn hand_over(d: Display, command: str) -> bool needs { Xlib, std.sys.Env } {
+    let running = Xlib.get_owner(d, intern(d, name_on(Xlib.default_screen(d))))
     if running == 0 { return false }
     let b = std.bytes.of_str("$command\n")
     let _ = Xlib.change_property(d, running, intern(d, "BLOODSHOT_COMMAND"), intern(d, "UTF8_STRING"), 8, 2, b.view_of(), b.len().to_i32())

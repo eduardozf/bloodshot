@@ -8,6 +8,10 @@ pub fn flatpak_id() -> str needs { std.sys.Env } { std.sys.Env.var("FLATPAK_ID")
 
 pub fn sandboxed() -> bool needs { std.sys.Env } { !flatpak_id().is_empty() }
 
+/// What the running copy is known by on a screen, so that commands find it. A Flatpak has a name of
+/// its own: another copy would carry them out with its own settings and permissions.
+pub fn name_on(screen: i32) -> str needs { std.sys.Env } { if sandboxed() { "_BLOODSHOT_S${screen}_${flatpak_id()}" } else { "_BLOODSHOT_S$screen" } }
+
 /// Sound servers play and record alike, so the Flatpak doesn't ask for one. Someone may have let it in.
 pub fn is_mute() -> bool needs { std.sys.Env } { sandboxed() && (std.sys.Env.var("PULSE_SERVER") ?? "").is_empty() }
 
@@ -62,6 +66,14 @@ test "a Flatpak saves where it was let in, and leaves new versions to Flatpak" {
         std.sys.Env.Test.set("FLATPAK_ID", "a.b.c")
         assert Config.load().text(.Folder) == "/home/x/Imagens/Bloodshot" && origin_of("/app/bin/bloodshot") is .Flatpak
         assert !origin_of("/app/bin/bloodshot").can_install()
+    }
+}
+
+test "a Flatpak and an installed copy go by different names" {
+    provide { std.sys.Env.Test } {
+        assert name_on(0) == "_BLOODSHOT_S0"
+        std.sys.Env.Test.set("FLATPAK_ID", "a.b.c")
+        assert name_on(0) == "_BLOODSHOT_S0_a.b.c"
     }
 }
 

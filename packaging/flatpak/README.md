@@ -21,6 +21,7 @@ If you can, install Bloodshot [the usual way](../../README.md#install). In a Fla
 - **The upload key is in the settings file**, not in the keyring.
 - **Silent and without printing.** Files can't be dragged in from a file manager either, unless Bloodshot may read their folder.
 - **Flatpak brings new versions.** Bloodshot doesn't ask GitHub for them.
+- **It's separate from an installed copy.** Both can run at once, each with its own settings, and commands go to the copy they were given to. Only one of them can have a key at a time.
 
 Tesseract, ZBar and what they need are built in, along with Tesseract's data for English, German, French, Italian, Portuguese, Spanish, Russian, Japanese, Korean and simplified Chinese. `curl` and `zenity` are part of the runtime.
 

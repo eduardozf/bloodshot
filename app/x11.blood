@@ -165,7 +165,7 @@ pub fn intern(d: Display, name: str) -> u64 needs { Xlib } {
     }
 }
 
-pub fn Conn.open(d: Display) -> Conn needs { Xlib, XCallbacks } {
+pub fn Conn.open(d: Display) -> Conn needs { Xlib, XCallbacks, std.sys.Env } {
     let _ = Xlib.set_error_handler(XCallbacks.on_error())
     // Without this, holding a key looks like pressing and releasing it over and over.
     let _ = Xlib.detectable_repeat(d, 1, 0)
@@ -185,7 +185,7 @@ pub fn Conn.open(d: Display) -> Conn needs { Xlib, XCallbacks } {
         png: intern(d, "image/png"), incr: intern(d, "INCR"), uri_list: intern(d, "text/uri-list")
         transfer: intern(d, "BLOODSHOT_TRANSFER"), command: intern(d, "BLOODSHOT_COMMAND")
         wm_protocols: intern(d, "WM_PROTOCOLS"), wm_delete: intern(d, "WM_DELETE_WINDOW")
-        owner: intern(d, "_BLOODSHOT_S${screen}"), active: intern(d, "_NET_ACTIVE_WINDOW")
+        owner: intern(d, name_on(screen)), active: intern(d, "_NET_ACTIVE_WINDOW")
         frame_extents: intern(d, "_NET_FRAME_EXTENTS"), tray: intern(d, "_NET_SYSTEM_TRAY_S${screen}")
         tray_opcode: intern(d, "_NET_SYSTEM_TRAY_OPCODE"), xembed_info: intern(d, "_XEMBED_INFO")
         dnd_enter: intern(d, "XdndEnter"), dnd_position: intern(d, "XdndPosition"), dnd_status: intern(d, "XdndStatus")
