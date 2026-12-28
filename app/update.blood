@@ -35,6 +35,8 @@ pub enum Origin {
     Home
     Deb
     Arch
+    /// As a Flatpak, which only Flatpak itself can replace.
+    Flatpak
     /// Not at all: it was built or unpacked, and runs from there.
     Loose
 }
@@ -43,6 +45,7 @@ pub enum Origin {
 pub fn own_path() -> str needs { std.sys.Process } { std.sys.Process.self_path() ?? "" }
 
 pub fn origin_of(path: str) -> Origin needs { std.sys.Env, std.sys.Fs } {
+    if sandboxed() { return .Flatpak }
     if path.is_empty() { return .Loose }
     if path == (std.sys.Fs.resolve("${std.sys.Env.var("HOME") ?? ""}/.local/bin/bloodshot") ?? "") { return .Home }
     if path != "/usr/bin/bloodshot" { return .Loose }
@@ -53,12 +56,12 @@ pub fn origin_of(path: str) -> Origin needs { std.sys.Env, std.sys.Fs } {
 
 /// Whether Bloodshot can put a newer version in place by itself. On Arch that's for pacman to do.
 pub fn Origin.can_install(o: Origin) -> bool needs { std.sys.Env, std.sys.Fs } {
-    match o { .Home => true, .Deb => (std.sys.Fs.exists("/usr/bin/pkexec") ?? false) && (std.sys.Fs.exists("/usr/share/bloodshot/install-update") ?? false), .Arch | .Loose => false }
+    match o { .Home => true, .Deb => (std.sys.Fs.exists("/usr/bin/pkexec") ?? false) && (std.sys.Fs.exists("/usr/share/bloodshot/install-update") ?? false), .Arch | .Flatpak | .Loose => false }
 }
 
 /// The file of a release that suits this copy, and the ending it gets among other downloads.
 pub fn Origin.file(o: Origin) -> (str, str) {
-    match o { .Deb => ("bloodshot_amd64.deb", "deb"), .Arch => ("PKGBUILD", "PKGBUILD"), .Home | .Loose => ("bloodshot-linux-x86_64.tar.gz", "tar.gz") }
+    match o { .Deb => ("bloodshot_amd64.deb", "deb"), .Arch => ("PKGBUILD", "PKGBUILD"), .Home | .Flatpak | .Loose => ("bloodshot-linux-x86_64.tar.gz", "tar.gz") }
 }
 
 /// Pass the absolute path of this installation to the detached updater. It can finish

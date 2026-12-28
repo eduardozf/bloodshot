@@ -7,6 +7,7 @@ pub shareable extern service Xlib {
     fn open_display(name: Option<std.ffi.CStr>) -> Option<Display> = "XOpenDisplay";
     fn close_display(d: Display) -> i32 = "XCloseDisplay";
     fn default_screen(d: Display) -> i32 = "XDefaultScreen";
+    fn extension(d: Display, name: std.ffi.CStr, mut code: i32, mut event: i32, mut error: i32) -> i32 = "XQueryExtension";
     fn root_window(d: Display, s: i32) -> u64 = "XRootWindow";
     fn default_visual(d: Display, s: i32) -> u64 = "XDefaultVisual";
     fn default_depth(d: Display, s: i32) -> i32 = "XDefaultDepth";

@@ -1,7 +1,7 @@
 namespace bloodshot
 
 /// What the program as a whole touches: the X server, files, helpers, time.
-pub bundle Desktop = { Xlib, XCallbacks, Locale, Polling, Memory, Bus, Vault, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+pub bundle Desktop = { Xlib, XCallbacks, Locale, Polling, Memory, Bus, Vault, Surroundings, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
 
 /// A capture waiting for its moment: the countdown, or our own windows leaving the screen.
 priv struct Pending { due: u64, grab: shot.Grab, then: Vec<shot.After> }
@@ -146,7 +146,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let app = App {
         origin: origin_of(path), path, restart: false, have: VERSION, look_at: std.sys.Clock.wall().ns + LOOK_FIRST, news: .None, notice: [], download: ""
         c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
-        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], keyboard: 0, plain: 0, fonts: []
+        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: sandboxed(), full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], keyboard: 0, plain: 0, fonts: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
     app.bind_keys(true)
@@ -378,8 +378,10 @@ priv fn App.screen(mut a: App) -> Option<svg.Canvas> needs { Desktop } {
 }
 
 priv fn App.no_screen(mut a: App) needs { Desktop } {
+    // From inside a sandbox, a no can't be taken back to be asked again.
+    if a.refused && sandboxed() { a.say("Your desktop's settings don't let Bloodshot capture the screen", "", .None); return }
     if a.refused { a.say("Bloodshot isn't allowed to capture the screen", "Ask again", .Run(.Area)); return }
-    a.say(if on_wayland() { "Couldn't capture the screen. Install grim or a desktop portal." } else { "Couldn't capture the screen" }, "", .None)
+    a.say(if on_wayland() && sandboxed() { "Couldn't capture the screen. It takes a desktop portal." } else if on_wayland() { "Couldn't capture the screen. Install grim or a desktop portal." } else { "Couldn't capture the screen" }, "", .None)
 }
 
 /// Cuts a region out of a screen picture, from the sharp original when there is one.
@@ -805,7 +807,7 @@ priv fn App.save_straight(mut a: App) needs { Desktop } {
 /// The sound of a capture, if that's wanted. `paplay` leaves every volume as it is: this counts as
 /// one of the system's own sounds, and is as loud as those. Without it, captures are silent.
 priv fn App.click(mut a: App) needs { Desktop } {
-    if !a.cfg.on(.Sound) || !find_tool("paplay") { return }
+    if !a.cfg.on(.Sound) || is_mute() || !find_tool("paplay") { return }
     let path = "${cache_dir()}/shutter.wav"
     if !a.heard || !(std.sys.Fs.exists(path) ?? false) {
         try { std.sys.Fs.write_atomic(path, shot.shutter().view_of())? } catch { std.sys.IoError { .. } => return }
@@ -1073,7 +1075,7 @@ priv fn App.tend_updates(mut a: App, now: u64) -> u64 needs { Desktop } {
         a.notice = [Notice.open(a.c, a.f, n, VERSION, a.origin.can_install())]
     }
     // Only a copy that was installed looks by itself, and not one that's being worked on.
-    if a.origin is .Loose || !a.cfg.on(.Updates) { return now + SECOND * 60 }
+    if a.origin is .Loose | .Flatpak || !a.cfg.on(.Updates) { return now + SECOND * 60 }
     let wall = std.sys.Clock.wall().ns
     if wall >= a.look_at { a.check_updates(false) }
     now + std.num.clamp(a.look_at - wall, 0, 60_000_000_000).to_u64()
@@ -1138,6 +1140,7 @@ priv fn App.save_file(mut a: App, data: [u8], ext: str, w: u64, h: u64) -> str n
     let name = shot.file_name(a.cfg.text(.Template), local_stamp(), w, h, a.cfg.count)
     try {
         std.sys.Fs.make_dir_all(dir)?
+        if is_fleeting(dir) { a.say("The Flatpak may not save to $dir", "Change folder", .Run(.Settings)); return "" }
         let path = free_path(dir, name, ext)
         // Whole or not at all, but without waiting for the disk itself.
         std.sys.Fs.write_atomic(path, data)?
@@ -1302,7 +1305,7 @@ priv fn App.save_links(mut a: App) needs { Desktop } {
 }
 
 priv fn App.print(mut a: App) needs { Desktop } {
-    if !find_tool("lp") { a.say("Install CUPS to print", "", .None); return }
+    if !find_tool("lp") { a.say(if sandboxed() { "The Flatpak can't print. Save the picture to print it." } else { "Install CUPS to print" }, "", .None); return }
     let path = "${cache_dir()}/print.png"
     if a.output() is .Some(im) && shot.encode(im, 1) is .Some(p) && put_file(path, p.0) && a.job(.Print, "", "lp", ["-o", "fit-to-page", path], "") { return }
     a.say("Couldn't print", "", .None)
@@ -1320,10 +1323,19 @@ priv fn App.ask_save(mut a: App) needs { Desktop } {
 
 /// Confirm the final path, which can differ from the one the file chooser checked.
 priv fn App.save_as(mut a: App, im: svg.Canvas, name: str) needs { Desktop } {
-    let path = if (std.path.extension(name) ?? "").is_empty() { "$name.png" } else { name.clone() }
-    let format = format_of(path)
+    let plain = (std.path.extension(name) ?? "").is_empty()
+    let path = if plain && !sandboxed() { "$name.png" } else { name.clone() }
+    let format = if plain { 1 } else { format_of(path) }
     if format == 0 { a.say("Choose a PNG, JPEG or WebP file name", "", .None); return }
     let .Some((data, _)) = shot.encode(im, format) else { a.say("Couldn't prepare the picture", "", .None); return }
+    // A sandbox is handed the very file that was named, once the dialog has asked about replacing it.
+    if sandboxed() {
+        try {
+            std.sys.Fs.write_atomic(path, data.view_of())?
+            a.note("Saved to ${plain_path(path)}")
+        } catch { std.sys.IoError { .. } => a.say("Couldn't save to ${plain_path(path)}", "", .None) }
+        return
+    }
     try {
         write_new_picture(path, data.view_of())?
         a.note("Saved to $path")
@@ -1352,7 +1364,7 @@ priv fn App.load_file(mut a: App, path: str) needs { Desktop } {
     let b = std.sys.Fs.read(path) ?? []
     match decode(b.view_of()) {
         .Some(im) => a.open_picture(im.clone())
-        .None => a.say("Couldn't open $path", "", .None)
+        .None => a.say("Couldn't open ${plain_path(path)}", "", .None)
     }
 }
 

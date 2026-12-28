@@ -1,0 +1,98 @@
+namespace bloodshot
+
+// Inside a Flatpak, Bloodshot reaches what it was given and what the desktop's portals hand it, and
+// nothing else of the computer. This is what differs there.
+
+/// The name the Flatpak goes by, or an empty text outside of one.
+pub fn flatpak_id() -> str needs { std.sys.Env } { std.sys.Env.var("FLATPAK_ID") ?? "" }
+
+pub fn sandboxed() -> bool needs { std.sys.Env } { !flatpak_id().is_empty() }
+
+/// Sound servers play and record alike, so the Flatpak doesn't ask for one. Someone may have let it in.
+pub fn is_mute() -> bool needs { std.sys.Env } { sandboxed() && (std.sys.Env.var("PULSE_SERVER") ?? "").is_empty() }
+
+shareable extern service Surroundings {
+    fn set(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv";
+}
+
+/// Finds out from X whether this is Wayland, for `on_wayland`. A session begun from a console doesn't
+/// say, and taken for X11 every Wayland window would be missing from its captures.
+pub fn name_session(d: Display) needs { Xlib, Surroundings, std.sys.Env } {
+    let code: i32 = 0
+    let event: i32 = 0
+    let error: i32 = 0
+    if sandboxed() && Xlib.extension(d, c"XWAYLAND", mut code, mut event, mut error) != 0 { let _ = Surroundings.set(c"XDG_SESSION_TYPE", c"wayland", 1) }
+}
+
+/// Whether what's put into a folder is gone once the program ends: a sandbox lets it write in places
+/// that are its own and that nobody else sees. A link in one of them may still lead out.
+pub fn is_fleeting(dir: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !sandboxed() { return false }
+    // Spaces are written like this in there.
+    let at = (std.sys.Fs.resolve(dir) ?? dir.clone()).replace(" ", "\\040")
+    let on = ""
+    for l in (std.sys.Fs.read_text("/proc/self/mountinfo") ?? "").split("\n") {
+        let words = l.split(" ")
+        if words.len() < 5 || words[4].len() < on.len() { continue }
+        if words[4] == "/" || at == words[4] || at.starts_with("${words[4]}/") { on = words[4].clone() }
+    }
+    for own in ["/", "/tmp", "/run", std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run"] { if on == own { return true } }
+    false
+}
+
+/// A path as the user knows it. A file picked in a dialog has a made-up folder in the sandbox.
+pub fn plain_path(path: str) -> str {
+    if !path.starts_with("/run/user/") && !path.starts_with("/run/flatpak/doc/") { return path.clone() }
+    path[(path.rfind("/") ?? 0) + 1..].clone()
+}
+
+test "a file from a dialog goes by its name alone" {
+    assert plain_path("/run/user/1000/doc/3f2a/Capture 1.png") == "Capture 1.png"
+    assert plain_path("/home/x/Pictures/a.png") == "/home/x/Pictures/a.png"
+}
+
+test "a Flatpak saves where it was let in, and leaves new versions to Flatpak" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("HOME", "/home/x")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/x/.var/app/a.b.c/config")
+        std.sys.Fs.make_dir_all("/home/x/.var/app/a.b.c/config")?
+        std.sys.Fs.make_dir_all("/home/x/Imagens/Bloodshot")?
+        std.sys.Fs.write("/home/x/.var/app/a.b.c/config/user-dirs.dirs", std.bytes.of_str("XDG_PICTURES_DIR=\"/home/x/Imagens\"\n"))?
+        assert Config.load().text(.Folder) == "/home/x/Pictures/Bloodshot" && origin_of("/app/bin/bloodshot") is .Loose
+        std.sys.Env.Test.set("FLATPAK_ID", "a.b.c")
+        assert Config.load().text(.Folder) == "/home/x/Imagens/Bloodshot" && origin_of("/app/bin/bloodshot") is .Flatpak
+        assert !origin_of("/app/bin/bloodshot").can_install()
+    }
+}
+
+test "only what was let into the sandbox is there to stay" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("XDG_RUNTIME_DIR", "/run/user/1000")
+        for dir in ["/home/x/My pictures/Bloodshot", "/home/x/Elsewhere", "/run/media/x/disk", "/run/user/1000/a", "/tmp/a"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.make_dir_all("/proc/self")?
+        std.sys.Fs.write("/proc/self/mountinfo", std.bytes.of_str("1 0 0:1 / / rw - tmpfs tmpfs rw
+2 1 0:2 /p /home/x/My\\040pictures rw - ext4 /dev/a rw
+3 1 0:3 /t /tmp rw - tmpfs tmpfs rw
+4 1 0:4 / /run/user/1000 rw - tmpfs tmpfs rw
+5 1 0:5 / /run/media/x/disk rw - ext4 /dev/b rw
+"))?
+        assert !is_fleeting("/home/x/Elsewhere")
+        std.sys.Env.Test.set("FLATPAK_ID", "a.b.c")
+        assert !is_fleeting("/home/x/My pictures/Bloodshot") && !is_fleeting("/run/media/x/disk")
+        assert is_fleeting("/home/x/Elsewhere") && is_fleeting("/tmp/a") && is_fleeting("/run/user/1000/a")
+    }
+}
+
+test "a Flatpak goes by the kind of session, whether or not it's told of Wayland's socket" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("WAYLAND_DISPLAY", "wayland-0")
+        assert on_wayland() && !is_mute()
+        std.sys.Env.Test.set("FLATPAK_ID", "a.b.c")
+        std.sys.Env.Test.set("XDG_SESSION_TYPE", "x11")
+        assert !on_wayland() && is_mute()
+        std.sys.Env.Test.unset("WAYLAND_DISPLAY")
+        std.sys.Env.Test.set("XDG_SESSION_TYPE", "wayland")
+        std.sys.Env.Test.set("PULSE_SERVER", "unix:/run/flatpak/pulse/native")
+        assert on_wayland() && !is_mute()
+    }
+}

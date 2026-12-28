@@ -97,18 +97,22 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             switch_row(mut u, f, cfg, mut y, .CloseOnCopy, "Close it after copying", "")
             switch_row(mut u, f, cfg, mut y, .AutoCopy, "Copy every capture", "")
             switch_row(mut u, f, cfg, mut y, .AutoSave, "Save every capture", "")
-            switch_row(mut u, f, cfg, mut y, .Sound, "Play a sound with every capture", "")
+            if !is_mute() { switch_row(mut u, f, cfg, mut y, .Sound, "Play a sound with every capture", "") }
             switch_row(mut u, f, cfg, mut y, .KeepThumb, "Keep the preview until I dismiss it", "")
             switch_row(mut u, f, cfg, mut y, .OnTop, "Keep the editor above other windows", "")
             switch_row(mut u, f, cfg, mut y, .Notify, "Show messages", "Confirmations such as “Copied”. Problems are always shown.")
             switch_row(mut u, f, cfg, mut y, .HideTray, "Hide the tray icon", "Shortcuts keep working. Start Bloodshot again to get this menu back.")
-            let _ = u.button(f, "Check now", 518.0 - std.f64.ceil(f.width("Check now", 13.0)) - 20.0, y - 14.0, 28.0, .CheckUpdates, false, "")
-            switch_row(mut u, f, cfg, mut y, .Updates, "Tell me about new versions", "This is $VERSION. Asks github.com at every start, then daily.")
+            // Newer versions of a Flatpak come from where it did.
+            if sandboxed() { heading(mut u, f, y, "This is $VERSION", "Flatpak brings the newer ones.") }
+            else {
+                let _ = u.button(f, "Check now", 518.0 - std.f64.ceil(f.width("Check now", 13.0)) - 20.0, y - 14.0, 28.0, .CheckUpdates, false, "")
+                switch_row(mut u, f, cfg, mut y, .Updates, "Tell me about new versions", "This is $VERSION. Asks github.com at every start, then daily.")
+            }
         }
         1 => {
             choice_row(mut u, f, mut y, .WindowShadow, "Around window captures", match cfg.window_shadow { 1 => "Shadow, clear background", 2 => "Shadow on white", _ => "Nothing" })
             // Elsewhere the picker shows a picture of the screen anyway.
-            if on_gnome() { switch_row(mut u, f, cfg, mut y, .Freeze, "Freeze the screen while picking", if holds { "So that menus and tips can't vanish." } else { "Needs Bloodshot's GNOME extension. If that's new, log out and in again." }) }
+            if on_gnome() && !sandboxed() { switch_row(mut u, f, cfg, mut y, .Freeze, "Freeze the screen while picking", if holds { "So that menus and tips can't vanish." } else { "Needs Bloodshot's GNOME extension. If that's new, log out and in again." }) }
             switch_row(mut u, f, cfg, mut y, .LegacyArea, "Don't dim the screen while picking", "Also hides the magnifier.")
             switch_row(mut u, f, cfg, mut y, .Guides, "Lines across the screen while picking", "For lining an area up with something far away. Uses more processor.")
             switch_row(mut u, f, cfg, mut y, .ScrollUp, "Scroll upwards in scrolling captures", "Start at the bottom of the page.")
@@ -151,6 +155,7 @@ priv fn Settings.draw_shortcuts(s: Settings, mut u: Ui, f: shot.Font, cfg: Confi
         u.hits.push(Hit { r, act: .Record(i.to_u8()) })
         y += 37.0
     }
+    if on_wayland() && sandboxed() { let _ = u.text(f, "The command for the first one: flatpak run ${flatpak_id()} area", 11.5, 32.0, y + 23.0, MUTED) }
     let _ = u.text(f, if on_wayland() { "On Wayland, set shortcuts in your desktop's keyboard settings instead." } else { "Backspace clears a shortcut. Esc keeps the old one." }, 11.5, 32.0, y + 6.0, MUTED)
 }
 

@@ -1,6 +1,10 @@
 namespace bloodshot
 
-pub fn on_wayland() -> bool needs { std.sys.Env } { !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() }
+/// Flatpak hides Wayland's socket from programs that didn't ask for it, but not the kind of session.
+pub fn on_wayland() -> bool needs { std.sys.Env } {
+    if sandboxed() { return (std.sys.Env.var("XDG_SESSION_TYPE") ?? "") == "wayland" }
+    !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty()
+}
 pub fn on_gnome() -> bool needs { std.sys.Env } { on_wayland() && (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") }
 
 /// Popups never get the keyboard on Wayland, so an invisible window takes it for them.

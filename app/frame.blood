@@ -124,17 +124,23 @@ pub fn Conn.aim_for(c: Conn, r: Area) -> Option<(Area, i32)> needs { Xlib, std.U
     .Some((all, 0))
 }
 
-/// Where GNOME will put the next picture file a portal asks it for.
-pub fn next_portal_file() -> str needs { std.sys.Env, std.sys.Fs } {
+/// The user's folder for pictures, whatever it's called in their language. None if there's no such folder.
+pub fn pictures_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
-    let dir = home.clone()
+    let dir: Option<str> = .None
     let base = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
     for l in (std.sys.Fs.read_text("$base/user-dirs.dirs") ?? "").split("\n") {
         if !l.starts_with("XDG_PICTURES_DIR=\"") || !l.ends_with("\"") { continue }
         let p: str = l[18..l.len() - 1].clone()
         if p.starts_with("$$HOME") { p = "$home${p[5..]}" }
-        if std.sys.Fs.exists(p) ?? false { dir = p.clone() }
+        if std.sys.Fs.exists(p) ?? false { dir = .Some(p.clone()) }
     }
+    dir
+}
+
+/// Where GNOME will put the next picture file a portal asks it for.
+pub fn next_portal_file() -> str needs { std.sys.Env, std.sys.Fs } {
+    let dir = pictures_dir() ?? (std.sys.Env.var("HOME") ?? "")
     let path = "$dir/Screenshot.png"
     let n: u64 = 1
     while std.sys.Fs.exists(path) ?? false {

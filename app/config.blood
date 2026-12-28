@@ -154,6 +154,8 @@ pub fn config_dir() -> str needs { std.sys.Env } {
 
 pub fn Config.load() -> Config needs { std.sys.Env, std.sys.Fs } {
     let c = Config.defaults(std.sys.Env.var("HOME") ?? "/tmp")
+    // The one folder a Flatpak is given is under this name, which isn't always "Pictures".
+    if sandboxed() && pictures_dir() is .Some(p) { c.texts[setting_index(.Folder)] = "$p/Bloodshot" }
     c.apply(std.sys.Fs.read_text("${config_dir()}/config") ?? "")
     move c
 }
