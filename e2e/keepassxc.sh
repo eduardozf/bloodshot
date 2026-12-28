@@ -1,7 +1,7 @@
 #!/bin/sh
 # The upload key in the real KeePassXC, in a container of e2e/wallets.sh. It goes through the steps a
 # person would: https://github.com/eduardozf/bloodshot/issues/20.
-ALWAYS='db.kdbx'; . "$(dirname "$0")/wallet.sh"
+ALWAYS='[a-z]*\.kdbx'; . "$(dirname "$0")/wallet.sh"
 echo "with $(keepassxc --version)"
 db="$HOME/db.kdbx"; cli() { how=$1; shift; echo "$PASS" | keepassxc-cli "$how" -q "$@" 2>/dev/null; }
 # A database whose entries other programs may ask for, as Database Settings > Secret Service Integration has it.
@@ -13,13 +13,14 @@ shared = '<CustomData><Item><Key>FDO_SECRETS_EXPOSED_GROUP</Key><Value>{%s}</Val
 open(sys.argv[1], 'w').write(text.replace('</Meta>', shared + '</Meta>', 1))
 P
 printf '%s\n%s\n' "$PASS" "$PASS" | keepassxc-cli import -q -p "$HOME/new.xml" "$db" >/dev/null 2>&1 || bad "making a database"
+cp "$db" "$HOME/other.kdbx"
 # Only the integration itself is turned on. What it asks, and when, is left as it comes.
 mkdir -p "$HOME/.config/keepassxc"; printf '[General]\nConfigVersion=2\nUpdateCheckMessageShown=true\n[FdoSecrets]\nEnabled=true\n' > "$HOME/.config/keepassxc/keepassxc.ini"
 echo "$PASS" | keepassxc --pw-stdin "$db" > "$HOME/daemon.log" 2>&1 & K=$!
 titled() { xdotool search --onlyvisible --name "$1" >/dev/null 2>&1; }
 shared() { dbus-send --session --print-reply --dest=org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service.ReadAlias string:default 2>/dev/null | grep -q /collection/; }
 wait_for titled '^db.kdbx - KeePassXC' && wait_for shared || bad "KeePassXC didn't start: $(cat "$HOME/daemon.log")"
-lock() { keepassxc --lock >/dev/null 2>&1; wait_for titled '^db.kdbx \[Locked\]' || bad "locking the database"; }
+lock() { keepassxc --lock >/dev/null 2>&1; wait_for titled "^${1:-db}.kdbx \[Locked\]" || bad "locking the database"; }
 # What its own command finds in the file.
 entries() { cli ls -R -f "$db" | grep -c "^${1:-}Bloodshot upload key"; }
 holds() { [ "$(entries)" = 1 ] && [ "$(cli show -s -a Password "$db" 'Bloodshot upload key')" = "$1" ]; }
@@ -57,6 +58,13 @@ stop
 
 fresh 'first/key "é"'; start; upload; wait_for used 'first/key "é"'
 check "a key from the settings file moves at the next upload" wait_for absent first; check "with every letter" wait_for holds 'first/key "é"'
+
+# New keys go to the database in front, but this one stays where it is.
+other() { keepassxc "$HOME/other.kdbx" >/dev/null 2>&1; wait_for titled '^other.kdbx' || bad "putting another database in front"; }
+other
+upload; check "with another database in front, an upload still finds the key" wait_for used 'first/key "é"'; quiet && ok "without asking for the other one's password" || bad "asked: $(dialogs)"
+lock other; upload; answer "$UNLOCK" password; answer "$UNLOCK" password; check "with both locked, it goes on to the one that has the key" wait_for used 'first/key "é"'; quiet || bad "still asks: $(dialogs)"
+other; lock other; clear_key; answer "$UNLOCK" password; answer "$UNLOCK" xdotool key Escape; sleep 1; quiet && kept && ok "and doesn't take the key for gone before it has looked there" || bad "clearing, turned down: $(dialogs) $(grep secret "$conf")"
 stop; "$BIN" --diagnose | sed 's/^/     /'; kill $S3 $K
 [ $FAILS = 0 ] || tail -n 20 "$HOME/daemon.log" "$HOME/bloodshot.log" "$HOME/s3.log"
 exit $FAILS
