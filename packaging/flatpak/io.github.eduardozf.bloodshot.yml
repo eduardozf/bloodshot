@@ -177,9 +177,9 @@ modules:
       append-path: /usr/lib/sdk/llvm22/bin
       prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
       env:
-        BLOOD_OFFLINE: '1'
         BLOOD_PKG_CACHE: /run/build/bloodshot/packages
         # package.lock names Blood's repository. This is a copy of it, at the same commit.
+        # BLOOD_OFFLINE isn't set, since Blood 0.0.26 wouldn't take the copy with it.
         BLOOD_PKG_OFFICIAL_REPO: /run/build/bloodshot/blood-source
     build-commands:
       - ../blood/blood pkg fetch
