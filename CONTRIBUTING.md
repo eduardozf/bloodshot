@@ -27,7 +27,7 @@ STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot sh e2e/gnome.sh  
 
 `STILL=1` runs the hidden GNOME with the extension, and leaving it out runs it without. Both must work. Neither these nor `e2e/run.sh` touch your own desktop. What `e2e/run.sh` needs installed is in its first lines.
 
-CI runs the unit tests, `e2e/run.sh` and the main GNOME checks on every pull request. There are more of those, `e2e/gnome_*.py`, so run the ones that cover what you change. `e2e/gnome_container.sh` runs them in Docker, for example `e2e/gnome_container.sh ubuntu:24.04 text ruler`. `freeze`, `live`, `quick` and `tools` count on a quicker screen than a container has, so run those with `e2e/gnome.sh` on a desktop.
+CI runs the unit tests, `e2e/run.sh` and most of the GNOME checks on every pull request: those that the `gnome` job in `.github/workflows/ci.yml` names. There are a few more, `e2e/gnome_*.py`, so run the ones that cover what you change. `e2e/gnome_container.sh` runs them in Docker, for example `e2e/gnome_container.sh ubuntu:24.04 text ruler`. If PipeWire hands over no pictures there, they stop right away, since Bloodshot would quietly take them another way.
 
 `e2e/run.sh update` installs a made-up newer version, in a home folder of its own. It needs the download, too.
 
