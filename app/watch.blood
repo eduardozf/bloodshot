@@ -41,12 +41,14 @@ priv const LOST: u64 = 300_000_000
 /// `size` is how many pixels the area had in the picture it was picked from, if there was one.
 pub fn App.start_watch(mut a: App, picked: Area, size: Option<(u64, u64)>, up: bool, move then: Vec<shot.After>) needs { Desktop } {
     let q = picked
+    // The picker's camera may be out already, and shows only what's asked of it once.
+    a.drop_camera()
     // The top bar never scrolls, and shows GNOME's recording sign meanwhile.
     if on_gnome() && a.c.aim_for(q) is .Some(t) { q = Area { y: q.y + t.1, h: q.h - t.1, ..q } }
     if q.h < 16 { a.say("Drag over more of the page", "", .None); return }
     let sight: Sight = if on_gnome() { .Camera } else if find_tool("grim") && grim_agrees(q, size) { .Grim } else { .Whole }
     // GNOME's own pictures make the screen flash, so they can't stand in here.
-    if sight is .Camera && !a.film(q) { a.say("Couldn't watch the screen. That takes PipeWire and bloodshot-frame.", "", .None); return }
+    if sight is .Camera && !a.film(q) { a.drop_camera(); a.say("Couldn't watch the screen. That takes PipeWire and bloodshot-frame.", "", .None); return }
     let now = std.sys.Clock.now()
     a.c.bind(Hotkey { sym: K_ESC, mods: 0 }, true)
     a.watch = [Watch { area: q, up, then: move then, sight, due: now, began: now, first: svg.Canvas { width: 0, height: 0, pixels: [] }, since: now, st: [], lost: 0, prompt: [] }]
@@ -70,7 +72,6 @@ priv fn grim_area(q: Area) -> Option<svg.Canvas> needs { std.sys.Process } {
 /// Starts a camera that watches an area. Its own failures don't count for other captures, nor
 /// theirs for this one: it can also do scaled screens.
 priv fn App.film(mut a: App, q: Area) -> bool needs { Desktop } {
-    a.drop_camera()
     // As in `unpack`, GNOME itself doesn't check this way in.
     a.allowed = has_leave()
     if !a.allowed { return false }

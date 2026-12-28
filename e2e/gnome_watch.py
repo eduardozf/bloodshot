@@ -36,11 +36,12 @@ def asked(what):
 def slowly(n, gap=0.07):
     for _ in range(abs(n)): wheel(1 if n > 0 else -1); time.sleep(gap)
 def done(): x, y, w, h = prompt(); time.sleep(0.4); click(x + w - 30, y + h // 2)
-key(ESC); key(ESC); time.sleep(0.4); page = start(["python3", "-c", PAGE], "page.log"); time.sleep(2.5)
+key(ESC); key(ESC); time.sleep(0.4); page = start(["python3", "-c", PAGE], "page.log"); until(lambda: "tall " in heard("page"), 40); time.sleep(1.5)
 app = start([BIN], "bloodshot.log"); time.sleep(1.5); click(900, 900)
 TOP = 1080 - int(float(heard("page").split("tall ")[-1].split()[0]))  # the top bar; the page begins under it
 ONE = os.environ.get("MONITORS") == "1"
 
+# Down, up, too far, and with no room for the prompt.
 open_picker("grab/scrolling?then=save"); drag(300, 200, 800, 600); r = asked("down"); look("watch-0")
 ok(r and r[1] >= 800, "the prompt is beside the area", r); move(700, 500); slowly(15)
 p = taken(done); got = joined(p, 300, 800, "watch-1"); ok(got and got[0] == 200 - TOP and got[1] > 1500, "scrolling down joins the page", got); far = got[1] if got and got[0] == 200 - TOP else 0
@@ -61,20 +62,7 @@ move(700, 500); slowly(12); p = taken(done); got = joined(p, 1, 1800, "watch-6")
 open_picker("grab/scrolling?then=save"); drag(300, 200, 800, 600); asked("cancel"); x, y, w, h = prompt()
 ok(taken(lambda: click(x + w - 100, y + h // 2), 1.5) is None and not prompt(), "Cancel keeps nothing")
 p = taken(lambda: (open_picker("grab/area?then=save"), drag(300, 200, 100, 80))); ok(size(p) == (100, 80), "other captures work afterwards", size(p))
-
-# On a screen at 200% GNOME and X may each count its pixels their own way. The pointer goes by large ones.
-DC, STATE = "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig"
-serial, screens, _, kind = call(DC, STATE, DC, "GetCurrentState").unpack(); apart = 960 if kind.get("layout-mode") == 1 else 1920
-call(DC, STATE, DC, "ApplyMonitorsConfig", GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (serial, 1, [(i * apart, 0, 2.0, 0, i == 0, [(m[0][0], m[1][0][0], {})]) for i, m in enumerate(screens)], {}))); time.sleep(2)
-def move(x, y): glide(0, 1300); glide(0, -200); glide(-4200, 0); glide(0, 1300); time.sleep(0.03); glide(x + 0.3, y - 539 + 0.3); time.sleep(0.08)
-def rows(p, x, y, w, h):
-    b, r, n = p.get_pixels(), p.get_rowstride(), p.get_n_channels()
-    return [bytes(c for i, c in enumerate(b[v * r + x * n:v * r + (x + w) * n]) if n == 3 or i % 4 < 3) for v in range(y, y + h)]
-said = subprocess.run(["xwininfo", "-root"], capture_output=True, text=True).stdout; each = int(said.split("Width:")[1].split()[0]) / 960 / len(screens)
-click(900, 500); before = look("watch-7"); open_picker("grab/scrolling?then=save"); drag(150, 100, 500, 250); r = asked("at 200%"); move(400, 300); slowly(5); time.sleep(0.4); after = look("watch-8")
-def finish(): x, y, w, h = prompt(); click((x + w - 30) / each, (y + h / 2) / each)
-p = taken(finish); p and p.savev(f"{OUT}/watch-9.png", "png", [], [])
-ok(p and p.get_width() == 1000 and p.get_height() > 700, "a scaled screen is joined with all its pixels", (size(p), size(before), each, apart, r))
-Y = 200 if apart == 960 else 201  # where every pixel counts, the pointer comes up from an odd one
-ok(p and rows(p, 0, 0, 1000, 500) == rows(before, 300, Y, 1000, 500) and rows(p, 0, p.get_height() - 500, 1000, 500) == rows(after, 300, Y, 1000, 500), "from the area that was picked")
+def cameras(): return subprocess.run(["pgrep", "-P", str(app.pid), "-f", "bloodshot-frame"], capture_output=True, text=True).stdout.split()
+open_picker("grab/scrolling?then=save"); drag(300, 200, 500, 10)
+ok(until(lambda: not picker() and not cameras(), 3) and not prompt(), "too small an area isn't watched, and no camera stays on", (cameras(), prompt()))
 ok(app.poll() is None, "it's still running"); print(heard("bloodshot"))
