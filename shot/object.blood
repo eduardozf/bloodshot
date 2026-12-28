@@ -25,6 +25,8 @@ pub struct Style {
     pub sketch: bool = false
     pub seed: u64 = 1
     pub square_cap: bool = false
+    /// Text only: which of `Font.faces` it's set in, or 0.
+    pub font: u64 = 0
     /// Text only: a filled box behind it.
     pub back: bool = true
     /// Text and steps: a pointer from them to what they're about.
@@ -69,7 +71,10 @@ pub fn Object.stroke_width(o: Object) -> f64 {
     }
 }
 
-pub fn Object.text_size(o: Object) -> f64 { 10.0 + o.style.size * 4.0 }
+pub fn Object.text_size(o: Object) -> f64 { text_pixels(o.style.size) }
+/// How many pixels high text of a size is, and the size for so many pixels.
+pub fn text_pixels(size: f64) -> f64 { 10.0 + size * 4.0 }
+pub fn text_size_of(pixels: f64) -> f64 { (pixels - 10.0) / 4.0 }
 pub fn Object.step_radius(o: Object) -> f64 { 9.0 + o.style.size * 2.5 }
 /// How many times a magnifier enlarges.
 pub fn Object.zoom(o: Object) -> f64 { std.f64.max(1.5 + o.style.size * 0.375, 1.1) }
@@ -102,13 +107,16 @@ pub fn Object.text_extent(o: Object, f: Font) -> (f64, f64) {
     let size = o.text_size()
     let w = 0.0
     let lines = o.text.split("\n")
-    for line in lines { w = std.f64.max(w, f.width(line, size)) }
+    for line in lines { w = std.f64.max(w, f.face(o.style.font).width(line, size)) }
     (std.f64.max(w, size * 0.4), size * 1.25 * lines.len().to_f64())
 }
 
+/// The room between the edge of its box and the letters.
+pub fn Object.text_pad(o: Object) -> f64 { if o.style.back { o.text_size() * 0.45 } else { 0.0 } }
+
 pub fn Object.text_box(o: Object, f: Font) -> Rect {
     let (w, h) = o.text_extent(f)
-    let pad = if o.style.back { o.text_size() * 0.45 } else { 0.0 }
+    let pad = o.text_pad()
     Rect { x: o.x1, y: o.y1, w: w + pad * 2.0, h: h + pad }
 }
 

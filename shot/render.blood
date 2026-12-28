@@ -284,7 +284,7 @@ priv fn draw_text(mut p: Painter, o: Object, f: Font, tf: svg.Transform) {
     let size = o.text_size()
     let b = o.text_box(f)
     let ink = if o.style.back { ink_on(o.style.color) } else { o.style.color }
-    let pad = if o.style.back { size * 0.45 } else { 0.0 }
+    let pad = o.text_pad()
     let shape = svg.path_buf_new(32)
     if o.style.back {
         let r = std.f64.min(size * 0.35, b.h / 2.0)
@@ -295,7 +295,7 @@ priv fn draw_text(mut p: Painter, o: Object, f: Font, tf: svg.Transform) {
     let y = b.y + pad / 2.0 + size * 0.98
     for line in o.text.split("\n") {
         let path = svg.path_buf_new(256)
-        let _ = f.outline(line, size, b.x + pad, y, mut path)
+        let _ = f.face(o.style.font).outline(line, size, b.x + pad, y, mut path)
         p.fill(path, tf, ink)
         y += size * 1.25
     }

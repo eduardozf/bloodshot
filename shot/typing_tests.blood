@@ -1,0 +1,55 @@
+namespace shot
+
+priv fn labelled(move text: str) -> Object { Object { id: 1, kind: .Text, x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, text } }
+/// Every letter of it is half as wide as it's high.
+priv fn even_letters() -> Font { Font { data: [1, 0xF4], glyf: 0, loca: 0, hmtx: 0, cmap: 0, cmap_format: 4, long_loca: false, glyphs: 0, h_metrics: 1, upem: 1000.0, ascent: 800.0, descent: 200.0 } }
+
+test "the cursor moves by letters, words and lines" {
+    let f = even_letters()
+    let o = labelled("olá, você\nfim")
+    let go = Cursor.to(0)
+    for _ in 0..3u64 { go = o.step(f, go, .Right, false) }
+    assert go == Cursor.to(4)
+    assert o.step(f, go, .Left, false).at == 2
+    assert o.step(f, Cursor.to(0), .WordRight, false).at == 4
+    assert o.step(f, go, .LineEnd, false).at == 11 && o.step(f, go, .End, false).at == 15
+    assert o.step(f, Cursor.to(15), .WordLeft, false).at == 12 && o.step(f, Cursor.to(11), .WordLeft, true) == Cursor { at: 6, from: 11 }
+    // Ends of the text are where it stops.
+    assert o.step(f, Cursor.to(0), .Left, false).at == 0 && o.step(f, Cursor.to(15), .Right, false).at == 15
+    // A selection is dropped at the end the key points to.
+    let some = Cursor { at: 6, from: 2 }
+    assert o.step(f, some, .Left, false) == Cursor.to(2) && o.step(f, some, .Right, false) == Cursor.to(6)
+}
+
+test "Up and Down keep their column past a shorter line" {
+    let f = even_letters()
+    let o = labelled("abcdef\nab\nabcdef")
+    let c = o.step(f, Cursor.to(5), .Down, false)
+    assert c.at == 9
+    c = o.step(f, c, .Down, false)
+    assert c.at == 15
+    assert o.step(f, c, .Down, false).at == 16
+    assert o.step(f, Cursor.to(3), .Up, true) == Cursor { at: 0, from: 3, goal: o.step(f, Cursor.to(3), .Up, true).goal }
+}
+
+test "typing replaces what's selected" {
+    let o = labelled("uma casa")
+    let c = word_at(o.text, 5)
+    assert c.range() == (4, 8)
+    o.type_text(mut c, "mãe")
+    assert o.text == "uma mãe" && c == Cursor.to(8)
+    c = Cursor { at: 0, from: o.text.len() }
+    o.type_text(mut c, "")
+    assert o.text.is_empty() && c == Cursor.to(0) && word_at(o.text, 0) == c
+}
+
+test "a click finds the place whose cursor is drawn there" {
+    let f = even_letters()
+    let o = labelled("é um\n\ndois")
+    for i in [0u64, 2, 3, 5, 6, 7, 9, 11] {
+        let (x, y) = o.text_spot(f, i)
+        assert o.text_index(f, x + 1.0, y + 3.0) == i
+    }
+    assert o.text_index(f, -50.0, -50.0) == 0 && o.text_index(f, 900.0, 900.0) == 11
+    assert o.marked(f, Cursor { at: 11, from: 3 }).len() == 3 && o.marked(f, Cursor.to(3)).is_empty()
+}

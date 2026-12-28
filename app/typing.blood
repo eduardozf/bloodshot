@@ -1,0 +1,112 @@
+namespace bloodshot
+
+/// The desktop's input method for one window: dead keys, the Compose key, and whole other scripts
+/// with IBus or Fcitx. Xlib leads keys through it before we see them.
+pub struct Typing {
+    pub window: u64
+    priv d: Display
+    priv im: u64
+    priv ic: u64
+    /// A word of Xlib's own memory that's set once the input method is gone, and `im` and `ic` with it.
+    priv gone: std.ffi.MutPtr<u64>
+    pub on: bool
+}
+
+pub shareable extern service Locale {
+    fn set(kind: i32, name: std.ffi.CStr) -> Option<std.ffi.CStr> = "setlocale";
+}
+
+/// The input method's program has ended. Xlib frees everything about it right after this.
+@c_fn("bloodshot_typing_gone")
+pub fn on_typing_gone(_im: u64, gone: std.ffi.MutPtr<u64>, _more: u64) { provide { std.Unsafe } { gone.write(1) } }
+
+/// How keys combine depends on the locale, and Xlib only knows all of it in UTF-8.
+priv fn use_locale() needs { Locale } {
+    let said = Locale.set(0, c"")
+    if said is .Some(s) {
+        let name = s.to_str() ?? ""
+        if name.contains("UTF-8") || name.contains("utf8") || name.contains("UTF8") || name.contains("utf-8") { return }
+    }
+    if Locale.set(0, c"C.UTF-8").is_none() { let _ = Locale.set(0, c"en_US.UTF-8") }
+}
+
+/// None when there's no way to combine keys. They're then typed one by one.
+pub fn Typing.open(c: Conn, window: u64) -> Option<Typing> needs { Xlib, XCallbacks, Locale, std.Unsafe } {
+    use_locale()
+    let _ = Xlib.im_choice(c"")
+    let im = Xlib.open_im(c.d, 0, 0, 0)
+    if im == 0 {
+        // XMODIFIERS names a program that isn't running. Xlib itself still knows dead keys.
+        let _ = Xlib.im_choice(c"@im=none")
+        im = Xlib.open_im(c.d, 0, 0, 0)
+    }
+    if im == 0 { return .None }
+    // No window of its own for what's being composed.
+    let ic = Xlib.create_ic(im, c"inputStyle", 0x8 | 0x400, c"clientWindow", window, c"focusWindow", window, 0)
+    let memory = Xlib.alloc_hint()
+    if ic == 0 || memory is .None {
+        if ic != 0 { Xlib.destroy_ic(ic) }
+        let _ = Xlib.close_im(im)
+        return .None
+    }
+    let .Some(gone) = memory else { return .None }
+    gone.write(0)
+    let call = Vec.filled<u8>(16, 0)
+    std.bytes.store_u64_le(mut call.items, 0, gone.raw())
+    std.bytes.store_u64_le(mut call.items, 8, XCallbacks.on_typing_gone().raw())
+    let _ = Xlib.on_im_gone(im, c"destroyCallback", call.view_of(), 0)
+    .Some(Typing { window, d: c.d, im, ic, gone, on: false })
+}
+
+pub fn Typing.lost(t: Typing) -> bool needs { std.Unsafe } { t.gone.read() != 0 }
+
+pub fn Typing.close(move t: Typing) needs { Xlib, std.Unsafe } {
+    if !t.lost() {
+        Xlib.destroy_ic(t.ic)
+        let _ = Xlib.close_im(t.im)
+    }
+    let _ = Xlib.free(t.gone)
+}
+
+/// Whether keys go through it now. An accent that still waits for its letter is dropped.
+pub fn Typing.turn(mut t: Typing, on: bool) needs { Xlib, std.Unsafe } {
+    if t.on == on || t.lost() { return }
+    t.on = on
+    if on { Xlib.focus_ic(t.ic); return }
+    if Xlib.reset_ic(t.ic) is .Some(p) { let _ = Xlib.free_bytes(p) }
+    Xlib.unfocus_ic(t.ic)
+}
+
+/// The window has the keyboard again, or no longer.
+pub fn Typing.heed_focus(t: Typing, has: bool) needs { Xlib, std.Unsafe } {
+    if !t.on || t.lost() { return }
+    if has { Xlib.focus_ic(t.ic) } else { Xlib.unfocus_ic(t.ic) }
+}
+
+/// Lets the input method see an event first. True when it kept it: what it makes of a key comes
+/// back as another event.
+pub fn Typing.takes(t: Typing, mut ev: Event) -> bool needs { Xlib, std.Unsafe } {
+    let kind = ev.kind()
+    if (kind == KEY_PRESS || kind == KEY_RELEASE) && (!t.on || ev.window() != t.window) || t.lost() { return false }
+    if Xlib.filter(mut ev.raw.items.slice_mut(0, 192), 0) != 0 { return true }
+    if kind == KEY_PRESS && !t.lost() { ev.said = .Some(t.read(ev)) }
+    false
+}
+
+/// The key of an event, and the text it brings: a letter with its accent, or several words at once.
+priv fn Typing.read(t: Typing, ev: Event) -> (u64, str) needs { Xlib } {
+    let room: u64 = 64
+    let sym: u64 = 0
+    let status: i32 = 0
+    for _ in 0..2u64 {
+        let buf = Vec.filled<u8>(room, 0)
+        let n = Xlib.lookup_text(t.ic, ev.raw.view_of(), mut buf.items.slice_mut(0, room), room.to_i32(), mut sym, mut status)
+        // XBufferOverflow: it's longer, and now we know by how much.
+        if status == -1 { room = std.num.max(n, 1).to_u64(); continue }
+        let len = std.num.clamp(n, 0, room.to_i32()).to_u64()
+        // Enter, Backspace and Ctrl with a letter come as control characters, which aren't text.
+        if len == 0 || buf[0] < 32 || buf[0] == 127 { return (sym, "") }
+        return (sym, std.text.from_utf8(buf.slice(0, len)) ?? "")
+    }
+    (sym, "")
+}

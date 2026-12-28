@@ -1,7 +1,7 @@
 namespace bloodshot
 
 /// What the program as a whole touches: the X server, files, helpers, time.
-pub bundle Desktop = { Xlib, Polling, Memory, Bus, Vault, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+pub bundle Desktop = { Xlib, XCallbacks, Locale, Polling, Memory, Bus, Vault, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
 
 /// A capture waiting for its moment: the countdown, or our own windows leaving the screen.
 priv struct Pending { due: u64, grab: shot.Grab, then: Vec<shot.After> }
@@ -107,6 +107,12 @@ pub struct App {
     priv toast: Vec<Toast>
     priv menu: Vec<Menu>
     priv settings: Vec<Settings>
+    /// The input method, for the window something was typed in last.
+    priv typing: Vec<Typing>
+    /// A window that couldn't have one.
+    priv plain: u64
+    /// The fonts there are for texts, by name, and the file of each. Empty until they're wanted.
+    priv fonts: Vec<(str, str)>
     priv tray: Vec<Win>
     priv pending: Option<Pending>
     priv scroll: Vec<Scroll>
@@ -138,7 +144,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let app = App {
         origin: origin_of(path), path, restart: false, have: VERSION, look_at: std.sys.Clock.wall().ns + LOOK_FIRST, news: .None, notice: [], download: ""
         c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
-        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: []
+        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], plain: 0, fonts: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
     app.bind_keys(true)
@@ -888,6 +894,46 @@ pub fn App.show_editor(mut a: App) needs { Desktop } {
     if !a.editor.is_empty() { a.c.show(a.editor[0].win); return }
     let d = std.mem.replace(mut a.docs[a.at], empty_doc())
     a.editor = [Editor.open(a.c, move d, a.cfg, a.styles)]
+    let _ = a.use_text_style()
+}
+
+/// Makes the next text begin in the font and size the settings ask for. False when there's no such font.
+priv fn App.use_text_style(mut a: App) -> bool needs { Desktop } {
+    if a.editor.is_empty() { return true }
+    let n = a.face_of(a.cfg.next_font())
+    let old = a.editor[0].next_text()
+    a.editor[0].set_next_text(shot.Style { font: n ?? 0, size: shot.text_size_of(a.cfg.next_size().to_f64()), ..old })
+    n.is_some()
+}
+
+/// The number of a font for texts, which is read the first time it's wanted.
+priv fn App.face_of(mut a: App, name: str) -> Option<u64> needs { Desktop } {
+    if name.is_empty() || name == STANDARD { return .Some(0) }
+    for i in 0..a.f.faces.len() { if a.f.faces[i].name == name { return .Some(i + 1) } }
+    if a.fonts.is_empty() { a.fonts = find_fonts() }
+    for t in a.fonts {
+        if t.0 != name { continue }
+        let .Some(face) = read_font(t.1) else { return .None }
+        face.name = name.clone()
+        return .Some(a.f.add_face(move face))
+    }
+    .None
+}
+
+/// The fonts to choose from now, after `first`.
+priv fn App.font_names(mut a: App, move first: Vec<str>) -> Vec<str> needs { Desktop } {
+    a.fonts = find_fonts()
+    first.push(STANDARD.clone())
+    for t in a.fonts { first.push(t.0.clone()) }
+    move first
+}
+
+priv fn App.choose_font(mut a: App, i: u64) needs { Desktop } {
+    if a.editor.is_empty() { return }
+    let .Some(name) = a.editor[0].chosen_font(i) else { return }
+    let .Some(n) = a.face_of(name) else { a.say("Couldn't read the font $name", "", .None); return }
+    a.cfg.last_font = name.clone()
+    a.editor[0].set_font(n)
 }
 
 priv fn App.show_at(mut a: App, i: u64) needs { Desktop } {
@@ -899,6 +945,7 @@ priv fn App.show_at(mut a: App, i: u64) needs { Desktop } {
         a.docs[a.at] = move old
         a.at = i
         a.c.show(a.editor[0].win)
+        let _ = a.use_text_style()
         return
     }
     a.at = i
@@ -949,6 +996,11 @@ priv fn App.act(mut a: App, act: Act) needs { Desktop } {
         .Upload => a.upload()
         .Scan => if a.output() is .Some(im) { a.read(im) }
         .PasteImage => a.paste()
+        .ShowFonts => {
+            let names = a.font_names([])
+            if !a.editor.is_empty() { a.editor[0].open_fonts(move names, a.f) }
+        }
+        .Choose(i) => a.choose_font(i)
         .Dismiss => a.drop_thumb()
         .OpenReleases => a.browse(RELEASES)
         .ShowDownload => a.browse(a.download[0..a.download.rfind("/") ?? 0].clone())
@@ -1498,7 +1550,35 @@ priv fn App.end_scroll(mut a: App, how: Tick) needs { Desktop } {
 
 // Events.
 
-pub fn App.handle(mut a: App, ev: Event) needs { Desktop } {
+pub fn App.handle(mut a: App, mut ev: Event) needs { Desktop } {
+    if !a.typing.is_empty() && a.typing[0].takes(mut ev) { return }
+    a.dispatch(ev)
+    if !a.typing.is_empty() && ev.window() == a.typing[0].window && ev.kind() is FOCUS_IN | FOCUS_OUT { a.typing[0].heed_focus(ev.kind() == FOCUS_IN) }
+    a.tend_typing()
+}
+
+/// Gives the window that's being typed in its input method, and lets go of one that's done with.
+priv fn App.tend_typing(mut a: App) needs { Desktop } {
+    let want: u64 = if !a.editor.is_empty() && a.editor[0].is_typing() { a.editor[0].win.id }
+        else if !a.settings.is_empty() && a.settings[0].field.is_some() { a.settings[0].win.id } else { 0 }
+    if !a.typing.is_empty() {
+        let w = a.typing[0].window
+        let open = !a.editor.is_empty() && a.editor[0].win.id == w || !a.settings.is_empty() && a.settings[0].win.id == w
+        if !open || want != 0 && want != w || a.typing[0].lost() {
+            if (try a.typing.pop()).ok() is .Some(t) { (move t).close() }
+        } else { a.typing[0].turn(want != 0) }
+    }
+    if want == 0 || !a.typing.is_empty() || a.plain == want { return }
+    match Typing.open(a.c, want) {
+        .Some(t) => {
+            a.typing = [move t]
+            a.typing[0].turn(true)
+        }
+        .None => a.plain = want
+    }
+}
+
+priv fn App.dispatch(mut a: App, ev: Event) needs { Desktop } {
     let w = ev.window()
     let kind = ev.kind()
     if kind == SELECTION_REQUEST { a.offer.serve(a.c, ev); return }
@@ -1671,6 +1751,11 @@ priv fn App.settings_act(mut a: App, act: Act) needs { Desktop } {
             let s = first_line(a.paste_words())
             if !s.is_empty() && !a.settings.is_empty() && a.settings[0].field is .Some(f) { a.cfg.set(f, "${a.cfg.shown(f)}$s") }
         }
+        .Cycle(.TextFont) => {
+            let names = a.font_names([LAST_USED])
+            if !a.settings.is_empty() { a.settings[0].open_list(.TextFont, move names, a.cfg.text_font) }
+        }
+        .Choose(_) => if !a.use_text_style() { a.say("Couldn't read the font ${a.cfg.text_font}", "", .None) }
         .CopyLink(i) => {
             a.copy_words(link_of(a.links[i]))
             a.note("Link copied")

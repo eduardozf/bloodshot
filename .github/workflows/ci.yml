@@ -50,7 +50,7 @@ jobs:
       - run: .github/package.sh
       - run: e2e/run.sh capture read share keyring editor export windows update
       - if: always()
-        run: e2e/run.sh drag wayland keys fuzz
+        run: e2e/run.sh drag wayland keys fuzz text
 
   gnome:
     name: GNOME ${{ matrix.gnome }}

@@ -60,6 +60,19 @@ pub shareable extern service Xlib {
     fn keysym_to_string(sym: u64) -> Option<std.ffi.CStr> = "XKeysymToString";
     fn keysym_to_code(d: Display, sym: u64) -> u8 = "XKeysymToKeycode";
     fn lookup(@ptr ev: [u8], @ptr mut buf: [u8], n: i32, mut sym: u64, status: u64) -> i32 = "XLookupString";
+    fn im_choice(modifiers: std.ffi.CStr) -> Option<std.ffi.CStr> = "XSetLocaleModifiers";
+    fn open_im(d: Display, rdb: u64, name: u64, class: u64) -> u64 = "XOpenIM";
+    fn close_im(im: u64) -> i32 = "XCloseIM";
+    fn on_im_gone(im: u64, ...key: std.ffi.CStr, @ptr call: [u8], end: u64) -> u64 = "XSetIMValues";
+    fn create_ic(im: u64, ...k0: std.ffi.CStr, style: u64, k1: std.ffi.CStr, client: u64, k2: std.ffi.CStr, focus: u64, end: u64) -> u64 = "XCreateIC";
+    fn destroy_ic(ic: u64) = "XDestroyIC";
+    fn focus_ic(ic: u64) = "XSetICFocus";
+    fn unfocus_ic(ic: u64) = "XUnsetICFocus";
+    fn reset_ic(ic: u64) -> Option<std.ffi.Ptr<u8>> = "Xutf8ResetIC";
+    fn filter(@ptr mut ev: [u8], w: u64) -> i32 = "XFilterEvent";
+    fn lookup_text(ic: u64, @ptr ev: [u8], @ptr mut buf: [u8], n: i32, mut sym: u64, mut status: i32) -> i32 = "Xutf8LookupString";
+    /// A little memory that starts as zeroes and `free` takes back.
+    fn alloc_hint() -> Option<std.ffi.MutPtr<u64>> = "XAllocClassHint";
     fn geometry(d: Display, w: u64, mut root: u64, mut x: i32, mut y: i32, mut wd: u32, mut ht: u32, mut bw: u32, mut depth: u32) -> i32 = "XGetGeometry";
     fn translate(d: Display, src: u64, dst: u64, x: i32, y: i32, mut dx: i32, mut dy: i32, mut child: u64) -> i32 = "XTranslateCoordinates";
     fn attributes(d: Display, w: u64, @ptr mut out: [u8]) -> i32 = "XGetWindowAttributes";
@@ -77,6 +90,7 @@ pub shareable extern service Xlib {
 
 pub shareable extern service XCallbacks {
     @c_symbol("bloodshot_x_error") fn on_error() -> std.ffi.CFn<u64>;
+    @c_symbol("bloodshot_typing_gone") fn on_typing_gone() -> std.ffi.CFn<u64>;
 }
 
 pub shareable extern service Polling {
@@ -181,9 +195,13 @@ pub fn Conn.open(d: Display) -> Conn needs { Xlib, XCallbacks } {
 }
 
 /// One X event, read by byte offset (the 64-bit Linux layout of `XEvent`).
-pub struct Event { priv raw: Vec<u8> }
+pub struct Event {
+    priv raw: Vec<u8>
+    /// What the input method says a key press is, if it was asked.
+    priv said: Option<(u64, str)>
+}
 
-pub fn Event.new() -> Event { Event { raw: Vec.filled<u8>(192, 0) } }
+pub fn Event.new() -> Event { Event { raw: Vec.filled<u8>(192, 0), said: .None } }
 pub fn Event.word(e: Event, at: u64) -> u64 { std.bytes.load_u64_le(e.raw.view_of(), at) }
 pub fn Event.int(e: Event, at: u64) -> i32 { std.bytes.load_i32_le(e.raw.view_of(), at) }
 pub fn Event.kind(e: Event) -> u8 { e.raw[0] }
@@ -200,6 +218,7 @@ pub fn Event.detail(e: Event) -> u32 { std.bytes.load_u32_le(e.raw.view_of(), 84
 
 /// The key an event names: its symbol, and the text it types.
 pub fn Event.key(e: Event) -> (u64, str) needs { Xlib } {
+    if e.said is .Some(s) { return (s.0, s.1.clone()) }
     let buf = Vec.filled<u8>(32, 0)
     let sym: u64 = 0
     let n = Xlib.lookup(e.raw.view_of(), mut buf.items.slice_mut(0, 32), 32, mut sym, 0)
@@ -238,6 +257,7 @@ pub fn Conn.wait(c: Conn, mut e: Event, ms: i32) -> bool needs { Xlib, Polling }
         let _ = Polling.poll(mut fd.items.slice_mut(0, 8), 1, ms)
         if Xlib.pending(c.d) == 0 { return false }
     }
+    e.said = .None
     let _ = Xlib.next_event(c.d, mut e.raw.items.slice_mut(0, 192))
     true
 }

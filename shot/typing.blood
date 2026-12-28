@@ -1,0 +1,168 @@
+namespace shot
+
+/// Where typing goes on in a text, and where its selection began. Both count bytes, and are the
+/// same while nothing is selected.
+@derive(Copy, Eq, Show)
+pub struct Cursor {
+    pub at: u64 = 0
+    pub from: u64 = 0
+    /// How far right Up and Down are heading, while they pass shorter lines.
+    pub goal: Option<f64> = .None
+}
+
+/// Where a key takes the cursor.
+@derive(Copy, Eq, Show)
+pub enum Step { Left, Right, Up, Down, WordLeft, WordRight, LineStart, LineEnd, Start, End }
+
+pub fn Cursor.to(i: u64) -> Cursor { Cursor { at: i, from: i } }
+/// What's selected, first end first.
+pub fn Cursor.range(c: Cursor) -> (u64, u64) { (std.num.min(c.at, c.from), std.num.max(c.at, c.from)) }
+pub fn Cursor.marks(c: Cursor) -> bool { c.at != c.from }
+
+priv fn before(s: str, i: u64) -> u64 { if i == 0 { 0 } else { std.text.prev_grapheme(s, i) } }
+priv fn after(s: str, i: u64) -> u64 { if i >= s.len() { s.len() } else { std.text.next_grapheme(s, i) } }
+
+@derive(Copy, Eq)
+priv enum Sort { Space, Word, Sign }
+
+priv fn sort_at(s: str, i: u64) -> Sort {
+    let b = s.byte(i)
+    if b <= 32 { .Space } else if b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 95 || b >= 128 { .Word } else { .Sign }
+}
+
+priv fn word_before(s: str, from: u64) -> u64 {
+    let i = from
+    while i > 0 && sort_at(s, before(s, i)) is .Space { i = before(s, i) }
+    if i == 0 { return 0 }
+    let sort = sort_at(s, before(s, i))
+    while i > 0 && sort_at(s, before(s, i)) == sort { i = before(s, i) }
+    i
+}
+
+priv fn word_after(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && sort_at(s, i) is .Space { i = after(s, i) }
+    if i == s.len() { return i }
+    let sort = sort_at(s, i)
+    while i < s.len() && sort_at(s, i) == sort { i = after(s, i) }
+    i
+}
+
+priv fn line_start(s: str, from: u64) -> u64 {
+    let i = from
+    while i > 0 && s.byte(i - 1) != 10 { i -= 1 }
+    i
+}
+
+priv fn line_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != 10 { i += 1 }
+    i
+}
+
+/// The word at a place, selected. Beside one, it's whatever is there.
+pub fn word_at(s: str, i: u64) -> Cursor {
+    if line_start(s, i) == line_end(s, i) { return Cursor.to(i) }
+    let on = if i == line_end(s, i) { before(s, i) } else { i }
+    let sort = sort_at(s, on)
+    let a = on
+    let b = on
+    while a > line_start(s, on) && sort_at(s, before(s, a)) == sort { a = before(s, a) }
+    while b < line_end(s, on) && sort_at(s, b) == sort { b = after(s, b) }
+    Cursor { at: b, from: a }
+}
+
+/// The top left corner of the cursor at a place in the text.
+pub fn Object.text_spot(o: Object, f: Font, i: u64) -> (f64, f64) {
+    let size = o.text_size()
+    let b = o.text_box(f)
+    let from = line_start(o.text, i)
+    let above: f64 = 0.0
+    for k in 0..from { if o.text.byte(k) == 10 { above += 1.0 } }
+    (b.x + o.text_pad() + f.face(o.style.font).width(o.text[from..i], size), b.y + o.text_pad() / 2.0 + size * 1.25 * above)
+}
+
+/// The place in the text nearest to a point.
+pub fn Object.text_index(o: Object, f: Font, x: f64, y: f64) -> u64 {
+    let size = o.text_size()
+    let b = o.text_box(f)
+    let line = std.f64.floor((y - b.y - o.text_pad() / 2.0) / (size * 1.25))
+    let i: u64 = 0
+    while line >= 1.0 && line_end(o.text, i) < o.text.len() {
+        i = line_end(o.text, i) + 1
+        line -= 1.0
+    }
+    o.line_index(f, i, x - b.x - o.text_pad())
+}
+
+/// The place in the line that begins at `from` nearest to `x`, counted from its first letter.
+priv fn Object.line_index(o: Object, f: Font, from: u64, x: f64) -> u64 {
+    let end = line_end(o.text, from)
+    let i = from
+    let pen = 0.0
+    while i < end {
+        let next = after(o.text, i)
+        let w = f.face(o.style.font).width(o.text[i..next], o.text_size())
+        if x < pen + w / 2.0 { return i }
+        pen += w
+        i = next
+    }
+    end
+}
+
+/// Moves the cursor. `extend` selects what it passes. Without it, Left and Right first drop a
+/// selection at that end of it.
+pub fn Object.step(o: Object, f: Font, c: Cursor, s: Step, extend: bool) -> Cursor {
+    let t: view str = o.text
+    let (lo, hi) = c.range()
+    if s is .Up | .Down { return o.step_line(f, c, s is .Up, extend) }
+    let drops = c.marks() && !extend
+    let at = match s {
+        .Left => if drops { lo } else { before(t, c.at) }
+        .Right => if drops { hi } else { after(t, c.at) }
+        .WordLeft => word_before(t, c.at)
+        .WordRight => word_after(t, c.at)
+        .LineStart => line_start(t, c.at)
+        .LineEnd => line_end(t, c.at)
+        .Start => 0
+        _ => t.len()
+    }
+    Cursor { at, from: if extend { c.from } else { at } }
+}
+
+/// Past the first and the last line, it goes to the very start or end.
+priv fn Object.step_line(o: Object, f: Font, c: Cursor, up: bool, extend: bool) -> Cursor {
+    let from = line_start(o.text, c.at)
+    let end = line_end(o.text, c.at)
+    let x = c.goal ?? f.face(o.style.font).width(o.text[from..c.at], o.text_size())
+    let at = if up { if from == 0 { 0 } else { o.line_index(f, line_start(o.text, from - 1), x) } }
+        else { if end == o.text.len() { end } else { o.line_index(f, end + 1, x) } }
+    Cursor { at, from: if extend { c.from } else { at }, goal: .Some(x) }
+}
+
+/// Types `s` at the cursor, in place of what's selected.
+pub fn Object.type_text(mut o: Object, mut c: Cursor, s: str) {
+    let (lo, hi) = c.range()
+    let text: str = o.text[0..lo].clone()
+    text.push(s)
+    text.push(o.text[hi..])
+    o.text = move text
+    c = Cursor.to(lo + s.len())
+}
+
+/// What's selected, a box for each line it's on.
+pub fn Object.marked(o: Object, f: Font, c: Cursor) -> Vec<Rect> {
+    let (lo, hi) = c.range()
+    let size = o.text_size()
+    let out: Vec<Rect> = []
+    let i = lo
+    while i < hi {
+        let end = std.num.min(line_end(o.text, i), hi)
+        let (x, y) = o.text_spot(f, i)
+        // A line's end is selected, too, and shows as a little more than its letters.
+        let more = if end < hi { size * 0.25 } else { 0.0 }
+        out.push(Rect { x, y, w: f.face(o.style.font).width(o.text[i..end], size) + more, h: size * 1.25 })
+        i = end + 1
+    }
+    move out
+}

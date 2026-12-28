@@ -13,6 +13,24 @@ pub const K_F2: u64 = 0xFFBF
 /// Latin letters come through as their capital with Shift held.
 pub fn lower(sym: u64) -> u64 { if sym >= 0x41 && sym <= 0x5A { sym + 32 } else { sym } }
 
+// The same keys on the number pad, without Num Lock.
+priv fn off_pad(sym: u64) -> u64 {
+    match sym { 0xFF95 => 0xFF50, 0xFF96 => 0xFF51, 0xFF97 => 0xFF52, 0xFF98 => 0xFF53, 0xFF99 => 0xFF54, 0xFF9C => 0xFF57, 0xFF9F => K_DELETE, _ => sym }
+}
+
+/// Where a key takes the cursor in a text.
+priv fn step_of(sym: u64, ctrl: bool) -> Option<shot.Step> {
+    match sym {
+        0xFF50 => .Some(if ctrl { .Start } else { .LineStart })
+        0xFF51 => .Some(if ctrl { .WordLeft } else { .Left })
+        0xFF52 => .Some(.Up)
+        0xFF53 => .Some(if ctrl { .WordRight } else { .Right })
+        0xFF54 => .Some(.Down)
+        0xFF57 => .Some(if ctrl { .End } else { .LineEnd })
+        _ => .None
+    }
+}
+
 priv fn arrow_of(sym: u64) -> Option<(f64, f64)> {
     match sym {
         0xFF51 => .Some((-1.0, 0.0))
@@ -71,7 +89,7 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
     if b != 1 { return .None }
     let act = act_at(e.hits.view_of(), x, y)
     if !(act is .None) {
-        if !(act is .Color(_) | .Grab(_) | .Back | .Tail) { e.finish_typing() }
+        if !(act is .Color(_) | .Grab(_) | .Back | .Tail | .ShowFonts | .ShowTextSizes | .Choose(_) | .Nothing) { e.finish_typing() }
         if act is .Grab(k) {
             let r = e.hits[hit_at(e.hits.view_of(), x, y).to_u64()].r
             e.doc.checkpoint()
@@ -92,6 +110,11 @@ priv fn Editor.on_press(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config)
 
 priv fn Editor.on_wheel(mut e: Editor, up: bool, ctrl: bool, f: shot.Font, mut cfg: Config) -> Act {
     let (x, y) = (e.mx, e.my)
+    if e.lists() && act_at(e.hits.view_of(), x, y) is .Choose(_) {
+        e.list.scroll(up)
+        e.win.dirty = true
+        return .None
+    }
     if act_at(e.hits.view_of(), x, y) is .Grab(k) {
         let (lo, hi) = k.range()
         let step = (hi - lo) / (if k is .Threshold { 80.0 } else { 32.0 })
@@ -110,6 +133,10 @@ priv fn Editor.press_canvas(mut e: Editor, mods: u32, f: shot.Font, cfg: Config)
     let grip = e.handle_at(f, x, y)
     let under = e.doc.hit(f, ix, iy, slop)
     let was_typing = e.typing != 0
+    let now = std.sys.Clock.now()
+    let twice = now - e.last_click < 350_000_000
+    e.last_click = now
+    if was_typing && grip.is_none() && e.point_cursor(f, ix, iy, slop, twice, mods & SHIFT != 0) { return }
     if was_typing {
         // Pulling at the text itself is no reason to put it away.
         let same = grip.is_some() || under == Option.Some(e.typing)
@@ -127,9 +154,6 @@ priv fn Editor.press_canvas(mut e: Editor, mods: u32, f: shot.Font, cfg: Config)
         e.touch()
         return
     }
-    let now = std.sys.Clock.now()
-    let twice = now - e.last_click < 350_000_000
-    e.last_click = now
     // The picked object's handles win over everything under them.
     if grip is .Some(id) {
         e.doc.checkpoint()
@@ -143,14 +167,35 @@ priv fn Editor.press_canvas(mut e: Editor, mods: u32, f: shot.Font, cfg: Config)
     e.press_background(ix, iy, was_typing, mods & CTRL != 0, cfg)
 }
 
+/// Puts the cursor where the text being typed was pressed, ready to select from there. False beside the text.
+priv fn Editor.point_cursor(mut e: Editor, f: shot.Font, ix: f64, iy: f64, slop: f64, twice: bool, extend: bool) -> bool {
+    let .Some(i) = e.doc.index_of(e.typing) else { return false }
+    if !(e.doc.now.objects[i].part_at(f, ix, iy, slop) is .Some(.All | .Body)) { return false }
+    let at = e.doc.now.objects[i].text_index(f, ix, iy)
+    if twice && !extend { e.cursor = shot.word_at(e.doc.now.objects[i].text, at) }
+    else {
+        e.cursor = shot.Cursor { at, from: if extend { e.cursor.from } else { at } }
+        e.drag = .Mark
+    }
+    e.win.dirty = true
+    true
+}
+
+/// Begins typing in a text, with the cursor at its end.
+priv fn Editor.type_in(mut e: Editor, i: u64) {
+    e.picked = e.doc.now.objects[i].id
+    e.typing = e.picked
+    e.cursor = shot.Cursor.to(e.doc.now.objects[i].text.len())
+    e.win.dirty = true
+}
+
 priv fn Editor.press_object(mut e: Editor, id: u64, ix: f64, iy: f64, slop: f64, twice: bool, copies: bool, f: shot.Font) {
     let .Some(i) = e.doc.index_of(id) else { return }
     e.sel = .None
     e.doc.checkpoint()
     if twice && e.doc.now.objects[i].kind is .Text {
-        e.picked = id
-        e.typing = id
-        e.win.dirty = true
+        e.type_in(i)
+        let _ = e.point_cursor(f, ix, iy, slop, false, false)
         return
     }
     let part = if copies { shot.Part.All } else { e.doc.now.objects[i].part_at(f, ix, iy, slop) ?? .All }
@@ -258,6 +303,7 @@ priv fn Editor.on_motion(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config
     match e.drag {
         .Idle | .Zoom => {}
         .Slide { .. } => e.slide(x, f, mut cfg)
+        .Mark => if e.doc.index_of(e.typing) is .Some(i) { e.cursor = shot.Cursor { at: e.doc.now.objects[i].text_index(f, ix, iy), from: e.cursor.from } }
         .Pan { mx, my, ox, oy } => if !e.fitted {
             e.ox = ox - (x - mx) / e.zoom
             e.oy = oy - (y - my) / e.zoom
@@ -335,7 +381,7 @@ priv fn Editor.on_release(mut e: Editor, ev: Event, cfg: Config) {
     e.drag = .Idle
     e.win.dirty = true
     match was {
-        .Idle | .Pan | .Marquee => {}
+        .Idle | .Pan | .Marquee | .Mark => {}
         .Zoom { x, y } => {
             let (ax, ay) = e.img(x, y)
             let (bx, by) = e.img(e.mx, e.my)
@@ -423,8 +469,7 @@ priv fn Editor.place_text(mut e: Editor, i: u64, click: bool, pulled: bool) {
         e.doc.now.objects[i].x1 += size * 0.3 + 14.0
         e.doc.now.objects[i].y1 += if e.doc.now.objects[i].y0 + size * 3.0 + 16.0 > e.doc.now.crop.bottom() { -size * 2.0 - 16.0 } else { size * 0.3 + 14.0 }
     }
-    e.picked = id
-    e.typing = id
+    e.type_in(i)
     e.touch()
 }
 
@@ -458,7 +503,7 @@ pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) ->
         .SelectTool => e.pick_tool(.None)
         .More => { cfg.more_tools = !cfg.more_tools; e.popover = .Closed }
         .Undo => { e.finish_typing(); let _ = e.doc.undo(); e.picked = 0; e.touch() }
-        .Redo => { let _ = e.doc.redo(); e.picked = 0; e.touch() }
+        .Redo => { e.finish_typing(); let _ = e.doc.redo(); e.picked = 0; e.touch() }
         .Turn(k, v) => e.turn(k, v, mut cfg)
         .Measure { vertical } => {
             if e.tool != Option.Some(shot.Kind.Ruler) { e.pick_tool(.Some(.Ruler)) }
@@ -467,6 +512,7 @@ pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) ->
         }
         .ShowBackdrop => { e.picked = 0; e.popover = if e.popover is .Backdrop { .Closed } else { .Backdrop } }
         .Backdrop(b) => { e.doc.checkpoint(); e.doc.now.backdrop = b; e.doc.settle(); e.touch() }
+        .ShowFonts | .ShowTextSizes | .Choose(_) => return e.list_action(act, mut cfg)
         .ShowSize => e.popover = if e.popover is .Size { .Closed } else { .Size }
         .Scale(v) => {
             e.popover = .Closed
@@ -509,6 +555,7 @@ pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) ->
 priv fn Editor.turn(mut e: Editor, k: Knob, v: f64, mut cfg: Config) {
     if k is .Size {
         e.restyle(shot.Style { size: v, ..e.style() })
+        if e.focus() == Option.Some(shot.Kind.Text) { cfg.last_size = std.f64.round(shot.text_pixels(v)).to_u64() }
         return
     }
     e.begin()
@@ -523,6 +570,40 @@ priv fn Editor.turn(mut e: Editor, k: Knob, v: f64, mut cfg: Config) {
     e.end()
     if !(k is .Threshold) { e.touch() }
 }
+
+/// Opens and closes the lists for texts. Finding and reading fonts is up to the program.
+priv fn Editor.list_action(mut e: Editor, act: Act, mut cfg: Config) -> Act {
+    match act {
+        .ShowFonts => if e.popover is .Fonts { e.popover = .Closed } else { return act }
+        .ShowTextSizes => if e.popover is .TextSizes { e.popover = .Closed } else {
+            e.list = List.new(["$n px" for n in TEXT_SIZES], "${std.f64.round(shot.text_pixels(e.style().size)).to_u64()} px")
+            e.popover = .TextSizes
+        }
+        .Choose(i) => {
+            if e.popover is .Fonts { return act }
+            e.popover = .Closed
+            if i < 16 { e.turn(.Size, shot.text_size_of(TEXT_SIZES[i].to_f64()), mut cfg) }
+        }
+        _ => {}
+    }
+    .None
+}
+
+/// Opens the list of fonts. The program knows which there are.
+pub fn Editor.open_fonts(mut e: Editor, move names: Vec<str>, f: shot.Font) {
+    e.list = List.new(move names, face_name(f, e.style().font))
+    e.popover = .Fonts
+    e.win.dirty = true
+}
+
+/// The font chosen from that list, which closes it.
+pub fn Editor.chosen_font(mut e: Editor, i: u64) -> Option<str> {
+    if !(e.popover is .Fonts) || i >= e.list.items.len() { return .None }
+    e.popover = .Closed
+    .Some(e.list.items[i].clone())
+}
+
+pub fn Editor.set_font(mut e: Editor, n: u64) { e.restyle(shot.Style { font: n, ..e.style() }) }
 
 priv fn Editor.style_action(mut e: Editor, act: Act, f: shot.Font) -> Act {
     let s = e.style()
@@ -563,7 +644,7 @@ priv fn Editor.on_key(mut e: Editor, ev: Event, f: shot.Font, mut cfg: Config) -
     let alt = ev.mods() & ALT != 0
     e.shift = shift || raw == 0xFFE1 || raw == 0xFFE2
     e.win.dirty = true
-    if e.typing != 0 && !ctrl && e.type_key(raw, typed) { return .None }
+    if e.typing != 0 && e.type_key(off_pad(raw), typed, ctrl, shift, f) { return .None }
     if ctrl { return e.on_ctrl_key(sym, shift, f, mut cfg) }
     if alt {
         if sym == 's' || sym == 'd' {
@@ -661,33 +742,52 @@ priv fn Editor.shortcut(mut e: Editor, sym: u64, shift: bool, f: shot.Font, mut 
 }
 
 /// Typing into a label. False leaves the key to the usual shortcuts.
-priv fn Editor.type_key(mut e: Editor, sym: u64, typed: str) -> bool {
+priv fn Editor.type_key(mut e: Editor, sym: u64, typed: str, ctrl: bool, shift: bool, f: shot.Font) -> bool {
     let .Some(i) = e.doc.index_of(e.typing) else { return false }
-    match sym {
-        K_ESC => e.finish_typing()
-        K_RETURN | K_ENTER => e.doc.now.objects[i].text.push("\n")
-        K_BACK => {
-            let n = e.doc.now.objects[i].text.len()
-            if n > 0 {
-                let at = e.doc.now.objects[i].text.floor_char_boundary(n - 1)
-                let kept: str = e.doc.now.objects[i].text[0..at].clone()
-                e.doc.now.objects[i].text = move kept
-            }
-        }
-        _ => {
-            if typed.is_empty() { return true }
-            e.doc.now.objects[i].text.push(typed)
-        }
+    if step_of(sym, ctrl) is .Some(s) {
+        e.cursor = e.doc.now.objects[i].step(f, e.cursor, s, shift)
+        return true
     }
-    e.touch()
+    if ctrl && !(sym == K_BACK || sym == K_DELETE) { return e.type_ctrl_key(i, lower(sym), shift) }
+    match sym {
+        K_ESC => if e.lists() { e.popover = .Closed } else { e.finish_typing() }
+        K_RETURN | K_ENTER => e.write(i, "\n")
+        K_BACK | K_DELETE => {
+            // What the cursor passes on its way goes.
+            let s: shot.Step = if sym == K_BACK { if ctrl { .WordLeft } else { .Left } } else { if ctrl { .WordRight } else { .Right } }
+            if !e.cursor.marks() { e.cursor = e.doc.now.objects[i].step(f, e.cursor, s, true) }
+            e.write(i, "")
+        }
+        _ => if !typed.is_empty() { e.write(i, typed) }
+    }
     true
+}
+
+priv fn Editor.type_ctrl_key(mut e: Editor, i: u64, sym: u64, shift: bool) -> bool {
+    let (lo, hi) = e.cursor.range()
+    match sym {
+        'a' => e.cursor = shot.Cursor { at: e.doc.now.objects[i].text.len(), from: 0 }
+        // Without a selection, Ctrl+C is for the picture as always.
+        'c' | 'x' => {
+            if shift || lo == hi { return false }
+            e.clip = e.doc.now.objects[i].text[lo..hi].clone()
+            if sym == 'x' { e.write(i, "") }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Puts words at the cursor of the text being typed, instead of what's selected.
+priv fn Editor.write(mut e: Editor, i: u64, s: str) {
+    e.doc.now.objects[i].type_text(mut e.cursor, s)
+    e.touch()
 }
 
 /// Adds pasted text to the label being typed. False when nothing is being typed.
 pub fn Editor.paste_text(mut e: Editor, s: str) -> bool {
     let .Some(i) = e.doc.index_of(e.typing) else { return false }
-    e.doc.now.objects[i].text.push(s)
-    e.touch()
+    e.write(i, s.replace("\r\n", "\n"))
     true
 }
 

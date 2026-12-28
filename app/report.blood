@@ -8,7 +8,7 @@ shareable extern service Patience {
 /// Prints what a bug report needs to know about this computer. It names no files, folders, windows
 /// or settings, so that it can be posted as it is. Each line is printed as soon as it's known: if
 /// the desktop doesn't answer, what came before is still there, and shows where it got stuck.
-pub fn report() needs { Desktop, XCallbacks, Patience, std.sys.Stdio } {
+pub fn report() needs { Desktop, Patience, std.sys.Stdio } {
     let _ = Patience.limit(10)
     print_out("bloodshot $VERSION\n")
     row("system", system_name(std.sys.Fs.read_text("/etc/os-release") ?? ""))
