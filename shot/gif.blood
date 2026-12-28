@@ -1,0 +1,158 @@
+namespace shot
+
+/// How long each picture shows, in hundredths of a second.
+priv const TURN: u32 = 100
+/// How many colours one picture of a GIF can have.
+priv const COLOURS: u64 = 256
+
+/// A GIF that shows two pictures of the same size in turn, for ever. None if their sizes differ, or
+/// are too much for one.
+///
+/// A GIF has few colours, so both pictures get the same ones, and each colour becomes the same one
+/// everywhere. Whatever didn't change between the two then doesn't flicker either.
+pub fn before_after(before: svg.Canvas, after: svg.Canvas) -> Option<Vec<u8>> {
+    let w = before.width
+    let h = before.height
+    if (after.width, after.height) != (w, h) || w > 65_535 || h > 65_535 || w * h > image.DEFAULT_MAX_PIXELS { return .None }
+    try {
+        let a = image.flatten_rgba(to_image(before), 0xFFFFFF)?
+        let b = image.flatten_rgba(to_image(after), 0xFFFFFF)?
+        share_colours(mut a.pixels, mut b.pixels)
+        let out: Vec<u8> = []
+        out.push_bytes(b"GIF89a")
+        word(mut out, w.to_u32())
+        word(mut out, h.to_u32())
+        // Eight bits a colour, and each picture brings its own table of them.
+        out.push_bytes(b"\x70\x00\x00")
+        out.push_bytes(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00")
+        add_picture(mut out, a)?
+        add_picture(mut out, b)?
+        out.push(0x3B)
+        .Some(move out)
+    } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None }
+}
+
+priv fn word(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255).to_u8())
+    out.push((v >> 8).to_u8())
+}
+
+/// Blood's own encoder writes GIFs of one picture. This moves the picture out of such a file, with
+/// its table of colours, and says how long to show it.
+priv fn add_picture(mut out: Vec<u8>, im: image.Image) fails { image.Error } {
+    let one = image.gif_encode(im)?
+    let size = one[10] & 7
+    let at: u64 = 13 + (6u64 << size.to_u64())
+    if one[10] & 0x80 == 0 || one[at] != 0x2C { fail image.Error.Unsupported }
+    out.push_bytes(b"\x21\xF9\x04\x04")
+    word(mut out, TURN)
+    out.push_bytes(b"\x00\x00")
+    out.push_bytes(one.view_of()[at..at + 9])
+    out.push(0x80 | size)
+    out.push_bytes(one.view_of()[13..at])
+    out.push_bytes(one.view_of()[at + 10..one.len() - 1])
+}
+
+/// A colour, how many pixels have it, and where it is among those seen.
+@derive(Copy)
+priv struct Shade { rgb: u32, n: u64, at: u64 }
+
+/// Neighbouring colours that become one: where they are in the list, what that one is, how far off
+/// they are from it altogether, and in which channel the most.
+@derive(Copy)
+priv struct Group { from: u64, to: u64, mean: [f64; 3], error: f64, widest: u32 }
+
+/// Leaves two pictures with at most 256 colours between them. If they have no more, nothing changes.
+priv fn share_colours(mut a: Vec<u8>, mut b: Vec<u8>) {
+    // Each colour with how many pixels have it, and later with what it becomes.
+    let seen: Map<u32, u64> = Map.new()
+    count_colours(a.view_of(), mut seen)
+    count_colours(b.view_of(), mut seen)
+    if seen.len() <= COLOURS { return }
+    let shades: Vec<Shade> = Vec.with_capacity(seen.len())
+    for i in 0..seen.len() { shades.push(Shade { rgb: seen.keys_view()[i], n: seen.values_view()[i], at: i }) }
+    let groups = split(mut shades)
+    let becomes = seen.values_view_mut()
+    for g in groups {
+        let rgb: u64 = 0
+        for k in 0..3u64 { rgb |= std.f64.round(g.mean[k]).to_u64() << (k * 8) }
+        for i in g.from..g.to { becomes[shades[i].at] = rgb }
+    }
+    recolour(mut a, seen)
+    recolour(mut b, seen)
+}
+
+priv fn count_colours(px: [u8], mut seen: Map<u32, u64>) {
+    let i: u64 = 0
+    while i < px.len() {
+        let rgb = std.bytes.load_u32_le(px, i) & 0xFFFFFF
+        // Most pixels are like the one before.
+        let n: u64 = 0
+        while i < px.len() && std.bytes.load_u32_le(px, i) & 0xFFFFFF == rgb { n += 1; i += 4 }
+        let at = seen.ensure(rgb, 0)
+        let counts = seen.values_view_mut()
+        counts[at] += n
+    }
+}
+
+priv fn recolour(mut px: Vec<u8>, becomes: Map<u32, u64>) {
+    let from: u32 = 0xFFFFFFFF
+    let to: u32 = 0
+    let i: u64 = 0
+    while i < px.len() {
+        let rgb = std.bytes.load_u32_le(px.view_of(), i) & 0xFFFFFF
+        if rgb != from { from = rgb; to = (becomes.lookup(rgb) ?? 0).to_u32() }
+        std.bytes.store_u32_le(mut px.items, i, 0xFF000000 | to)
+        i += 4
+    }
+}
+
+/// Sorts colours into groups. The one that loses the most is split in two until there are 256.
+priv fn split(mut shades: Vec<Shade>) -> Vec<Group> {
+    let groups: Vec<Group> = [group(shades.view_of(), 0, shades.len())]
+    while groups.len() < COLOURS {
+        let worst: u64 = 0
+        for i in 1..groups.len() { if groups[i].error > groups[worst].error { worst = i } }
+        let g = groups[worst]
+        if g.error <= 0.0 { break }
+        // The darker ones to the front.
+        let at = g.from
+        for i in g.from..g.to {
+            if channel(shades[i].rgb, g.widest) > g.mean[g.widest.to_u64()] { continue }
+            let s = shades[i]
+            shades[i] = shades[at]
+            shades[at] = s
+            at += 1
+        }
+        groups[worst] = group(shades.view_of(), g.from, at)
+        groups.push(group(shades.view_of(), at, g.to))
+    }
+    move groups
+}
+
+priv fn channel(rgb: u32, k: u32) -> f64 { (rgb >> k * 8 & 255).to_f64() }
+
+priv fn group(shades: [Shade], from: u64, to: u64) -> Group {
+    let n: f64 = 0.0
+    let sum = [0.0f64; 3]
+    let squares = [0.0f64; 3]
+    for i in from..to {
+        let m = shades[i].n.to_f64()
+        n += m
+        for k in 0..3u64 {
+            let v = channel(shades[i].rgb, k.to_u32())
+            sum[k] += m * v
+            squares[k] += m * v * v
+        }
+    }
+    let g = Group { from, to, mean: [0.0f64; 3], error: 0.0, widest: 0 }
+    let most: f64 = 0.0
+    for k in 0..3u64 {
+        g.mean[k] = sum[k] / n
+        let off = squares[k] - sum[k] * g.mean[k]
+        g.error += off
+        if off > most { most = off; g.widest = k.to_u32() }
+    }
+    if to - from == 1 { g.error = 0.0 }
+    g
+}

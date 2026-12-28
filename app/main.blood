@@ -11,11 +11,12 @@ priv const HELP: str = "Bloodshot takes, marks up and shares screenshots.
 
 Commands
   area  fullscreen  window  any-window  scrolling  repeat  delayed  append
-  ocr  clipboard  show  previous  next  settings  quit
+  ocr  clipboard  show  previous  next  gif  settings  quit
 
   grab/area?then=copy,save      say what happens next: copy, save, edit, pin, thumbnail
   grab/delayed=5                wait five seconds
   grab/scrolling/reverse        scroll upwards
+  gif                           save the last two captures as one GIF, before and after
 
 Every command also works as a link, such as bloodshot://grab/area
 "

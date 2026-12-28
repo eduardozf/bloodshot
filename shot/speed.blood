@@ -37,6 +37,13 @@ pub fn bench_png_decode_full_hd(mut b: std.perf.Bencher) -> u64 {
     n
 }
 
+pub fn bench_gif_full_hd(mut b: std.perf.Bencher) -> u64 {
+    let c = sample_screen()
+    let n: u64 = 0
+    while b.step() { n += (before_after(c, c) ?? []).len().black_box() }
+    n
+}
+
 pub fn bench_crop_800x500(mut b: std.perf.Bencher) -> u64 {
     let c = sample_screen()
     let n: u64 = 0

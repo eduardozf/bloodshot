@@ -319,7 +319,7 @@ priv const EDGE: f64 = 8.0
 priv const BIG: [(Quick, Icon, str); 4] = [(.Area, .Area, "Area"), (.Fullscreen, .Screen, "Screen"), (.AnyWindow, .Window, "Window"), (.Ocr, .Scan, "Text")]
 /// The rows under them, and those that wait behind "More".
 priv const ROWS: [(Quick, Icon); 5] = [(.Repeat, .Repeat), (.Delayed, .Timer), (.Scrolling, .Down), (.Show, .Backdrop), (.Append, .Plus)]
-priv const LATER: [(Quick, Icon); 5] = [(.Window, .Window), (.Previous, .Left), (.Next, .Right), (.Clipboard, .Clipboard), (.Open, .Folder)]
+priv const LATER: [(Quick, Icon); 6] = [(.Window, .Window), (.Previous, .Left), (.Next, .Right), (.Gif, .Copy), (.Clipboard, .Clipboard), (.Open, .Folder)]
 
 /// `has_docs` says whether anything was captured yet, and `has_area` whether an area was.
 pub fn Menu.open(c: Conn, cfg: Config, has_docs: bool, has_area: bool, waits: bool) -> Menu needs { Xlib, std.Unsafe, std.sys.Clock, std.sys.Env } {
@@ -328,10 +328,10 @@ pub fn Menu.open(c: Conn, cfg: Config, has_docs: bool, has_area: bool, waits: bo
     // Wayland hides other programs' windows, and can't scroll them.
     let sees_windows = !on_wayland() || !c.window_areas(own).is_empty()
     let offers: Vec<(Quick, str)> = []
-    let order: [Quick; 14] = [.Area, .Fullscreen, .AnyWindow, .Ocr, .Repeat, .Delayed, .Scrolling, .Show, .Append, .Window, .Previous, .Next, .Clipboard, .Open]
+    let order: [Quick; 15] = [.Area, .Fullscreen, .AnyWindow, .Ocr, .Repeat, .Delayed, .Scrolling, .Show, .Append, .Window, .Previous, .Next, .Gif, .Clipboard, .Open]
     for q in order {
         // Commands about an earlier capture appear once there is one.
-        if !has_docs && q is .Append | .Show | .Previous | .Next || !has_area && q is .Repeat { continue }
+        if !has_docs && q is .Append | .Show | .Previous | .Next | .Gif || !has_area && q is .Repeat { continue }
         if !sees_windows && q is .Window | .AnyWindow { continue }
         if on_wayland() && q is .Scrolling { continue }
         let key = ""

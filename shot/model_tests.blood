@@ -192,6 +192,7 @@ test "commands and links" {
     assert Command.parse("bloodshot://grab/area?then=copy,pin")? == Command.Capture { grab: .Area, then: [.Copy, .Pin] }
     assert Command.parse("grab/delayed=10")? == Command.Capture { grab: .Delayed { seconds: 10 }, then: [] }
     assert Command.parse("grab/scrolling/reverse")? == Command.Capture { grab: .Scrolling { up: true }, then: [] }
+    assert Command.parse("bloodshot://gif")? == Command.Gif
     assert Command.parse("load/file//tmp/a.png")? == Command.LoadFile("/tmp/a.png")
     assert (try Command.parse("grab/area?then=explode")).is_err()
     assert (try Command.parse("nope")).is_err()

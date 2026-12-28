@@ -59,7 +59,7 @@ Press Print, drag, let go. An area can be on disk in 8 ms.
 </tr>
 </table>
 
-**And also:** arrows, text, numbered steps, highlighter, spotlight, crop, pin on top, colour picking with contrast, and copying the text or QR code out of anything you can see. Whatever you draw can be moved and resized later.
+**And also:** arrows, text, numbered steps, highlighter, spotlight, crop, pin on top, colour picking with contrast, before-and-after GIFs, and copying the text or QR code out of anything you can see. Whatever you draw can be moved and resized later.
 
 No Electron, no account, no telemetry.
 
@@ -163,6 +163,8 @@ cd bloodshot
 | Ctrl+S | Save |
 | Ctrl+O | Read text or a QR code from the selection or the edited picture |
 | Ctrl+Shift+S | Save the current picture as a new file |
+
+For a before-and-after GIF, capture an area, change something and choose **Repeat last area** in the menu. Then choose **Before-and-after GIF** under **More**. It shows your last two captures in turn, with anything you drew on them.
 
 Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See `bloodshot --help`.
 

@@ -58,7 +58,7 @@ pub fn Knob.range(k: Knob) -> (f64, f64) {
 
 /// Commands offered in the menu and bindable to shortcuts, in menu order.
 @derive(Copy, Eq, Show)
-pub enum Quick { Area, Fullscreen, Window, AnyWindow, Scrolling, Repeat, Delayed, Append, Ocr, Clipboard, Open, Show, Previous, Next, Settings, Quit }
+pub enum Quick { Area, Fullscreen, Window, AnyWindow, Scrolling, Repeat, Delayed, Append, Ocr, Clipboard, Open, Show, Previous, Next, Gif, Settings, Quit }
 
 pub const BINDABLE: [Quick; 11] = [.Area, .Fullscreen, .Window, .AnyWindow, .Scrolling, .Repeat, .Delayed, .Append, .Ocr, .Clipboard, .Show]
 
@@ -68,7 +68,8 @@ pub fn Quick.label(q: Quick) -> str {
         .AnyWindow => "Pick a window", .Scrolling => "Scrolling capture", .Repeat => "Repeat last area"
         .Delayed => "Capture in 3 seconds", .Append => "Add to the last capture", .Ocr => "Copy text or QR code"
         .Clipboard => "Open image from clipboard", .Open => "Open image file…", .Show => "Show last capture"
-        .Previous => "Previous capture", .Next => "Next capture", .Settings => "Settings…", .Quit => "Quit Bloodshot"
+        .Previous => "Previous capture", .Next => "Next capture", .Gif => "Before-and-after GIF"
+        .Settings => "Settings…", .Quit => "Quit Bloodshot"
     }
 }
 
@@ -77,7 +78,7 @@ pub fn Quick.key(q: Quick) -> str {
     match q {
         .Area => "area", .Fullscreen => "fullscreen", .Window => "window", .AnyWindow => "any-window", .Scrolling => "scrolling"
         .Repeat => "repeat", .Delayed => "delayed", .Append => "append", .Ocr => "ocr", .Clipboard => "clipboard"
-        .Show => "show", .Open => "open", .Previous => "previous", .Next => "next", .Settings => "settings", .Quit => "quit"
+        .Show => "show", .Open => "open", .Previous => "previous", .Next => "next", .Gif => "gif", .Settings => "settings", .Quit => "quit"
     }
 }
 

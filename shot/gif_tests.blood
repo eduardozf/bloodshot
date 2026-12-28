@@ -1,0 +1,62 @@
+namespace shot
+
+/// The pictures in a GIF, by Blood's decoder, with how long each shows and how often they all do.
+priv fn played(gif: [u8]) -> (Vec<svg.Canvas>, Vec<u32>, Option<u32>) fails { image.Error } {
+    let r = image.gif_open(gif, image.Caps.default())?
+    let pictures: Vec<svg.Canvas> = []
+    let times: Vec<u32> = []
+    while image.gif_next(gif, mut r)? is .Some(f) {
+        pictures.push(from_image(r.frame().to_owned()))
+        times.push(f.delay_ms)
+    }
+    (move pictures, move times, r.loop_count())
+}
+
+priv fn same(a: svg.Canvas, b: svg.Canvas) -> bool { a.width == b.width && a.height == b.height && a.pixels.view_of().eq(b.pixels.view_of()) }
+
+/// Nineteen thousand colours, and a box of another one.
+priv fn busy(box: u32) -> svg.Canvas fails { svg.Error } {
+    let p = Painter.new(160, 120)?
+    for y in 0..120u64 { for x in 0..160u64 { p.rect(Rect { x: x.to_f64(), y: y.to_f64(), w: 1.0, h: 1.0 }, 0.0, Color.rgb((x + 40 << 16 | y + 90 << 8 | (x + y) / 2).to_u32())) } }
+    p.rect(Rect { x: 20.0, y: 30.0, w: 40.0, h: 20.0 }, 0.0, Color.rgb(box))
+    p.into_canvas()
+}
+
+test "a before-and-after GIF holds both pictures exactly, and never stops" {
+    let a = plain(70, 50, 0xF5F5F5)?
+    let p = Painter.on(a.clone())
+    // One shade apart, which must not get lost.
+    p.rect(Rect { x: 10.0, y: 10.0, w: 30.0, h: 20.0 }, 0.0, Color.rgb(0xF4F4F4))
+    p.rect(Rect { x: 50.0, y: 0.0, w: 20.0, h: 50.0 }, 0.0, Color.rgb(0x2F6FED))
+    let b = p.into_canvas()
+    let (pictures, times, rounds) = played((before_after(a, b) ?? []).view_of())?
+    assert pictures.len() == 2 && same(pictures[0], a) && same(pictures[1], b)
+    assert times == [1000, 1000]
+    // Zero means for ever.
+    assert rounds == Option.Some(0)
+}
+
+test "what's the same in both pictures looks the same in the GIF, however many colours there are" {
+    let a = busy(0xFFFFFF)?
+    let b = busy(0xE52B3F)?
+    let (pictures, _, _) = played((before_after(a, b) ?? []).view_of())?
+    assert pictures.len() == 2
+    let furthest: i32 = 0
+    for y in 0..120i64 {
+        for x in 0..160i64 {
+            let was = color_at(a, x, y)
+            let now = color_at(pictures[0], x, y)
+            if was == color_at(b, x, y) { assert now == color_at(pictures[1], x, y) }
+            for d in [was.r.to_i32() - now.r.to_i32(), was.g.to_i32() - now.g.to_i32(), was.b.to_i32() - now.b.to_i32()] { furthest = std.num.max(furthest, std.num.max(d, -d)) }
+        }
+    }
+    assert furthest <= 12
+    assert color_at(pictures[0], 30, 40) == Color.rgb(0xFFFFFF) && color_at(pictures[1], 30, 40) == Color.rgb(0xE52B3F)
+}
+
+test "see-through pictures lie on white, and pictures of two sizes make no GIF" {
+    let clear = svg.canvas_try_new(8, 8)?
+    let (pictures, _, _) = played((before_after(clear, plain(8, 8, 0x000000)?) ?? []).view_of())?
+    assert same(pictures[0], plain(8, 8, 0xFFFFFF)?)
+    assert before_after(clear, plain(8, 9, 0x000000)?).is_none()
+}

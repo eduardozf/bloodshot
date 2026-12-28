@@ -220,6 +220,7 @@ pub fn App.command(mut a: App, text: str) needs { Desktop } {
         .Capture { grab, then } => a.start(grab, then.clone())
         .Ocr => a.pick_area(.Read, [], false)
         .Show => a.show_editor()
+        .Gif => a.run(.Gif)
         .LoadClipboard => a.run(.Clipboard)
         .LoadFile(p) => a.load_file(p)
         .Settings => a.open_settings(0)
@@ -247,6 +248,7 @@ priv fn App.run(mut a: App, q: Quick) needs { Desktop } {
         .Show => a.show_editor()
         .Previous => if a.docs.is_empty() { a.nothing_yet() } else if a.at > 0 { a.show_at(a.at - 1) } else { a.show_editor() }
         .Next => if a.docs.is_empty() { a.nothing_yet() } else if a.at + 1 < a.docs.len() { a.show_at(a.at + 1) } else { a.show_editor() }
+        .Gif => a.save_gif()
         .Settings => a.open_settings(0)
         .Quit => a.quit = true
     }
@@ -1129,6 +1131,26 @@ priv fn App.save_picture(mut a: App, im: svg.Canvas, half: bool) -> str needs { 
     let path = a.save_file(p.0.view_of(), p.1, w, h)
     if !path.is_empty() { a.note("Saved to $path") }
     path
+}
+
+/// Saves the capture before this one and this one as a GIF that shows them in turn.
+priv fn App.save_gif(mut a: App) needs { Desktop } {
+    if a.docs.is_empty() { a.nothing_yet(); return }
+    if a.at == 0 { a.say("Now capture the same area again", "Repeat last area", .Run(.Repeat)); return }
+    a.docs[a.at - 1].unpack()
+    a.tidy = .Some(std.sys.Clock.now() + SECOND * 3)
+    let earlier: Option<svg.Canvas> = try { .Some(a.docs[a.at - 1].render(a.f)?) } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => .None }
+    let .Some(before) = earlier else { a.say("Couldn't prepare the picture", "", .None); return }
+    let .Some(after) = a.output() else { a.say("Couldn't prepare the picture", "", .None); return }
+    if (before.width, before.height) != (after.width, after.height) { a.say("The last two captures differ in size", "Repeat last area", .Run(.Repeat)); return }
+    if before.pixels.view_of().eq(after.pixels.view_of()) { a.say("The last two captures are the same", "Repeat last area", .Run(.Repeat)); return }
+    if a.cfg.on(.Downscale) {
+        before = halved(before)
+        after = halved(after)
+    }
+    let .Some(gif) = shot.before_after(before, after) else { a.say("These captures are too large for a GIF", "", .None); return }
+    let path = a.save_file(gif.view_of(), "gif", after.width, after.height)
+    if !path.is_empty() { a.note("Saved to $path") }
 }
 
 /// Writes a picture file into the chosen folder and answers its path, or an empty text.

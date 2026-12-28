@@ -12,6 +12,7 @@ pub enum Command {
     Capture { grab: Grab, then: Vec<After> }
     Ocr
     Show
+    Gif
     LoadClipboard
     LoadFile(str)
     Settings
@@ -53,6 +54,7 @@ pub fn Command.parse(text: str) -> Command fails { CommandError } {
     match path {
         "show" => return .Show
         "ocr" => return .Ocr
+        "gif" => return .Gif
         "load/clipboard" => return .LoadClipboard
         "settings" => return .Settings
         "uploads" => return .Uploads
