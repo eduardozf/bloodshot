@@ -85,12 +85,12 @@ For 64-bit Intel and AMD computers on Ubuntu 22.04, Debian 12 or newer. Run this
 ```sh
 (
   set -eu
-  tag=v0.3.2
+  tag=v0.4.0
   file=bloodshot-linux-x86_64.tar.gz
   case "$file" in
-    bloodshot-linux-x86_64.tar.gz) sum=eadce3530eb4679dbbe213443f02b81212138ea510b928adcbab87b53de122f0 ;;
-    bloodshot_amd64.deb) sum=9e1f8bfce55380923b4d93eb403f5477e9b72af9097cd19815bae5fff3537bdb ;;
-    PKGBUILD) sum=a568b329a92271aab4667f818645cf39305793f85e738f23c392e18deaca8bce ;;
+    bloodshot-linux-x86_64.tar.gz) sum=afeea1352acb84a8db494985a121bc5e23e84e19ce908a977e3588f89b2bee71 ;;
+    bloodshot_amd64.deb) sum=80e4399f9add113716cb3105ad44741fab64c01938556237a92d311a3fba7a65 ;;
+    PKGBUILD) sum=6a050b60d7ed8265bf381c4b4e1c102b61166743a2dbe47fa454a5136bb315ea ;;
     *) exit 1 ;;
   esac
   curl --disable -fsSL --proto '=https' --proto-redir '=https' -o "$file" \
