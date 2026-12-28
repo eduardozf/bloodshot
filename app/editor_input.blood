@@ -134,8 +134,10 @@ priv fn Editor.press_canvas(mut e: Editor, mods: u32, f: shot.Font, cfg: Config)
     let under = e.doc.hit(f, ix, iy, slop)
     let was_typing = e.typing != 0
     let now = std.sys.Clock.now()
-    let twice = now - e.last_click < 350_000_000
+    let twice = now - e.last_click < 350_000_000 && std.f64.hypot(x - e.last_x, y - e.last_y) < 6.0
     e.last_click = now
+    e.last_x = x
+    e.last_y = y
     if was_typing && grip.is_none() && e.point_cursor(f, ix, iy, slop, twice, mods & SHIFT != 0) { return }
     if was_typing {
         // Pulling at the text itself is no reason to put it away.
@@ -529,6 +531,7 @@ pub fn Editor.perform(mut e: Editor, act: Act, f: shot.Font, mut cfg: Config) ->
         }
         .ResetCrop => { e.doc.reset_crop(); e.popover = .Closed; e.fitted = true; e.touch() }
         .Rasterize => {
+            e.finish_typing()
             e.sel = .None
             e.picked = 0
             e.popover = .Closed
@@ -787,7 +790,8 @@ priv fn Editor.write(mut e: Editor, i: u64, s: str) {
 /// Adds pasted text to the label being typed. False when nothing is being typed.
 pub fn Editor.paste_text(mut e: Editor, s: str) -> bool {
     let .Some(i) = e.doc.index_of(e.typing) else { return false }
-    e.write(i, s.replace("\r\n", "\n"))
+    // The clipboard may hold no text at all, which is no reason to lose what's selected.
+    if !s.is_empty() { e.write(i, s.replace("\r\n", "\n")) }
     true
 }
 
@@ -835,7 +839,7 @@ priv fn Editor.on_ctrl_key(mut e: Editor, sym: u64, shift: bool, f: shot.Font, m
         'y' => return e.perform(.Redo, f, mut cfg)
         'c' => return e.copy_shortcut(shift)
         'v' => return if shift { .Run(.Clipboard) } else { .PasteImage }
-        'd' => if e.picked != 0 { e.doc.checkpoint(); e.picked = e.doc.duplicate(e.picked, 16.0, 16.0); e.touch() }
+        'd' => { e.finish_typing(); if e.picked != 0 { e.doc.checkpoint(); e.picked = e.doc.duplicate(e.picked, 16.0, 16.0); e.touch() } }
         's' => return if shift { .SaveAs } else { .Save }
         'e' => return .Upload
         'o' => return if shift { .OpenFile } else { .Scan }

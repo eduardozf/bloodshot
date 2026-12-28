@@ -109,6 +109,8 @@ pub struct App {
     priv settings: Vec<Settings>
     /// The input method, for the window something was typed in last.
     priv typing: Vec<Typing>
+    /// The window that got the keyboard last.
+    priv keyboard: u64
     /// A window that couldn't have one.
     priv plain: u64
     /// The fonts there are for texts, by name, and the file of each. Empty until they're wanted.
@@ -144,7 +146,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let app = App {
         origin: origin_of(path), path, restart: false, have: VERSION, look_at: std.sys.Clock.wall().ns + LOOK_FIRST, news: .None, notice: [], download: ""
         c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
-        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], plain: 0, fonts: []
+        editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], keyboard: 0, plain: 0, fonts: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
     app.bind_keys(true)
@@ -1551,16 +1553,28 @@ priv fn App.end_scroll(mut a: App, how: Tick) needs { Desktop } {
 // Events.
 
 pub fn App.handle(mut a: App, mut ev: Event) needs { Desktop } {
-    if !a.typing.is_empty() && a.typing[0].takes(mut ev) { return }
+    if ev.kind() == FOCUS_IN { a.keyboard = ev.window() }
+    if a.composes(mut ev) { return }
     a.dispatch(ev)
     if !a.typing.is_empty() && ev.window() == a.typing[0].window && ev.kind() is FOCUS_IN | FOCUS_OUT { a.typing[0].heed_focus(ev.kind() == FOCUS_IN) }
     a.tend_typing()
 }
 
+/// Whether the input method kept an event. If its program turns out to be gone, another takes over
+/// before the next key.
+priv fn App.composes(mut a: App, mut ev: Event) -> bool needs { Desktop } {
+    if a.typing.is_empty() { return false }
+    let kept = a.typing[0].takes(mut ev)
+    if !a.typing[0].lost() { return kept }
+    a.tend_typing()
+    kept || !a.typing.is_empty() && a.typing[0].takes(mut ev)
+}
+
 /// Gives the window that's being typed in its input method, and lets go of one that's done with.
 priv fn App.tend_typing(mut a: App) needs { Desktop } {
-    let want: u64 = if !a.editor.is_empty() && a.editor[0].is_typing() { a.editor[0].win.id }
-        else if !a.settings.is_empty() && a.settings[0].field.is_some() { a.settings[0].win.id } else { 0 }
+    let want: u64 = if !a.editor.is_empty() && a.editor[0].is_typing() { a.editor[0].win.id } else { 0 }
+    // Both may be typed in. Then it's for the one with the keyboard.
+    if !a.settings.is_empty() && a.settings[0].field.is_some() && (want == 0 || a.keyboard == a.settings[0].win.id) { want = a.settings[0].win.id }
     if !a.typing.is_empty() {
         let w = a.typing[0].window
         let open = !a.editor.is_empty() && a.editor[0].win.id == w || !a.settings.is_empty() && a.settings[0].win.id == w

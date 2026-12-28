@@ -102,6 +102,8 @@ pub struct Editor {
     priv shift: bool
     priv hits: Vec<Hit>
     priv last_click: u64
+    priv last_x: f64
+    priv last_y: f64
     priv number: str
 }
 
@@ -130,7 +132,7 @@ pub fn Editor.open(c: Conn, move doc: shot.Doc, cfg: Config, styles: Vec<shot.St
         win: move win, doc: move doc, tool: .None, sel: .None, picked: 0, clip: "", say: ""
         flat: svg.Canvas { width: 0, height: 0, pixels: [] }, view: [], under: [], tools: [], shown: [], bar_dirty: false, backing: [], frame: shot.Rect {}, stale: true
         zoom: 1.0, ox: 0.0, oy: 0.0, fitted: true, drag: .Idle, probe: .Off, upright: false, popover: .Closed, typing: 0, cursor: shot.Cursor {}, list: List.new([], ""), list_at: shot.Rect {}
-        styles: styles.clone(), held: .None, mx: -1.0, my: -1.0, space: false, zed: false, shift: false, hits: [], last_click: 0, number: ""
+        styles: styles.clone(), held: .None, mx: -1.0, my: -1.0, space: false, zed: false, shift: false, hits: [], last_click: 0, last_x: 0.0, last_y: 0.0, number: ""
     }
 }
 

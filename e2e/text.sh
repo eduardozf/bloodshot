@@ -39,27 +39,52 @@ wait_for holds mmmmmmmm && ok "a double click selects a word" || bad "double cli
 drag $((cx-140)) $((cy-55)) $((cx+300)) $((cy-55)); snap text-3; xdotool key BackSpace; sleep 0.1; xdotool key ctrl+a ctrl+c; sleep 0.4
 got=$(xclip -selection clipboard -o); case $got in m|mm|mmm|mmmm|mmmmm|mmmmmm) ok "dragging selects";; *) bad "dragging: $got";; esac
 
+# What must leave the text alone.
+xdotool key ctrl+a; xdotool type 'alpha beta'; xdotool key ctrl+shift+Left
+xclip -selection clipboard -t image/png -i "$HOME/wall.png"; xdotool key ctrl+v; sleep 0.4
+typed 'alpha beta' "pasting a picture leaves the selected text"
+xdotool key ctrl+a; xdotool type 'mmmmmmmm nnnnnnnn'; sleep 0.5
+xdotool mousemove $((cx-140)) $((cy-55)) click 1 mousemove $((cx+60)) $((cy-55)) click 1; xdotool type x; sleep 0.2
+xdotool key ctrl+a ctrl+c; sleep 0.4; got=$(xclip -selection clipboard -o); [ ${#got} = 18 ] && ok "two clicks apart are no double click" || bad "clicks apart: $got"
+xdotool key ctrl+a; xdotool type 'alpha beta'; copy "$HOME/one.png"; xdotool key ctrl+shift+Left ctrl+d; sleep 0.2
+xdotool key ctrl+x Delete Escape; copy "$HOME/two.png"; same_picture "$HOME/one.png" "$HOME/two.png" && ok "after a duplicate, Ctrl+X leaves the first text" || bad "duplicating while typing"
+
+# The settings, while a text is still being typed.
+click $((cx-140)) $((cy-55)); xdotool click --repeat 2 --delay 60 1; sleep 0.2
+"$BIN" settings; S=$(window "Bloodshot settings"); place "$S"; sleep 0.3; click $((X+252)) $((Y+32)); click $((X+400)) $((Y+142))
+xdotool key ctrl+a dead_acute e; wait_for is_conf file-name é && ok "accents in the settings while a text is typed" || bad "settings accent: $(conf file-name)"
+xdotool key Escape Escape; gone "Bloodshot settings"; place "$W"; xdotool windowfocus "$W"; sleep 0.2
+xdotool key ctrl+a dead_tilde o; typed õ "and in that text again"
+
+# Merging ends the typing, so a picture can be pasted after it.
+xdotool key ctrl+shift+r; sleep 0.3; copy "$HOME/merged.png"; convert -size 80x80 xc:red "$HOME/red.png"
+xclip -selection clipboard -t image/png -i "$HOME/red.png"; xdotool key ctrl+v; sleep 0.4; xdotool key Escape; copy "$HOME/pasted.png"
+! same_picture "$HOME/merged.png" "$HOME/pasted.png" && ok "a picture can be pasted after merging" || bad "pasting after merging"
+
 # The font and its size. Their controls lie in the strip over the tools, and the lists open upwards.
-strip=$((Y+HEIGHT-95)); last=$((strip-41))
-xdotool key ctrl+a; xdotool type Font; copy "$HOME/plain.png"
+# Every picture has the same text at the same place, so only its font and size can make it differ.
+fresh() { "$BIN" quit; gone Bloodshot; start; xdotool key t; click $((cx-200)) $((cy-100)); xdotool type Font; copy "$1"; }
+again() { xdotool key Escape Delete; click $((cx-200)) $((cy-100)); xdotool type Font; copy "$1"; }
+differ() { ! same_picture "$1" "$2"; }
+fresh "$HOME/plain.png"; strip=$((Y+HEIGHT-95)); last=$((strip-41))
 click $((cx+42)) $strip; sleep 0.2; snap text-4-sizes; click $((cx+42)) $last
 wait_for is_conf last-text-size 60 && ok "a size from the list is remembered" || bad "size: $(conf last-text-size)"
+again "$HOME/large.png"; differ "$HOME/plain.png" "$HOME/large.png" && ok "and the next text has it" || bad "size not used"
 click $((cx-42)) $strip; sleep 0.4; snap text-5-fonts; click $((cx-42)) $last; sleep 0.4
-FONT=$(conf last-text-font); [ -n "$FONT" ] && [ "$FONT" != Default ] && ok "and so is a font, $FONT" || bad "font: $FONT"
-xdotool type s; snap text-6-chosen; copy "$HOME/chosen.png"; ! same_picture "$HOME/plain.png" "$HOME/chosen.png" && ok "the text changes, and typing goes on" || bad "the text looks the same"
-# The same place again, since a text lies further from where it points the larger it is.
-xdotool key Escape Delete; click $((cx-200)) $((cy-100)); xdotool type Fonts; copy "$HOME/chosen.png"
-fresh() { "$BIN" quit; gone Bloodshot; start; xdotool key t; click $((cx-200)) $((cy-100)); xdotool type "$1"; copy "$2"; }
-fresh Fonts "$HOME/again.png"; same_picture "$HOME/chosen.png" "$HOME/again.png" && ok "the next start begins with both" || bad "font or size forgotten"
+FONT=$(conf last-text-font); [ -n "$FONT" ] && [ "$FONT" != Default ] && ok "a font is remembered, $FONT" || bad "font: $FONT"
+again "$HOME/chosen.png"; snap text-6-chosen; differ "$HOME/large.png" "$HOME/chosen.png" && ok "and the next text has it" || bad "font not used"
+fresh "$HOME/again.png"; same_picture "$HOME/chosen.png" "$HOME/again.png" && ok "the next start begins with both" || bad "font or size forgotten"
 
 # What the settings ask for comes first.
 "$BIN" settings; S=$(window "Bloodshot settings"); place "$S"; sleep 0.3; click $((X+471)) $((Y+32)); sleep 0.2; snap text-7-settings
 click $((X+530)) $((Y+98)); sleep 0.4; snap text-8-settings; click $((X+400)) $((Y+163)); wait_for is_conf text-font Default && ok "a font for every capture" || bad "settings font: $(conf text-font)"
+xdotool windowfocus "$S" key Escape; gone "Bloodshot settings"
+fresh "$HOME/font.png"; same_picture "$HOME/font.png" "$HOME/large.png" && ok "only the font is another" || bad "the font from the settings isn't used"
+"$BIN" settings; S=$(window "Bloodshot settings"); place "$S"; sleep 0.3; click $((X+471)) $((Y+32)); sleep 0.2
 click $((X+530)) $((Y+142)); sleep 0.3; click $((X+400)) $((Y+319)); wait_for is_conf text-size 20 && ok "and a size" || bad "settings size: $(conf text-size)"
 xdotool windowfocus "$S" key Escape; gone "Bloodshot settings"
-fresh Font "$HOME/fixed.png"; ! same_picture "$HOME/fixed.png" "$HOME/again.png" || bad "the settings changed nothing"
-place "$W"; xdotool key 9; click $((cx+42)) $((Y+HEIGHT-95)); sleep 0.2; click $((cx+42)) $((Y+HEIGHT-136)); sleep 0.4
-[ "$(conf text-size)" = 20 ] && [ "$(conf last-text-size)" != 60 ] && fresh Font "$HOME/fixed-2.png" && same_picture "$HOME/fixed.png" "$HOME/fixed-2.png" && ok "a choice in the editor doesn't change them" || bad "settings: $(conf text-size), $(conf last-text-size)"
+fresh "$HOME/fixed.png"; differ "$HOME/fixed.png" "$HOME/large.png" && differ "$HOME/fixed.png" "$HOME/plain.png" && ok "the size, too" || bad "the size from the settings isn't used"
+xdotool key Escape 9; wait_for is_conf last-text-size 46 && fresh "$HOME/fixed-2.png" && same_picture "$HOME/fixed.png" "$HOME/fixed-2.png" && ok "a choice in the editor doesn't change them" || bad "settings: $(conf text-size), $(conf last-text-size)"
 kill -0 $APP 2>/dev/null && ok "it's still running" || bad "crashed"
 "$BIN" quit
 exit $FAILS
