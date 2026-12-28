@@ -21,6 +21,9 @@ C=$(convert "$OUT/wl-1.png" -unique-colors -format '%w' info: 2>/dev/null); [ "$
 xdotool mousemove 100 100; sleep 0.1; xdotool mousedown 1 mousemove 200 200 mousemove 400 300; sleep 0.1; xdotool mouseup 1; sleep 0.8
 [ "$(clip)" = 300x200 ] && ok "the picker works through XWayland" || bad "area: $(clip)"
 "$BIN" quit; sleep 0.5
+# In a Flatpak a session started from a console doesn't say Wayland, and its socket is out of reach. The X server still tells.
+D=$(FLATPAK_ID=a.b.c XDG_SESSION_TYPE=tty WAYLAND_DISPLAY= "$BIN" --diagnose)
+echo "$D" | grep -q 'Wayland with XWayland' && ok "a Flatpak in a session started from a console is told it's Wayland" || bad "diagnose: $D"
 # Again without grim, against a portal that answers the way GNOME's and KDE's do.
 mkdir "$HOME/bin"; for t in fc-match; do ln -s "$(command -v $t)" "$HOME/bin/$t"; done
 cp "$OUT/wl-1.png" "$HOME/portal shot.png"

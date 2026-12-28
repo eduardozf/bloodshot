@@ -13,7 +13,13 @@ pub fn report() needs { Desktop, Patience, std.sys.Stdio } {
     print_out("bloodshot $VERSION\n")
     // In a Flatpak, that file is about the runtime.
     row("system", system_name(std.sys.Fs.read_text(if sandboxed() { "/run/host/os-release" } else { "/etc/os-release" }) ?? ""))
-    if sandboxed() { row("package", "Flatpak") }
+    if sandboxed() {
+        row("package", "Flatpak")
+        if Xlib.open_display(.None) is .Some(d) {
+            name_session(d)
+            let _ = Xlib.close_display(d)
+        }
+    }
     let x11 = !(std.sys.Env.var("DISPLAY") ?? "").is_empty()
     row("session", if on_wayland() { if x11 { "Wayland with XWayland" } else { "Wayland without XWayland" } } else if x11 { "X11" } else { "unknown" })
     let desktop = desktop_name(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "")
