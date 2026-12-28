@@ -56,6 +56,8 @@ pub struct App {
     priv unsaved: str
     /// It couldn't be used, or its password prompt was turned down, so uploads don't try again.
     priv no_keyring: bool
+    /// The connection to the keyring, from when it's first needed.
+    priv vault: Option<BusConn>
     /// An invisible window that owns selections and receives commands.
     priv home: Win
     priv offer: Offer
@@ -145,7 +147,7 @@ pub fn App.new(c: Conn, move f: shot.Font) -> App needs { Desktop } {
     let path = own_path()
     let app = App {
         origin: origin_of(path), path, restart: false, have: VERSION, look_at: std.sys.Clock.wall().ns + LOOK_FIRST, news: .None, notice: [], download: ""
-        c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
+        c, quit: false, f: move f, saved: cfg.dump(), unsaved: "", no_keyring: false, vault: .None, cfg: move cfg, home: move home, offer: Offer {}, docs: [], at: 0, tidy: .None
         editor: [], overlay: [], styles: first_styles(), spare: [], used: false, camera: [], resting: Resting {}, no_camera: false, full: .None, raw: [], asking: .None, straight: false, saved_early: "", refused: false, allowed: false, heard: false, still: false, holds: false, signed: false, pins: [], pin_count: 0, thumb: [], toast: [], menu: [], settings: [], typing: [], keyboard: 0, plain: 0, fonts: []
         tray: [], pending: .None, scroll: [], last_area: .None, jobs: [], links: move links, bound: [], drop_from: 0, drag_out: .None
     }
@@ -1185,7 +1187,7 @@ priv fn App.heed_typed(mut a: App) needs { Desktop } {
         if a.cfg.which() != a.cfg.over { return }
         let names = names_in(a.cfg.left)
         if !a.cfg.kept.is_empty() { names.push(a.cfg.kept.clone()) }
-        let rest = forget_secrets(names, false)
+        let rest = forget_secrets(mut a.vault, names, false)
         if !rest.is_empty() { a.say("Couldn't take the secret key out of your keyring", "", .None) }
         let stays = false
         a.cfg.left = ""
@@ -1211,7 +1213,7 @@ priv fn App.leave(mut a: App, name: str) { a.cfg.left = if a.cfg.left.is_empty()
 priv fn App.put_away(mut a: App, secret: str, typed: bool) -> bool needs { Desktop } {
     a.no_keyring = true
     let .Some(name) = random_name() else { return false }
-    let taken = keep_secret(name, secret)
+    let taken = keep_secret(mut a.vault, name, secret)
     a.heed_file()
     match taken {
         .No => return false
@@ -1223,8 +1225,9 @@ priv fn App.put_away(mut a: App, secret: str, typed: bool) -> bool needs { Deskt
     if !a.cfg.kept.is_empty() { a.leave(std.mem.take(mut a.cfg.kept)) }
     a.cfg.kept = name.clone()
     a.cfg.texts[setting_index(.SecretKey)] = ""
-    // The settings on disk still count on the earlier one until they're written.
-    if a.write_settings() { a.cfg.left = names_of(forget_secrets(names_in(a.cfg.left), true)) }
+    // The settings on disk still count on the earlier one until they're written. Whoever typed a new
+    // one may be asked about it.
+    if a.write_settings() { a.cfg.left = names_of(forget_secrets(mut a.vault, names_in(a.cfg.left), !typed)) }
     else if !typed { a.take_back(name); return false }
     if a.cfg.over == "\n$secret" { a.cfg.over = a.cfg.which() }
     true
@@ -1239,7 +1242,7 @@ priv fn App.take_back(mut a: App, name: str) needs { Desktop } {
     a.cfg.kept = disk.kept.clone()
     a.cfg.texts[at] = disk.texts[at].clone()
     a.cfg.left = names_of([n.clone() for n in names_in(a.cfg.left) if n != disk.kept])
-    for n in forget_secrets([name.clone()], true) { a.leave(n) }
+    for n in forget_secrets(mut a.vault, [name.clone()], true) { a.leave(n) }
 }
 
 /// The upload secret, wherever it is. The desktop may ask for a password to hand it over.
@@ -1247,7 +1250,7 @@ priv fn App.secret(mut a: App) -> Option<str> needs { Desktop } {
     a.heed_file()
     if !a.cfg.can_upload() { a.say("Fill in the bucket and its keys first", "", .None); return .None }
     if !a.cfg.kept.is_empty() {
-        let found = kept_secret(a.cfg.kept)
+        let found = kept_secret(mut a.vault, a.cfg.kept)
         if found.is_none() { a.say("Couldn't get the secret key from your keyring", "Check settings", .Run(.Settings)) }
         return found
     }
