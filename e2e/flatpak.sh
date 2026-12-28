@@ -16,7 +16,8 @@ trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 tar -cf "$pack" build/bloodshot.flatpak assets e2e shortcuts.sh
 code=0
 # Privileged, as in e2e/gnome_container.sh: Flatpak's sandbox and the portal's FUSE mount need it.
-docker run -i --name "$name" --privileged --init -e ASK=1 -e LIMIT="${LIMIT:-150}" -e MONITORS=1 \
+# NO_FRAMES, because bloodshot-frame isn't in the package: every picture comes from the portal.
+docker run -i --name "$name" --privileged --init -e ASK=1 -e NO_FRAMES=1 -e LIMIT="${LIMIT:-150}" -e MONITORS=1 \
   -e BIN=/usr/local/bin/bloodshot -e OUT=/tmp/shots -e STEPS=/repo/e2e/flatpak.py "bloodshot-flatpak:$tag" \
   sh -c 'mkdir /repo && tar -x -C /repo && exec sh /repo/e2e/flatpak-image/inside.sh' < "$pack" > "$log" 2>&1 || code=1
 [ -z "${OUT:-}" ] || { mkdir -p "$OUT" && docker cp -q "$name:/tmp/shots/." "$OUT"; } || code=1
