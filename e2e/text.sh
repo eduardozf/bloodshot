@@ -98,7 +98,8 @@ xdotool key Escape 9; wait_for is_conf last-text-size 46 && fresh "$HOME/fixed-2
 
 # A font with CFF outlines, from the list and as the one texts start in. Both must draw the same.
 click $((cx-42)) $strip; sleep 0.4; snap text-9-cff; click $((cx-42)) $((last-28)); wait_for is_conf last-text-font "Bloodshot Check" && ok "a font with CFF outlines is in the list" || bad "CFF font: $(conf last-text-font)"
-again "$HOME/cff.png"; got=$(convert "$HOME/cff.png" -resize 400% png:- | tesseract - - --psm 11 2>/dev/null | tr -d '[:space:]')
+# Only the inside of the label is read, as black on white: tesseract doesn't find it in the whole picture.
+again "$HOME/cff.png"; got=$(convert "$HOME/cff.png" -crop 46x26+224+187 +repage -colorspace Gray -negate -resize 400% png:- | tesseract - - --psm 7 2>/dev/null | tr -d '[:space:]')
 [ "$got" = Font ] && differ "$HOME/cff.png" "$HOME/fixed.png" && ok "and its letters can be read" || bad "CFF letters: $got"
 INTER=$BLOODSHOT_FONT; export BLOODSHOT_FONT="$CFF"; fresh "$HOME/own.png"; snap text-10-cff; export BLOODSHOT_FONT="$INTER"
 same_picture "$HOME/cff.png" "$HOME/own.png" && ok "BLOODSHOT_FONT takes it, too" || bad "BLOODSHOT_FONT with CFF outlines"
