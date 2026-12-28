@@ -1385,14 +1385,14 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
         .Words => a.finish_ocr(about, ok, out.stderr)
         .Upload => a.finish_upload(about, ok, out.stderr)
         .Remove => a.finish_removal(about, ok, out.stderr)
-        .SaveAs(im) => if ok && !said.is_empty() { a.save_as(im, said) }
+        .SaveAs(im) => if ok && !said.is_empty() { a.save_as(im, chosen_file(out.stdout)) }
         .Replace(data) => if ok {
             try {
                 std.sys.Fs.write_atomic(about, data.view_of())?
                 a.note("Saved to $about")
             } catch { std.sys.IoError { .. } => a.say("Couldn't save to $about", "", .None) }
         }
-        .Open => if ok && !said.is_empty() { a.load_file(said) }
+        .Open => if ok && !said.is_empty() { a.load_file(chosen_file(out.stdout)) }
         .Sound => {}
         .Browse => if !ok { a.say("It's at $about", "", .None) }
         .Update => {

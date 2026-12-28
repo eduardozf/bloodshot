@@ -5,6 +5,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 ## Unreleased
 
 - Bloodshot can be built as a Flatpak, with Tesseract, ZBar and curl inside. In its sandbox, captures on Wayland come from the desktop's portal, and it can't set up the GNOME extension or the Print key by itself. [What it may do, and what it can't](packaging/flatpak/README.md). It isn't on Flathub.
+- Saving under a name that ends in a space no longer replaces the file of the same name without one. Opening a file keeps such spaces, too.
 
 ## 0.4.0 – 2026-12-27
 

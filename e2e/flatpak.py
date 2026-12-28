@@ -56,6 +56,12 @@ key(CTRL, SHIFT, S); time.sleep(4); click(65, 102); look("fp-1"); click(*((834, 
 new = until(lambda: glob.glob(f"{HOME}/Capture*.png"), 6); ok(new and until(lambda: size(GdkPixbuf.Pixbuf.new_from_file(new[0])) == (198, 198), 2), "Save As reaches a folder the sandbox doesn't", (new, shots())); look("fp-2")
 key(CTRL, W); time.sleep(0.5)
 
+# The dialog asks before it replaces a file, since Bloodshot doesn't ask again.
+run(f"{DIR}/code.png"); until(lambda: up("Bloodshot"), 10); time.sleep(0.8)
+key(CTRL, SHIFT, S); time.sleep(4); [key(k) for k in (17, 24, 19, 32, 31)]; time.sleep(0.3); click(*((834, 548) if owned("org.gnome.Nautilus") else (828, 55)))
+look("fp-6"); ok(size(GdkPixbuf.Pixbuf.new_from_file(f"{DIR}/words.png")) == (700, 300), "a file that's there isn't replaced without a question")
+key(ESC); time.sleep(0.5); key(ESC); time.sleep(0.5); key(CTRL, W); time.sleep(0.5)
+
 # A folder that isn't the sandbox's to write to must not look like one that is.
 run("quit"); until(lambda: app.poll() is not None, 5)
 c = f"{HOME}/.var/app/{ID}/config/bloodshot/config"; t = open(c).read(); n = conf("count")
