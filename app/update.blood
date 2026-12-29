@@ -56,6 +56,9 @@ pub fn Origin.can_install(o: Origin) -> bool needs { std.sys.Env, std.sys.Fs } {
     match o { .Home => true, .Deb => (std.sys.Fs.exists("/usr/bin/pkexec") ?? false) && (std.sys.Fs.exists("/usr/share/bloodshot/install-update") ?? false), .Arch | .Loose => false }
 }
 
+/// What adds the optional GNOME extension to this copy.
+pub fn Origin.extension_command(o: Origin) -> str { match o { .Deb | .Arch => "bloodshot-setup --extension", .Home | .Loose => "./install.sh --extension" } }
+
 /// The file of a release that suits this copy, and the ending it gets among other downloads.
 pub fn Origin.file(o: Origin) -> (str, str) {
     match o { .Deb => ("bloodshot_amd64.deb", "deb"), .Arch => ("PKGBUILD", "PKGBUILD"), .Home | .Loose => ("bloodshot-linux-x86_64.tar.gz", "tar.gz") }

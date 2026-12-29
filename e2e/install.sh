@@ -157,10 +157,61 @@ test -x "$HOME/.local/bin/bloodshot"
 expect org.gnome.shell enabled-extensions "['someone@else']"
 echo "ok   other extensions stay on"
 
+# Bloodshot's own GNOME extension is for those who ask. The shell is only asked for its version here.
+at=$HOME/.local/share/gnome-shell/extensions/bloodshot@bloodshot
+mine=$HOME/.local/bin/bloodshot
+mkdir "$HOME/shell"
+gnome() { printf '#!/bin/sh\necho GNOME Shell %s\n' "$1" > "$HOME/shell/gnome-shell"; chmod +x "$HOME/shell/gnome-shell"; }
+gnome 48.1
+real=$PATH; PATH=$HOME/shell:$PATH
+on="['someone@else', 'bloodshot@bloodshot']" off="['someone@else']" none="@as []"
+extension() {
+  expect org.gnome.shell enabled-extensions "$1"; expect org.gnome.shell disabled-extensions "$2"
+  if [ -n "$3" ]; then cmp "$3/gnome/extension.js" "$at/extension.js"; cmp "$3/gnome/metadata.json" "$at/metadata.json"
+  elif [ -e "$at" ]; then echo "FAIL the extension is there" >&2; exit 1; fi
+}
+# What it says has to begin like this whenever a new login is due, and only then: 0.4.0 looks for it.
+login() { grep -q '^Log out and in once' "$HOME/said"; }
+quiet() { if login; then echo "FAIL asked for a new login" >&2; exit 1; fi; }
+cp -a . "$HOME/soon"
+printf '#!/bin/sh\necho bloodshot 99.0.0\n' > "$HOME/soon/bin/bloodshot"
+echo '// newer' >> "$HOME/soon/gnome/extension.js"
+update() { "$HOME/soon/install.sh" --update 99.0.0 > "$HOME/said"; test "$("$mine" --version)" = "bloodshot 99.0.0"; }
+again() { rm "$mine"; ./install.sh "$@" > "$HOME/said"; }
+
+./install.sh --autostart > "$HOME/said"; extension "$off" "$none" ""; quiet
+update; extension "$off" "$none" ""; quiet
+again; extension "$off" "$none" ""; quiet
+echo "ok   neither installing nor updating brings the extension"
+again --extension; extension "$on" "$none" .; login
+./install.sh --extension > "$HOME/said"; extension "$on" "$none" .; quiet
+update; extension "$on" "$none" "$HOME/soon"; login
+again --autostart; extension "$on" "$none" .; login
+echo "ok   it comes when asked for, and stays on and up to date"
+gsettings set org.gnome.shell enabled-extensions "$off"; gsettings set org.gnome.shell disabled-extensions "['bloodshot@bloodshot']"
+update; extension "$off" "['bloodshot@bloodshot']" "$HOME/soon"; quiet
+again; extension "$off" "['bloodshot@bloodshot']" .; quiet
+gsettings set org.gnome.shell disabled-extensions "['someone@off', 'bloodshot@bloodshot']"
+again --autostart --extension; extension "$on" "['someone@off']" .; gsettings reset org.gnome.shell disabled-extensions
+echo "ok   switched off, it stays so until it's asked for again"
+./install.sh --remove-extension; extension "$off" "$none" ""; "$mine" --version
+./install.sh --remove-extension; extension "$off" "$none" ""
+update; extension "$off" "$none" ""; quiet
+again --extension; ./install.sh --remove; extension "$off" "$none" ""; test ! -e "$mine"
+echo "ok   it can go by itself, and goes with Bloodshot"
+if ./install.sh --extention 2> "$HOME/said"; then exit 1; fi; grep -q -e '--extension ' "$HOME/said"; test ! -e "$mine"
+gnome 45.3; ./install.sh --extension --autostart > "$HOME/said"; grep -q "can't run on this desktop" "$HOME/said"
+extension "$off" "$none" ""; quiet; test -e "$XDG_CONFIG_HOME/autostart/bloodshot.desktop"; "$mine" --version
+rm "$HOME/shell/gnome-shell"; ./install.sh --extension > "$HOME/said"; grep -q "can't run on this desktop" "$HOME/said"; extension "$off" "$none" ""
+gnome 48.1; gsettings set org.gnome.shell disable-user-extensions true
+./install.sh --extension > "$HOME/said"; grep -q 'all extensions switched off' "$HOME/said"; extension "$on" "$none" .; quiet
+gsettings reset org.gnome.shell disable-user-extensions; ./install.sh --remove
+echo "ok   where it can't run, the rest is installed all the same"
+PATH=$real
+
 # Simulate a desktop entry failure during staging, then a failed final rename after the
 # other files changed. Both must preserve the installed files and allow a new attempt.
 ./install.sh
-mine=$HOME/.local/bin/bloodshot
 entry=$HOME/.local/share/applications/bloodshot.desktop
 frame=$HOME/.local/bin/bloodshot-frame
 before=$(sha256sum "$mine" "$frame" "$entry")

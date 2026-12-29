@@ -42,7 +42,7 @@ bandage complexity --fail-on warn
 
 ## How a capture works on Wayland
 
-Bloodshot's windows run through XWayland.
+Bloodshot's windows run through XWayland. The GNOME extension is optional: everything has to work without it, except for shortcuts over GNOME's own open menus.
 
 - **GNOME:** the extension shows a still picture of the screen, the picker opens over it, and `bloodshot-frame` takes the area through PipeWire. GNOME shows its recording sign for that moment, but it's never in the picture. Without the extension, the picker lies over a picture the helper took of the whole desktop, with the real top bar put back in afterwards. Without the helper, or if anything goes wrong with it, pictures come from the desktop portal.
 - **Sway, Hyprland and similar:** `grim` takes the picture first and the picker shows it.
@@ -65,7 +65,7 @@ Change `VERSION` in `app/main.blood` and describe it in `CHANGELOG.md`. After me
 
 The Ed25519 private key is the `BLOODSHOT_UPDATE_KEY` environment secret (PEM). Keep it out of builds, tests, repository secrets and release assets. Treat any workflow that can run on a protected release tag with that environment as trusted. To rotate the key, ship a transition version signed by the current key that also trusts the next one, then switch signers. If the key is lost or compromised, stop publishing and distribute a fresh trusted installation through the manual instructions.
 
-Keep the release filenames and their `.sig` and `.sha256` files stable. The signature covers the three newline-terminated lines in `app/verify.blood`. The checksum files and Sigstore bundle are for independent verification. Keep `install.sh` compatible with both no arguments and `--update VERSION`.
+Keep the release filenames and their `.sig` and `.sha256` files stable. The signature covers the three newline-terminated lines in `app/verify.blood`. The checksum files and Sigstore bundle are for independent verification. Keep `install.sh` compatible with both no arguments and `--update VERSION`: a Bloodshot that updates itself runs the new version's `install.sh` that way, and tells people to log out if it prints a line that begins with `Log out and in once`.
 
 After publication, update the tag and all three first-install hashes in the README through a pull request. Take the hashes from the protected publishing job’s summary.
 

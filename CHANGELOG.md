@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
+## Unreleased
+
+- On GNOME, installing Bloodshot no longer adds its GNOME Shell extension. Everything works without it, except that Print can't capture GNOME's own menus while they're open. **Capture in 3 seconds** can. To have Print do it too, run `./install.sh --extension`, or `bloodshot-setup --extension` with a package, and log out and in once.
+- If you have the extension, it stays as it is, on or off, and updates keep it up to date. `--remove-extension` takes out only the extension.
+- `install.sh` says so when it doesn't know an option, instead of installing.
+- Bloodshot's menu no longer asks you to log out for an extension you've switched off.
+
 ## 0.4.0 – 2026-12-27
 
 - **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.

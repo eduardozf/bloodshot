@@ -84,6 +84,8 @@ gsettings set $media.custom-keybinding:$at/mine/ command 'my program'
 before=$(state)
 bloodshot-setup --remove; same
 bloodshot-setup --autostart; bloodshot-setup
+[ "$(gsettings get $shell enabled-extensions)" = "['mine@me', 'other@me']" ]
+bloodshot-setup --extension --autostart; bloodshot-setup
 [ "$(gsettings get $shell enabled-extensions)" = "['mine@me', 'other@me', 'bloodshot@bloodshot']" ]
 [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/', '$at/bloodshot-area/', '$at/bloodshot-screen/']" ]
 [ "$(gsettings get $media.custom-keybinding:$at/bloodshot-area/ command)" = "'/usr/bin/bloodshot area'" ]
@@ -196,11 +198,26 @@ refuses ~/bin:$PATH --autostart; bloodshot-setup
 gsettings get $media.custom-keybinding:$at/bloodshot-area/ command | grep -Fx "'/usr/bin/bloodshot area'"
 bloodshot-setup --remove
 [ "$(gsettings get $media custom-keybindings)" = "['$at/mine/', '/org/my shortcut/']" ]; [ "$(gsettings get $media.custom-keybinding:$at/mine/ command)" = "'my program'" ]
-# An extension you've switched off stays off, and you're told.
-gsettings set $shell disabled-extensions "['bloodshot@bloodshot']"; before=$(gsettings get $shell enabled-extensions)
-bloodshot-setup | grep 'gnome-extensions enable'; [ "$(gsettings get $shell enabled-extensions)" = "$before" ]; bloodshot-setup --remove
-gsettings set $shell disabled-extensions '[]'; gsettings set $shell disable-user-extensions true
-bloodshot-setup | grep 'all extensions switched off'; [ "$(gsettings get $shell disable-user-extensions)" = true ]; bloodshot-setup --remove
+# The extension only comes on when it's asked for, and can go without the rest.
+lists() { gsettings get $shell enabled-extensions; gsettings get $shell disabled-extensions; }
+are() { [ "$(lists)" = "$1
+$2" ]; }
+on="['mine@me', 'other@me', 'bloodshot@bloodshot']" off="['mine@me', 'other@me']"
+test -f /usr/share/gnome-shell/extensions/bloodshot@bloodshot/extension.js; are "$off" '@as []'
+bloodshot-setup > ~/said; are "$off" '@as []'; if grep -i extension ~/said; then exit 1; fi
+bloodshot-setup --extension | grep 'log out and in once'; are "$on" '@as []'; bloodshot-setup --autostart; are "$on" '@as []'
+bloodshot-setup --remove-extension; are "$off" '@as []'; [ -e $auto ]; gsettings get $media custom-keybindings | grep bloodshot-area
+bloodshot-setup --remove-extension; are "$off" '@as []'; bloodshot-setup --remove
+# One you've switched off stays off until then.
+gsettings set $shell disabled-extensions "['third@me', 'bloodshot@bloodshot']"; bloodshot-setup; are "$off" "['third@me', 'bloodshot@bloodshot']"
+bloodshot-setup --extension; are "$on" "['third@me']"; bloodshot-setup --remove; are "$off" "['third@me']"; gsettings reset $shell disabled-extensions
+gsettings set $shell disable-user-extensions true
+bloodshot-setup --extension | grep 'all extensions switched off'; [ "$(gsettings get $shell disable-user-extensions)" = true ]; bloodshot-setup --remove; gsettings reset $shell disable-user-extensions
+# Lost or failing writes don't pass for success, and an older GNOME gets the rest.
+bloodshot-setup; before=$(state); fake '"set org.gnome.shell enabled-extensions"*'; refuses ~/bin:$PATH --extension
+sed -i 's/exit 1 ;;/exit 0 ;;/' ~/bin/gsettings; refuses ~/bin:$PATH --extension; bloodshot-setup --remove
+printf '#!/bin/sh\necho GNOME Shell 45.3\n' > ~/bin/gnome-shell; chmod +x ~/bin/gnome-shell; rm ~/bin/gsettings
+PATH=~/bin:$PATH bloodshot-setup --extension | grep "can't run on this desktop"; are "$off" '@as []'; gsettings get $media custom-keybindings | grep bloodshot-area; bloodshot-setup --remove
 if bloodshot-setup --nonsense; then exit 1; fi
 echo "user done"
 U

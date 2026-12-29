@@ -259,9 +259,10 @@ priv fn App.open_menu(mut a: App) needs { Desktop } {
     a.menu = [Menu.open(a.c, a.cfg, !a.docs.is_empty(), a.last_area.is_some(), extension_waits())]
 }
 
-/// Whether GNOME has our extension but hasn't loaded it yet, which it does only at login.
+/// Whether someone added our extension and GNOME hasn't loaded it yet, which it does only at login.
+/// One that's switched off is loaded, too, and nobody has to do anything about it.
 priv fn extension_waits() -> bool needs { Desktop } {
-    on_gnome() && !can_hold() && has_extension()
+    on_gnome() && !can_hold() && has_extension() && shell_misses_extension()
 }
 
 pub fn has_extension() -> bool needs { std.sys.Env, std.sys.Fs } {
@@ -1964,7 +1965,7 @@ pub fn App.draw(mut a: App) -> bool needs { Desktop } {
         else if a.editor[0].bar_dirty { a.editor[0].redraw_bar(c, a.f, a.cfg); any = true }
     }
     for i in 0..a.pins.len() { if a.pins[i].win.dirty { a.pins[i].draw(c); any = true } }
-    if !a.settings.is_empty() && a.settings[0].win.dirty { a.settings[0].draw(c, a.f, a.cfg, a.links, a.holds); any = true }
+    if !a.settings.is_empty() && a.settings[0].win.dirty { a.settings[0].draw(c, a.f, a.cfg, a.links, a.holds, a.origin); any = true }
     if !a.thumb.is_empty() && a.thumb[0].win.dirty { a.thumb[0].draw(c, a.f, a.cfg); any = true }
     if !a.notice.is_empty() && a.notice[0].win.dirty { a.notice[0].draw(c, a.f); any = true }
     if !a.toast.is_empty() && a.toast[0].win.dirty { a.toast[0].draw(c, a.f); any = true }

@@ -430,8 +430,8 @@ pub fn Menu.draw(mut m: Menu, c: Conn, f: shot.Font) needs { Xlib, std.Unsafe } 
             .LogOut => {
                 u.drop(h.r, 10.0, if hot { ACCENT } else { LIFT })
                 u.icon(.Leave, h.r.x + 12.0, h.r.y + 13.0, 20.0, TEXT)
-                let _ = u.text(f, "Log out once to finish setting up", 13.0, h.r.x + 42.0, h.r.y + 19.5, TEXT)
-                let _ = u.text(f, "Then you can capture GNOME's own menus.", 11.0, h.r.x + 42.0, h.r.y + 35.0, ink)
+                let _ = u.text(f, "Log out once to load the extension", 13.0, h.r.x + 42.0, h.r.y + 19.5, TEXT)
+                let _ = u.text(f, "Then shortcuts catch open menus too.", 11.0, h.r.x + 42.0, h.r.y + 35.0, ink)
             }
             .More => {
                 if hot { u.p.rect(h.r, 8.0, LIFT) }
