@@ -44,9 +44,11 @@ countdown("overview", lambda: key(125), 300, 100, 1300, 800); key(ESC); time.sle
 click(960, 15); time.sleep(0.4); key(PRINT); time.sleep(1.5); ok(not picker(), "Print can't be heard over GNOME's calendar"); key(ESC); key(ESC); time.sleep(0.6)
 click(960, 572); time.sleep(0.5); key(PRINT); ok(until(picker, 5), "over a program's menu, it opens the picker"); key(ESC); key(ESC); time.sleep(0.6)
 
-# Bloodshot's menu asks for a new login only while there's an extension GNOME hasn't loaded.
+# Bloodshot's menu asks for a new login only while there's an extension that would come on with it.
 def tall():
     subprocess.run([BIN], timeout=5); until(menu_at, 5); time.sleep(0.3); h = menu_at()[2]; key(ESC); time.sleep(0.5); return h
-plain = tall(); shutil.copytree(f"{here}/../gnome", f"{HOME}/.local/share/gnome-shell/extensions/bloodshot@bloodshot"); added = tall()
-ok(added == plain + 52, "only a new extension has Bloodshot's menu ask for a new login", (plain, added))
+plain = tall(); shutil.copytree(f"{here}/../gnome", f"{HOME}/.local/share/gnome-shell/extensions/bloodshot@bloodshot")
+def height(enabled, disabled, all_off): gset("org.gnome.shell", "enabled-extensions", enabled); gset("org.gnome.shell", "disabled-extensions", disabled); gset("org.gnome.shell", "disable-user-extensions", all_off); return tall()
+OURS = "['bloodshot@bloodshot']"; added = height(OURS, "[]", "false"); ok(added == plain + 52, "for an extension that's new and switched on, Bloodshot's menu asks for a new login", (plain, added))
+others = [height("['another@one']", "[]", "false"), height(OURS, OURS, "false"), height(OURS, "[]", "true")]; ok(others == [plain] * 3, "but not for one that's off, by itself or with all others", (plain, others))
 ok(app.poll() is None, "it's still running"); print(heard("bloodshot"))

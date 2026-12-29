@@ -260,9 +260,31 @@ priv fn App.open_menu(mut a: App) needs { Desktop } {
 }
 
 /// Whether someone added our extension and GNOME hasn't loaded it yet, which it does only at login.
-/// One that's switched off is loaded, too, and nobody has to do anything about it.
+/// One that's switched off, by itself or with all others, won't come on with a new login either.
 priv fn extension_waits() -> bool needs { Desktop } {
-    on_gnome() && !can_hold() && has_extension() && shell_misses_extension()
+    on_gnome() && !can_hold() && has_extension() && shell_misses_extension() && switched_on(output_of("gsettings", ["list-recursively", "org.gnome.shell"]))
+}
+
+/// Whether GNOME's settings, one to a line as gsettings lists them, let our extension run.
+priv fn switched_on(said: str) -> bool {
+    let on = false
+    for line in said.split("\n") {
+        let ours = line.contains("'bloodshot@bloodshot'")
+        if line == "org.gnome.shell disable-user-extensions true" || ours && line.starts_with("org.gnome.shell disabled-extensions ") { return false }
+        if ours && line.starts_with("org.gnome.shell enabled-extensions ") { on = true }
+    }
+    on
+}
+
+test "only an extension that GNOME's settings let run is worth a new login" {
+    let on = "org.gnome.shell enabled-extensions ['a@b', 'bloodshot@bloodshot']\n"
+    let none_off = "org.gnome.shell disable-user-extensions false\norg.gnome.shell disabled-extensions @as []\n"
+    assert switched_on("${on}${none_off}")
+    assert switched_on("${none_off}${on}org.gnome.shell disabled-extensions ['a@b']\n")
+    assert !switched_on("${none_off}org.gnome.shell enabled-extensions ['a@b']\n")
+    assert !switched_on("${on}org.gnome.shell disable-user-extensions true\n")
+    assert !switched_on("${on}org.gnome.shell disabled-extensions ['bloodshot@bloodshot']\n")
+    assert !switched_on("")
 }
 
 pub fn has_extension() -> bool needs { std.sys.Env, std.sys.Fs } {

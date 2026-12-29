@@ -202,11 +202,30 @@ echo "ok   it can go by itself, and goes with Bloodshot"
 if ./install.sh --extention 2> "$HOME/said"; then exit 1; fi; grep -q -e '--extension ' "$HOME/said"; test ! -e "$mine"
 gnome 45.3; ./install.sh --extension --autostart > "$HOME/said"; grep -q "can't run on this desktop" "$HOME/said"
 extension "$off" "$none" ""; quiet; test -e "$XDG_CONFIG_HOME/autostart/bloodshot.desktop"; "$mine" --version
-rm "$HOME/shell/gnome-shell"; ./install.sh --extension > "$HOME/said"; grep -q "can't run on this desktop" "$HOME/said"; extension "$off" "$none" ""
+# As if there were no shell at all, even where the system has one.
+printf '#!/bin/sh\nexit 127\n' > "$HOME/shell/gnome-shell"; ./install.sh --extension > "$HOME/said"; grep -q "can't run on this desktop" "$HOME/said"; extension "$off" "$none" ""
 gnome 48.1; gsettings set org.gnome.shell disable-user-extensions true
 ./install.sh --extension > "$HOME/said"; grep -q 'all extensions switched off' "$HOME/said"; extension "$on" "$none" .; quiet
 gsettings reset org.gnome.shell disable-user-extensions; ./install.sh --remove
 echo "ok   where it can't run, the rest is installed all the same"
+# Settings that aren't kept don't pass for success, whether gsettings reports it or not: it ends the calls
+# that match $2 with $1, and stores nothing. The rest is what to run, which has to fail.
+lose() {
+  printf '#!/bin/sh\ncase "$*" in %s) exit %s ;; esac\nexec /usr/bin/gsettings "$@"\n' "$2" "$1" > "$HOME/broken/gsettings"; shift 2
+  if PATH="$HOME/broken:$PATH" ./install.sh "$@" > "$HOME/said" 2>&1; then echo "FAIL $* hid a lost write" >&2; exit 1; fi; quiet
+}
+for code in 0 1; do
+  gsettings set org.gnome.shell enabled-extensions "$off"
+  lose $code 'set*enabled-extensions*' --extension; grep -q "couldn't be switched on" "$HOME/said"; extension "$off" "$none" .; "$mine" --version
+  gsettings set org.gnome.shell disabled-extensions "['bloodshot@bloodshot']"
+  lose $code 'set*disabled-extensions*' --extension; extension "$on" "['bloodshot@bloodshot']" .
+  gsettings reset org.gnome.shell disabled-extensions
+  lose $code 'set*enabled-extensions*' --remove-extension; extension "$on" "$none" .
+  lose $code 'set*enabled-extensions*' --remove; extension "$on" "$none" .; "$mine" --version
+done
+lose 1 list-schemas --remove-extension; extension "$on" "$none" .
+./install.sh --remove; extension "$off" "$none" ""
+echo "ok   it stays until GNOME has really switched it off, and says when it couldn't be switched on"
 PATH=$real
 
 # Simulate a desktop entry failure during staging, then a failed final rename after the

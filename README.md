@@ -147,11 +147,13 @@ A shortcut can't do that by itself, as GNOME ignores shortcuts while one of its 
 It's never added unless you ask, because it runs inside GNOME Shell, the program behind your whole desktop.
 
 ```sh
-./install.sh --extension           # in the folder of the newest release, then log out and in once
+./install.sh --extension           # in the folder of a release after 0.4.0, then log out and in once
 ./install.sh --remove-extension    # takes out only the extension
 ```
 
 With a package, that's `bloodshot-setup --extension` and `bloodshot-setup --remove-extension`. Updates keep the extension as you have it: on, off or not there. You can also switch it off in GNOME's Extensions app.
+
+These options are newer than 0.4.0. That version and older ones add the extension without asking, and their `install.sh` adds it again whichever of the two you give it. With one of those, switch it off in the Extensions app. It then stays off when you update.
 
 ## Shortcuts
 
