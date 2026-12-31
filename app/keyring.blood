@@ -16,20 +16,20 @@ shareable extern service Vault {
 priv const DAEMON: str = "org.freedesktop.DBus"
 priv const SECRETS: str = "org.freedesktop.secrets"
 priv const SERVICE: str = "org.freedesktop.Secret.Service"
+priv const PROMPT: str = "org.freedesktop.Secret.Prompt"
 priv const HOME: str = "/org/freedesktop/secrets"
 /// How long the desktop may show its own password prompt.
 priv const PATIENCE: u64 = 60_000_000_000
 
-/// A connection of its own, since waiting for a prompt drops every other message on it. The
-/// keyring forgets the session once it's closed.
 priv struct Keyring { c: BusConn, session: str, quiet: bool }
 
 /// Whether the keyring took a secret. It may have one it doesn't give back.
 pub enum Taken { Yes, No, Perhaps }
 
-/// Keeps a secret under a name of its own, next to any other, and reads that one back.
-pub fn keep_secret(name: str, secret: str) -> Taken needs { Bus, Vault, std.sys.Clock } {
-    let .Some(k) = Keyring.open(false) else { return .No }
+/// Keeps a secret under a name of its own, next to any other, and reads that one back. `line` is
+/// the program's connection to the keyring, for all of these.
+pub fn keep_secret(mut line: Option<BusConn>, name: str, secret: str) -> Taken needs { Bus, Vault, std.sys.Clock } {
+    let .Some(k) = Keyring.open(mut line, false) else { return .No }
     defer k.close()
     let tried = false
     provide { std.mem.Arena } {
@@ -37,34 +37,35 @@ pub fn keep_secret(name: str, secret: str) -> Taken needs { Bus, Vault, std.sys.
             let shelf = k.shelf()?
             if shelf.is_empty() || !k.unlock(shelf)? { return .No }
             tried = true
-            if k.create(shelf, name, secret)? && k.find(name)? == Option.Some(secret.clone()) { .Yes } else { .Perhaps }
+            if k.create(shelf, name, secret)? && k.read(k.items(name)? ?? [])? == Option.Some(secret.clone()) { .Yes } else { .Perhaps }
         } catch { std.Malformed { .. } => if tried { .Perhaps } else { .No } }
     }
 }
 
 /// The secret with this name. The desktop may ask for the keyring's password first.
-pub fn kept_secret(name: str) -> Option<str> needs { Bus, Vault, std.sys.Clock } {
-    let .Some(k) = Keyring.open(false) else { return .None }
+pub fn kept_secret(mut line: Option<BusConn>, name: str) -> Option<str> needs { Bus, Vault, std.sys.Clock } {
+    let .Some(k) = Keyring.open(mut line, false) else { return .None }
     defer k.close()
-    provide { std.mem.Arena } { try { k.find(name)? } catch { std.Malformed { .. } => .None } }
+    provide { std.mem.Arena } { try { k.read(k.seek(name)? ?? [])? } catch { std.Malformed { .. } => .None } }
 }
 
 /// Takes secrets out of the keyring, and answers the names of those that may still be there. A
-/// quiet one leaves what's locked, instead of asking for a password.
-pub fn forget_secrets(names: Vec<str>, quiet: bool) -> Vec<str> needs { Bus, Vault, std.sys.Clock } {
+/// quiet one leaves what's locked, instead of asking for a password. So does one that was turned
+/// down, for the rest of the names.
+pub fn forget_secrets(mut line: Option<BusConn>, names: Vec<str>, quiet: bool) -> Vec<str> needs { Bus, Vault, std.sys.Clock } {
     let left: Vec<str> = []
     if names.is_empty() { return move left }
-    let .Some(k) = Keyring.open(quiet) else { return names.clone() }
+    let .Some(k) = Keyring.open(mut line, quiet) else { return names.clone() }
     defer k.close()
     for name in names {
         let gone = provide { std.mem.Arena } { try { k.forget(name)? } catch { std.Malformed { .. } => false } }
-        if !gone { left.push(name.clone()) }
+        if !gone { left.push(name.clone()); k.quiet = true }
     }
     move left
 }
 
 priv fn Keyring.forget(k: Keyring, name: str) -> bool needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
-    let .Some(items) = k.items(name)? else { return false }
+    let .Some(items) = k.seek(name)? else { return false }
     for item in items {
         if !k.unlock(item)? { return false }
         let .Some(r) = k.call(item, "org.freedesktop.Secret.Item", "Delete", .None)? else { return false }
@@ -154,11 +155,35 @@ priv fn It.put_marks(mut i: It, name: str) needs { Bus, std.mem.Arena } fails { 
 }
 
 /// What a call passes along.
-priv enum With { None, Hello, Name(str), Marks(str), These(str), Session(str), Item(str, str, str) }
+priv enum With { None, Hello, Name(str), Marks(str), These(str), Session(str), Property(str, str), Item(str, str, str) }
 
-priv fn Keyring.open(quiet: bool) -> Option<Keyring> needs { Bus, Vault } {
-    let .Some(c) = Vault.open(0, 0) else { return .None }
+/// The connection there is, or a new one if the bus has gone. Nothing else uses it, since waiting
+/// for a prompt drops every other message. It stays, because KeePassXC only remembers what it let a
+/// program read for as long as that program is connected.
+priv fn connect(mut line: Option<BusConn>) -> Option<BusConn> needs { Bus, Vault } {
+    if line is .Some(c) {
+        if Bus.pump(c, 0) != 0 {
+            // Other programs' prompts since the last time.
+            while Bus.next(c) is .Some(m) { Bus.unref(m) }
+            return line
+        }
+        Vault.hang_up(c)
+        Vault.unref(c)
+    }
+    line = Vault.open(0, 0)
+    let .Some(c) = line else { return .None }
     Bus.keep_running(c, 0)
+    provide { std.mem.Arena } {
+        try {
+            Bus.add_match(c, std.ffi.CStr.from_str("type='signal',interface='$PROMPT',member='Completed'")?, 0)
+            Bus.add_match(c, std.ffi.CStr.from_str("type='signal',sender='$DAEMON',interface='$DAEMON',member='NameOwnerChanged',arg0='$SECRETS'")?, 0)
+        } catch { std.Malformed { .. } => {} }
+    }
+    line
+}
+
+priv fn Keyring.open(mut line: Option<BusConn>, quiet: bool) -> Option<Keyring> needs { Bus, Vault } {
+    let .Some(c) = connect(mut line) else { return .None }
     let k = Keyring { c, session: "", quiet }
     provide { std.mem.Arena } {
         try {
@@ -169,13 +194,15 @@ priv fn Keyring.open(quiet: bool) -> Option<Keyring> needs { Bus, Vault } {
             }
         } catch { std.Malformed { .. } => {} }
     }
-    if k.session.is_empty() { k.close(); return .None }
+    if k.session.is_empty() { return .None }
     .Some(k)
 }
 
-priv fn Keyring.close(k: Keyring) needs { Vault } {
-    Vault.hang_up(k.c)
-    Vault.unref(k.c)
+/// Ends the session, but not the connection.
+priv fn Keyring.close(k: Keyring) needs { Bus, Vault } {
+    provide { std.mem.Arena } {
+        try { if k.call(k.session, "org.freedesktop.Secret.Session", "Close", .None)? is .Some(r) { Bus.unref(r) } } catch { std.Malformed { .. } => {} }
+    }
 }
 
 priv fn Keyring.call(k: Keyring, path: str, face: str, name: str, with: With) -> Option<BusMessage> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
@@ -192,6 +219,7 @@ priv fn Keyring.call(k: Keyring, path: str, face: str, name: str, with: With) ->
         }
         .Name(s) => it.put('s', s)?
         .Session(s) => it.put('o', s)?
+        .Property(face, name) => { it.put('s', face)?; it.put('s', name)? }
         .Marks(name) => it.put_marks(name)?
         .These(o) => {
             let list = it.open('a', "o")?
@@ -239,6 +267,54 @@ priv fn Keyring.shelf(k: Keyring) -> str needs { Bus, Vault, std.mem.Arena } fai
     if path == "/" { "" } else { path }
 }
 
+priv fn Keyring.property(k: Keyring, path: str, face: str, name: str) -> Option<BusMessage> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    k.call(path, "org.freedesktop.DBus.Properties", "Get", .Property(face.clone(), name.clone()))?
+}
+
+/// Whether a collection is open. One that doesn't say may not be.
+priv fn Keyring.is_open(k: Keyring, shelf: str) -> bool needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    let .Some(r) = k.property(shelf, "org.freedesktop.Secret.Collection", "Locked")? else { return false }
+    let it = It.read(r)
+    let v = it.inside()
+    let open = v.kind() == 'b' && v.number() == 0
+    Bus.unref(r)
+    open
+}
+
+/// Every collection, the one new secrets go to first.
+priv fn Keyring.shelves(k: Keyring) -> Vec<str> needs { Bus, Vault, std.mem.Arena } fails { std.Malformed } {
+    let out: Vec<str> = []
+    let first = k.shelf()?
+    if !first.is_empty() { out.push(first) }
+    if k.property(HOME, SERVICE, "Collections")? is .Some(r) {
+        let it = It.read(r)
+        let v = it.inside()
+        for shelf in v.words() { if !out.contains(shelf) { out.push(shelf.clone()) } }
+        Bus.unref(r)
+    }
+    move out
+}
+
+/// Every item for this name, or None if there may be one that didn't turn up: KeePassXC's search
+/// passes over what's locked without a word, and with nothing open it asks for a password itself,
+/// for longer than a call waits. So what's locked is opened first, but only until the item is found.
+priv fn Keyring.seek(k: Keyring, name: str) -> Option<Vec<str>> needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
+    let shelves = k.shelves()?
+    if shelves.is_empty() { return .None }
+    let shut: Vec<str> = []
+    for shelf in shelves { if !k.is_open(shelf)? { shut.push(shelf.clone()) } }
+    if shut.len() < shelves.len() {
+        let .Some(items) = k.items(name)? else { return .None }
+        if !items.is_empty() { return .Some(move items) }
+    }
+    for shelf in shut {
+        if !k.unlock(shelf)? { return .None }
+        let .Some(items) = k.items(name)? else { return .None }
+        if !items.is_empty() { return .Some(move items) }
+    }
+    .Some([])
+}
+
 /// Opens a collection or an item, after the desktop's own prompt if it's locked.
 priv fn Keyring.unlock(k: Keyring, what: str) -> bool needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
     let .Some(r) = k.call(HOME, SERVICE, "Unlock", .These(what.clone()))? else { return false }
@@ -246,6 +322,7 @@ priv fn Keyring.unlock(k: Keyring, what: str) -> bool needs { Bus, Vault, std.sy
     let _ = it.step()
     let prompt = it.word()
     Bus.unref(r)
+    if k.quiet && prompt != "/" { return false }
     k.settle(prompt)?
 }
 
@@ -269,8 +346,8 @@ priv fn Keyring.items(k: Keyring, name: str) -> Option<Vec<str>> needs { Bus, Va
     .Some(move out)
 }
 
-priv fn Keyring.find(k: Keyring, name: str) -> Option<str> needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
-    let .Some(items) = k.items(name)? else { return .None }
+/// The first secret there is in these items.
+priv fn Keyring.read(k: Keyring, items: Vec<str>) -> Option<str> needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
     for item in items {
         if !k.unlock(item)? { continue }
         let .Some(r) = k.call(item, "org.freedesktop.Secret.Item", "GetSecret", .Session(k.session.clone()))? else { continue }
@@ -295,11 +372,8 @@ priv fn Keyring.find(k: Keyring, name: str) -> Option<str> needs { Bus, Vault, s
 /// Shows a prompt the keyring asks for, if any, and answers whether the way is clear.
 priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.sys.Clock, std.mem.Arena } fails { std.Malformed } {
     if prompt == "/" { return true }
-    if prompt.is_empty() || k.quiet { return false }
-    let face = "org.freedesktop.Secret.Prompt"
-    Bus.add_match(k.c, std.ffi.CStr.from_str("type='signal',interface='$face',member='Completed'")?, 0)
-    Bus.add_match(k.c, std.ffi.CStr.from_str("type='signal',sender='$DAEMON',interface='$DAEMON',member='NameOwnerChanged',arg0='$SECRETS'")?, 0)
-    let .Some(r) = k.call(prompt, face, "Prompt", .Name(""))? else { return false }
+    if prompt.is_empty() { return false }
+    let .Some(r) = k.call(prompt, PROMPT, "Prompt", .Name(""))? else { return false }
     // Anyone on the bus can send a signal, so only the keyring's own counts.
     let keyring: str = if Vault.sender(r) is .Some(s) { (s.to_str() ?? "").clone() } else { "" }
     Bus.unref(r)
@@ -307,7 +381,7 @@ priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.
     while std.sys.Clock.now() < until {
         // What came in with the last reply is read first.
         while Bus.next(k.c) is .Some(m) {
-            let ours = Bus.is_signal(m, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str("Completed")?) != 0 && Bus.path(m) is .Some(p) && (p.to_str() ?? "") == prompt && Vault.sender(m) is .Some(s) && (s.to_str() ?? "") == keyring && Vault.has_signature(m, std.ffi.CStr.from_str("bv")?) != 0
+            let ours = Bus.is_signal(m, std.ffi.CStr.from_str(PROMPT)?, std.ffi.CStr.from_str("Completed")?) != 0 && Bus.path(m) is .Some(p) && (p.to_str() ?? "") == prompt && Vault.sender(m) is .Some(s) && (s.to_str() ?? "") == keyring && Vault.has_signature(m, std.ffi.CStr.from_str("bv")?) != 0
             // Without the keyring there's nobody left to answer.
             let moved = Bus.is_signal(m, std.ffi.CStr.from_str(DAEMON)?, std.ffi.CStr.from_str("NameOwnerChanged")?) != 0 && Vault.sender(m) is .Some(s) && (s.to_str() ?? "") == DAEMON
             let it = It.read(m)
@@ -319,6 +393,6 @@ priv fn Keyring.settle(k: Keyring, prompt: str) -> bool needs { Bus, Vault, std.
         }
         if Bus.pump(k.c, 200) == 0 { return false }
     }
-    if k.call(prompt, face, "Dismiss", .None)? is .Some(d) { Bus.unref(d) }
+    if k.call(prompt, PROMPT, "Dismiss", .None)? is .Some(d) { Bus.unref(d) }
     false
 }

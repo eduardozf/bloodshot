@@ -29,6 +29,8 @@ STILL=1 STEPS=$PWD/e2e/gnome_still.py BIN=$PWD/build/bloodshot sh e2e/gnome.sh  
 
 CI runs the unit tests, `e2e/run.sh` and most of the GNOME checks on every pull request: those that the `gnome` job in `.github/workflows/ci.yml` names. There are a few more, `e2e/gnome_*.py`, so run the ones that cover what you change. `e2e/gnome_container.sh` runs them in Docker, for example `e2e/gnome_container.sh ubuntu:24.04 text ruler`. If PipeWire hands over no pictures there, they stop right away, since Bloodshot would quietly take them another way.
 
+`e2e/wallets.sh ubuntu:26.04` keeps the upload key in the real KWallet and the real KeePassXC, in Docker, and types their passwords. Run it when you change `app/keyring.blood`. `e2e/run.sh keyring` does the same with GNOME Keyring, and with stand-ins for what's hard to make a real one do.
+
 `e2e/run.sh update` installs a made-up newer version, in a home folder of its own. It needs the download, too.
 
 Run `e2e/run.sh export` to check OCR and Save As in the editor. For the download, build with `.github/package.sh` first. Then `e2e/install.sh` checks installation and removal with a private settings store and `e2e/ubuntu.sh` runs both packaged programs in an Ubuntu 22.04 Docker container. `e2e/packages.sh` installs, sets up and removes the `.deb` on Ubuntu and the Arch package, in Docker too. What goes where in a package is in `packaging/tree.sh`.
