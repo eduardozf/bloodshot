@@ -77,12 +77,12 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
     let here: Option<bool> = .None
     for (at, sure) in likely(before, marks, h) {
         if at == 0 { here = .Some(sure); break }
+        if !sure && !s.matches_overlap(now, from, to, at) { continue }
         if at < 0 { return .Still }
         let shift = at.to_u64()
         // The previous footer might have disappeared. Still require the minimum overlap
         // in the page itself, even if every pixel of that footer matched.
         if from + shift + s.sticky_bottom + std.num.min(64, h / 4) > h { return .Lost }
-        if !sure && !s.matches_overlap(now, from, to, shift) { continue }
         // What's below the middle is taken again. Some screens draw the pointer into the picture, and
         // so most copies of it go.
         return s.add(now, shift, top, bottom, std.num.max((h - from) / 2, shift) - shift)
@@ -101,10 +101,12 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
 
 /// Overlapping runs can all vote for one repeated stretch. Without enough unique rows,
 /// tolerate just one stray pixel in the whole overlap, however wide the table is.
-priv fn Stitcher.matches_overlap(s: Stitcher, now: [u8], from: u64, to: u64, shift: u64) -> bool {
+priv fn Stitcher.matches_overlap(s: Stitcher, now: [u8], from: u64, to: u64, by: i64) -> bool {
     let stride = s.width * 4
-    let old = s.last.view_of()[(from + shift) * stride..to * stride]
-    within_pixels(old, now[from * stride..(to - shift) * stride], 1)
+    let down = std.num.max(by, 0).to_u64()
+    let up = std.num.max(-by, 0).to_u64()
+    let old = s.last.view_of()[(from + down) * stride..(to - up) * stride]
+    within_pixels(old, now[(from + up) * stride..(to - down) * stride], 1)
 }
 
 /// Whether the page is where it was, and only shows something else there: a large picture that has
@@ -162,7 +164,7 @@ priv fn row_marks(px: [u8], w: u64, from: u64, to: u64) -> Vec<u64> {
 /// goes by rows that `page` has only once. Trying every distance instead takes too long to keep up
 /// with a hand on the wheel. In a table each row may be there more than once, and only several
 /// together tell the place. For the page being where it was less will do, as a film may play in it,
-/// but then it comes with a `false`. For a forward step, `false` asks for a pixel check.
+/// but then it comes with a `false`. For a step in either direction, `false` asks for a pixel check.
 priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
     let votes: Map<i64, u64> = Map.new()
     let unique = places(page)
@@ -181,7 +183,7 @@ priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
         // Less in common than a few lines of text proves nothing.
         if hi < lo + std.num.min(64, h / 4) { continue }
         let (against, supported) = differing(page, part, unique, best, lo, hi)
-        if !supported && best <= 0 { continue }
+        if !supported && best == 0 { continue }
         // With hardly a row that's there only once, all of a large part being the same will do.
         let same = against == 0 && hi - lo >= std.num.max(h / 2, std.num.min(96, h * 2 / 3))
         let sure = same || stands_out(most, next, against / 3, h)

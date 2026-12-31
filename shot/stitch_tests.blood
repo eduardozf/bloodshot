@@ -88,6 +88,12 @@ test "a table whose every row is there many times is joined, too" {
     let next = Painter.on(crop(p.canvas, Rect { y: 11.0, w: 12.0, h: 80.0 })?)
     next.rect(Rect { x: 1.0, y: 1.0, w: 1.0, h: 1.0 }, 0.0, Color.rgb(0xDC1F3A))
     assert noisy.follow(next.into_canvas(), 0) == StitchStep.Added { rows: 11 }
+    assert noisy.follow(crop(p.canvas, Rect { w: 12.0, h: 80.0 })?, 0) is .Still
+    assert noisy.finish().pixels == crop(p.canvas, Rect { w: 12.0, h: 91.0 })?.pixels
+    let back = Stitcher.new(crop(p.canvas, Rect { y: 11.0, w: 12.0, h: 80.0 })?, 20_000)
+    let prev = Painter.on(crop(p.canvas, Rect { w: 12.0, h: 80.0 })?)
+    prev.rect(Rect { x: 1.0, y: 30.0, w: 1.0, h: 1.0 }, 0.0, Color.rgb(0xDC1F3A))
+    assert back.follow(prev.into_canvas(), 0) is .Still
     // Lines look alike, but this is a whole view too far.
     for at in [66u64, 72, 80, 88] { assert s.follow(view_at(p.canvas, at)?, 0) is .Lost }
     assert s.finish().pixels == crop(p.canvas, Rect { w: 12.0, h: 64.0 })?.pixels
