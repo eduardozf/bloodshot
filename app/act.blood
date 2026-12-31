@@ -35,6 +35,8 @@ pub enum Act {
     Run(Quick)
     /// GNOME loads our extension only as a session begins.
     LogOut
+    // The prompt next to a page being scrolled.
+    Finish
     // Settings.
     Page(u8)
     Flip(Flag)

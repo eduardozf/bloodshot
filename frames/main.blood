@@ -13,6 +13,8 @@ pub shareable extern service Pipe {
     fn connect(s: u64, direction: i32, node: u32, flags: u32, @ptr params: [u8], n: u32) -> i32 = "pw_stream_connect";
     fn take(s: u64) -> u64 = "pw_stream_dequeue_buffer";
     fn give(s: u64, buffer: u64) -> i32 = "pw_stream_queue_buffer";
+    /// 1 or more as long as it's connected, or getting there.
+    fn state(s: u64, error: u64) -> i32 = "pw_stream_get_state";
 }
 
 pub shareable extern service Host {
@@ -68,6 +70,11 @@ priv struct Frame { at: u64, stride: u64 }
 /// Once the area has come to rest a 0 follows, or a 1 if the pixels changed since. The
 /// recording is over by then; without a picker the first picture is final, and it's over already
 /// when that comes. This ends when stdin closes.
+///
+/// With a first line `X Y W H 1` it watches that part instead, for a scrolling capture, and shows
+/// the recording sign as long as it runs. Each further line asks for a picture that differs from
+/// the last. File 200 then begins with its width and height, four bytes each, since a scaled screen
+/// has more pixels than the desktop counts. The byte 1 says it's there.
 pub fn main() -> u8 {
     provide { std.sys.Host } { provide { Bus, Pipe, Host, std.Unsafe } { run() } }
 }
@@ -90,13 +97,56 @@ priv fn run() -> u8 needs { Bus, Pipe, Host, std.Unsafe, std.sys.Clock, std.sys.
         if !listen(mut input, -1) { return 0 }
         if next_line(mut input) is .Some(l) {
             n = numbers(l)
-            if n.len() != 4 || n[2] == 0 || n[3] == 0 { return 1 }
+            if n.len() != 4 && !(n.len() == 5 && n[4] == 1) || n[2] == 0 || n[3] == 0 { return 1 }
         }
     }
     let .Some(node) = session.offer(Area { x: n[0].to_i32(), y: n[1].to_i32(), w: n[2].to_i32(), h: n[3].to_i32() }) else { return 1 }
     let (wide, tall) = (n[2], n[3])
-    let .Some(s) = connect_stream(t, node, wide, tall) else { return 1 }
-    receive(session, t, s, wide, tall, mut input)
+    let watching = n.len() == 5
+    let .Some(s) = connect_stream(t, node, if watching { any_size() } else { wanted(wide.to_u32(), tall.to_u32()) }) else { return 1 }
+    if watching { watch(t, s, wide, tall, mut input) } else { receive(session, t, s, wide, tall, mut input) }
+}
+
+/// Hands over the newest picture whenever it's asked for one and there is one.
+priv fn watch(t: u64, s: u64, wide: u64, tall: u64, mut input: Vec<u8>) -> u8 needs { Pipe, Host, std.Unsafe, std.sys.Stdio } {
+    let given: Vec<u8> = []
+    let asked = false
+    // Only the newest frame matters. It's kept until it's wanted, and the others go straight back.
+    let held: u64 = 0
+    loop {
+        if !listen(mut input, 4) { return 0 }
+        if next_line(mut input) is .Some(_) { asked = true }
+        Pipe.lock(t)
+        // Nothing comes any more without PipeWire. The app must know, as the page scrolls on.
+        if Pipe.state(s, 0) < 1 { Pipe.unlock(t); return 1 }
+        let b = Pipe.take(s)
+        while b != 0 {
+            if held != 0 { let _ = Pipe.give(s, held) }
+            held = b
+            b = Pipe.take(s)
+        }
+        let now: Vec<u8> = []
+        if asked && held != 0 {
+            if scaled_frame_in(held, wide, tall) is .Some(f) { now = with_size(f.0, f.1, f.2) }
+            let _ = Pipe.give(s, held)
+            held = 0
+        }
+        Pipe.unlock(t)
+        if now.is_empty() || now.view_of() == given.view_of() { continue }
+        if !show(now, 1) { return 1 }
+        given = move now
+        asked = false
+    }
+}
+
+/// A whole frame's pixels, after its width and height.
+priv fn with_size(f: Frame, w: u64, h: u64) -> Vec<u8> needs { Host, std.Unsafe } {
+    let line = w * 4
+    let out = Vec.filled<u8>(8 + line * h, 0)
+    std.bytes.store_u32_le(mut out.items, 0, w.to_u32())
+    std.bytes.store_u32_le(mut out.items, 4, h.to_u32())
+    for i in 0..h { let _ = Host.copy(mut out.items.slice_mut(8 + i * line, 8 + (i + 1) * line), std.ffi.Ptr.from_raw<u8>(f.at + i * f.stride), line) }
+    move out
 }
 
 priv fn receive(session: Session, t: u64, s: u64, wide: u64, tall: u64, mut input: Vec<u8>) -> u8 needs { Bus, Pipe, Host, std.Unsafe, std.sys.Clock, std.sys.Stdio } {
@@ -125,13 +175,13 @@ priv fn receive(session: Session, t: u64, s: u64, wide: u64, tall: u64, mut inpu
     }
 }
 
-priv fn connect_stream(t: u64, node: u32, wide: u64, tall: u64) -> Option<u64> needs { Pipe, Host, std.Unsafe } {
+priv fn connect_stream(t: u64, node: u32, format: std.ffi.MutPtr<u32>) -> Option<u64> needs { Pipe, Host, std.Unsafe } {
     Pipe.lock(t)
     // PipeWire holds on to its table of callbacks. Ours is empty: this looks for frames itself.
     let events = lasting(Vec.filled<u32>(24, 0))
     let s = Pipe.stream(Pipe.loop_get(t), c"bloodshot-frame", Pipe.properties(c"media.type=Video media.category=Capture media.role=Screen module.rt=false mem.allow-mlock=false"), events, 0)
     let params = Vec.filled<u8>(16, 0)
-    std.bytes.store_u64_le(mut params.items, 0, wanted(wide.to_u32(), tall.to_u32()).raw())
+    std.bytes.store_u64_le(mut params.items, 0, format.raw())
     std.bytes.store_u64_le(mut params.items, 8, few().raw())
     // Connect by itself, and map the memory.
     let joined = if s == 0 { -1 } else { Pipe.connect(s, 0, node, 1 | 4, params.view_of(), 2) }
@@ -309,6 +359,11 @@ priv fn wanted(w: u32, h: u32) -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe }
     lasting([128, 15, 0x40003, 3, 1, 0, 4, 3, 2, 0, 2, 0, 4, 3, 1, 0, 0x20001, 0, 4, 3, 8, 0, 0x20003, 0, 8, 10, w, h, 0x20004, 0, 8, 11, 0, 1])
 }
 
+/// The same in whatever size it comes.
+priv fn any_size() -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe } {
+    lasting([104, 15, 0x40003, 3, 1, 0, 4, 3, 2, 0, 2, 0, 4, 3, 1, 0, 0x20001, 0, 4, 3, 8, 0, 0x20004, 0, 8, 11, 0, 1])
+}
+
 /// Asks for three buffers instead of sixteen, which take longer to set up than all the rest.
 priv fn few() -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe } { lasting([32, 15, 0x40004, 5, 1, 0, 4, 4, 3, 0]) }
 
@@ -321,6 +376,29 @@ priv fn lasting(all: Vec<u32>) -> std.ffi.MutPtr<u32> needs { Host, std.Unsafe }
 
 /// Finds the pixels of a `pw_buffer`, if it holds a whole frame.
 priv fn frame_in(b: u64, w: u64, h: u64) -> Option<Frame> needs { std.Unsafe } {
+    let .Some((f, size)) = pixels_in(b) else { return .None }
+    if f.stride < w * 4 || size < f.stride * h { .None } else { .Some(f) }
+}
+
+/// The same for a frame that may have more pixels than `w` by `h`, with how many it has.
+priv fn scaled_frame_in(b: u64, w: u64, h: u64) -> Option<(Frame, u64, u64)> needs { std.Unsafe } {
+    let .Some((f, size)) = pixels_in(b) else { return .None }
+    let .Some((wide, tall)) = scaled_size(f.stride, size, w, h) else { return .None }
+    .Some((f, wide, tall))
+}
+
+/// How many pixels an area of `w` by `h` has in a frame of `size` bytes, `stride` a row. GNOME puts
+/// nothing between the rows, and scales both ways alike.
+priv fn scaled_size(stride: u64, size: u64, w: u64, h: u64) -> Option<(u64, u64)> {
+    let wide = stride / 4
+    let rows = size / stride
+    // Each was rounded on its own. In a narrow and tall area part of a pixel across stands for
+    // several rows.
+    if wide < w || rows * w + w < h * (wide - 1) || rows * w > h * (wide + 1) + w { .None } else { .Some((wide, rows)) }
+}
+
+/// Where a `pw_buffer` has its pixels, and how many bytes of them there are.
+priv fn pixels_in(b: u64) -> Option<(Frame, u64)> needs { std.Unsafe } {
     let inner = word(b)
     if inner == 0 || half(inner + 4) == 0 { return .None }
     let data = word(inner + 16)
@@ -328,8 +406,8 @@ priv fn frame_in(b: u64, w: u64, h: u64) -> Option<Frame> needs { std.Unsafe } {
     let chunk = word(data + 32)
     if at == 0 || chunk == 0 { return .None }
     let (from, size, stride) = (half(chunk).to_u64(), half(chunk + 4).to_u64(), half(chunk + 8).to_u64())
-    if half(chunk + 12) & 1 != 0 || stride < w * 4 || stride % 4 != 0 || size < stride * h || from + size > half(data + 20).to_u64() { return .None }
-    .Some(Frame { at: at + from, stride })
+    if half(chunk + 12) & 1 != 0 || stride == 0 || stride % 4 != 0 || from + size > half(data + 20).to_u64() { return .None }
+    .Some((Frame { at: at + from, stride }, size))
 }
 
 priv fn word(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
@@ -381,4 +459,18 @@ test "only new pixels reset the settling time and invalidate the file" {
     assert c.changed == 1 && c.same && c.file.is_some()
     c.record([1, 2, 4, 0], 3)
     assert c.changed == 3 && !c.same && c.file.is_none()
+}
+
+test "a scaled screen's frame tells its size" {
+    assert scaled_size(400, 400 * 50, 100, 50) == Option.Some((100, 50))
+    assert scaled_size(800, 800 * 100, 100, 50) == Option.Some((200, 100))
+    // One and a quarter of 101 by 51, rounded.
+    assert scaled_size(504, 504 * 64, 101, 51) == Option.Some((126, 64))
+    // Narrow and tall ones, whichever way the width went.
+    assert scaled_size(512, 512 * 875, 102, 700) == Option.Some((128, 875))
+    for wide in [62u64, 63] { assert scaled_size(wide * 4, wide * 4 * 875, 50, 700) == Option.Some((wide, 875)) }
+    assert scaled_size(512, 512 * 700, 102, 700).is_none()
+    assert scaled_size(512, 512 * 1400, 102, 700).is_none()
+    assert scaled_size(200, 200 * 50, 100, 50).is_none()
+    assert scaled_size(400, 400 * 20, 100, 50).is_none()
 }

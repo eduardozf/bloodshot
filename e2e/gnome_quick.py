@@ -17,17 +17,20 @@ def go(a):
 a.connect('activate', go); a.run()
 """
 RED, BLUE, GREEN = (0xD0, 0x20, 0x20), (0x20, 0x50, 0xD0), (0x20, 0xA0, 0x40)
+def line(p, x, y, w):
+    """w pixels of a row, three bytes each. Whole rows compare much faster than their pixels."""
+    n = p.get_n_channels(); i = y * p.get_rowstride() + x * n; b = bytearray(pixels(p)[i:i + w * n])
+    if n == 4: del b[3::4]
+    return bytes(b)
 def colours(p):
     """Every colour in the picture."""
-    b, n, r = p.get_pixels(), p.get_n_channels(), p.get_rowstride()
-    return {tuple(b[y * r + x * n:y * r + x * n + 3]) for y in range(p.get_height()) for x in range(p.get_width())}
+    return {tuple(row[i:i + 3]) for row in {line(p, 0, y, p.get_width()) for y in range(p.get_height())} for i in range(0, len(row), 3)}
 def apart(p, base, x, y):
     """The places where p isn't what base shows at (x, y)."""
-    a, b, n, m, out = p.get_pixels(), base.get_pixels(), p.get_n_channels(), base.get_n_channels(), []
+    w, out = p.get_width(), []
     for row in range(p.get_height()):
-        for col in range(p.get_width()):
-            i, j = row * p.get_rowstride() + col * n, (row + y) * base.get_rowstride() + (col + x) * m
-            if a[i:i + 3] != b[j:j + 3]: out.append((col, row))
+        a, b = line(p, 0, row, w), line(base, x, row + y, w)
+        if a != b: out += [(col, row) for col in range(w) if a[col * 3:col * 3 + 3] != b[col * 3:col * 3 + 3]]
     return out
 def left(): return [p for p in glob.glob(f"{HOME}/**/Screenshot*.png", recursive=True)]
 def pull(x, y, w, h):
@@ -35,7 +38,7 @@ def pull(x, y, w, h):
     for _ in range(10): nudge(w / 10, h / 10)
 def go():
     """Opens the picker."""
-    run("grab/area?then=save"); time.sleep(0.6)
+    open_picker("grab/area?then=save")
 def let_go():
     """The picture, and how long after the button it was there."""
     before = shots(); t = time.time(); rd("NotifyPointerButton", "(ib)", 0x110, False)
@@ -66,7 +69,7 @@ for name, p in got.items():
     ok(bad == set(), f"the {name} screen is exactly what GNOME shows", (size(p), bad and (len(bad), sorted(bad)[:3])))
 ok(not left(), "GNOME's own file is cleared away", left())
 
-run("grab/area?then=save"); time.sleep(0.6); move(1500, 200); button(True)
+go(); move(1500, 200); button(True)
 for _ in range(10): nudge(90, 60)
 time.sleep(0.4); p, ms = let_go(); time.sleep(0.8)
 bad = apart(p, base, 1500, 200) if size(p) == (900, 600) else None

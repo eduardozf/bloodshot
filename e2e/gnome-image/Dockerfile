@@ -10,4 +10,7 @@ RUN set -e; if command -v dnf >/dev/null; then \
       gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 python3-gi python3-dbusmock at-spi2-core xwayland pipewire wireplumber bubblewrap dbus dbus-x11 \
       x11-utils procps libxrandr2 libxtst6 'libpipewire-0.3-0*' libgl1-mesa-dri fonts-dejavu-core adwaita-icon-theme fuse3; \
   fi; gnome-shell --version
+# rtkit allows itself three processes, which is all it needs, but they're counted for all containers
+# together. A second one hangs with its name taken, and the desktop portal waits for it.
+RUN rm -f /usr/share/dbus-1/system-services/org.freedesktop.RealtimeKit1.service
 RUN useradd -m tester

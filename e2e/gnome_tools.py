@@ -36,8 +36,8 @@ for _ in range(8):
     click(960, 500); key(125, 103)
 time.sleep(0.4)
 app = start([BIN], "bloodshot.log"); time.sleep(1.3)
-run("grab/area?then=edit"); time.sleep(0.8); drag(400, 200, 800, 500); time.sleep(1.4)
-x, y, w, h = find("Bloodshot"); print("editor", x, y, w, h)
+open_picker("grab/area?then=edit"); drag(400, 200, 800, 500)
+x, y, w, h = until(lambda: find("Bloodshot"), 10); time.sleep(0.5); print("editor", x, y, w, h)
 CX, CY = x + w / 2, y + 46 + (h - 46) / 2 - 36
 def at(px, py): return CX + (px - 400), CY + (py - 250)
 STRIP = y + h - 112 + 17

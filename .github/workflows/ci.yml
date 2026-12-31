@@ -46,11 +46,26 @@ jobs:
         with: { persist-credentials: false }
       - run: >-
           .github/setup.sh xvfb xauth openbox xdotool xclip imagemagick xterm fonts-dejavu-core tesseract-ocr zbar-tools qrencode
-          picom stalonetray zenity sway xwayland grim foot dbus-x11 x11-utils python3-xlib python3-dbus python3-gi gnome-keyring
+          picom stalonetray zenity sway xwayland grim foot less dbus-x11 x11-utils python3-xlib python3-dbus python3-gi gnome-keyring
       - run: .github/package.sh
       - run: e2e/run.sh capture read share keyring editor export windows update
       - if: always()
-        run: e2e/run.sh drag wayland keys fuzz text
+        run: e2e/run.sh drag wayland watch keys fuzz text
+
+  wallets:
+    name: KWallet and KeePassXC of ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'ubuntu:26.04']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: .github/setup.sh
+      - run: .github/package.sh
+      - run: e2e/wallets.sh ${{ matrix.image }}
 
   gnome:
     name: GNOME ${{ matrix.gnome }}
@@ -62,6 +77,7 @@ jobs:
         include:
           - { gnome: 46, image: 'ubuntu:24.04' }
           - { gnome: 50, image: 'ubuntu:26.04' }
+          - { gnome: 51, image: 'fedora:45' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -69,4 +85,4 @@ jobs:
       - run: .github/package.sh
       # Newer GNOMEs write pictures in a sandbox of their own, which Ubuntu's runners forbid.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: e2e/gnome_container.sh ${{ matrix.image }} still steps copy text menu ruler scroll
+      - run: e2e/gnome_container.sh ${{ matrix.image }} still steps copy text menu ruler scroll tools freeze live quick watch scaled delayed

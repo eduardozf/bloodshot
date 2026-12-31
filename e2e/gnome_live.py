@@ -24,7 +24,7 @@ base = look("live-0"); time.sleep(0.6)
 p = taken(lambda: run("grab/fullscreen?then=save"))  # the picker opens live
 bad = []
 for i in range(int(os.environ.get("TIMES") or 8)):
-    run("grab/area?then=save"); time.sleep(0.25)
+    open_picker("grab/area?then=save")
     if i == 0: look("live-1"); time.sleep(0.7)
     x, y, w, h = [(200, 60, 800, 500), (300, 80, 500, 300), (1700, 700, 500, 340), (640, 900, 640, 150)][i % 4]
     p = taken(lambda: drag(x, y, w, h))
@@ -32,10 +32,11 @@ for i in range(int(os.environ.get("TIMES") or 8)):
     if p and (i < 4 or bad[-1]): p.savev(f"{OUT}/live-took-{i}.png", "png", [], [])
 ok(bad == [0] * len(bad), "nothing of the picker is in the picture, and the window looks focused", bad)
 
-run("grab/area?then=save"); time.sleep(0.3); key(44); time.sleep(1.2); look("live-2"); time.sleep(0.6)
+# The picker goes for the picture, and comes back with it.
+open_picker("grab/area?then=save"); key(44); until(lambda: not picker(), 2); until(picker, 10); time.sleep(0.5); look("live-2"); time.sleep(0.6)
 for _ in range(3): nudge(40, 25)
 look("live-3"); time.sleep(0.6)
 under.terminate(); time.sleep(0.6)  # the window goes, but not from the frozen picture
 p = taken(lambda: drag(300, 80, 500, 300)); ok(size(p) == (500, 300) and differ(p, base, 300, 80) == 0, "Z freezes the screen, and an area of that is exact", size(p))
-run("grab/area?then=save"); time.sleep(0.3)
+open_picker("grab/area?then=save")
 p = taken(lambda: key(28)); ok(size(p) == (3840, 1080), "Enter takes everything", size(p))

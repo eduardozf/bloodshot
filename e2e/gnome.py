@@ -1,5 +1,5 @@
 """Drives Bloodshot in a hidden GNOME session with real key presses and pointer moves."""
-import glob, os, shutil, subprocess, sys, time
+import glob, os, select, shutil, subprocess, sys, time
 import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib
@@ -40,6 +40,7 @@ gset("org.gnome.desktop.interface", "enable-animations", "false")
 gset("org.gnome.desktop.interface", "enable-hot-corners", "false")
 gset("org.gnome.mutter", "center-new-windows", "false")  # as GNOME 46 does; the checks count on it
 gset("org.gnome.desktop.background", "picture-options", "none")  # one colour everywhere, or GNOME's own wallpaper differs
+gset("org.gnome.desktop.notifications", "show-banners", "false")  # without GDM, "Screen Lock disabled" would lie over the windows for a while
 gset("org.gnome.shell", "disable-user-extensions", "false" if os.environ.get("STILL") else "true")
 if os.environ.get("STILL"):  # with Bloodshot's own extension
     shutil.copytree(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../gnome"), f"{HOME}/.local/share/gnome-shell/extensions/bloodshot@bloodshot")
@@ -68,8 +69,25 @@ os.environ["XAUTHORITY"] = (glob.glob(f"{os.environ['XDG_RUNTIME_DIR']}/.mutter-
 for k in ("DISPLAY", "XAUTHORITY"):
     share(k)
 print("display", os.environ["DISPLAY"], flush=True)
-# What GNOME hands its frames to. Without it, every picture comes from the portal.
-if not os.environ.get("NO_FRAMES"): start(["sh", os.path.join(here, "video.sh")], "video.log"); time.sleep(0.8)
+# What GNOME hands its frames to. Without it, every picture comes from the portal, and Bloodshot
+# doesn't say so. So the checks only begin once a frame has come through.
+helper = os.path.join(os.path.dirname(os.path.realpath(BIN)), "bloodshot-frame")
+def framed(by):
+    """Whether the helper hands over a frame before then. One that says nothing mustn't hold this up."""
+    if not os.path.exists(helper): return False
+    p = subprocess.Popen([helper, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        p.stdin.write(b"0 0 64 64\n0 0 0 64 64 0 0 0 0\n"); p.stdin.flush()
+        return bool(select.select([p.stdout], [], [], max(0, by - time.monotonic()))[0]) and p.stdout.read(1) == b"\1"
+    except BrokenPipeError: return False  # it has given up already
+    finally: p.kill(); p.wait()
+if not os.environ.get("NO_FRAMES"):
+    video = start(["sh", os.path.join(here, "video.sh")], "video.log")
+    by = time.monotonic() + 15
+    if not until(lambda: framed(by), 15):
+        print(f"no frames from GNOME through {helper}\n" + open(f"{T}/video.log").read()[-3000:])
+        for p in reversed(kids): p.terminate()
+        sys.exit(2)
 # Screenshots were allowed once already, as on a desktop in use.
 until(lambda: call("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "StartServiceByName", GLib.Variant("(su)", ("org.freedesktop.impl.portal.PermissionStore", 0))))
 def allow(yes="yes", names=("", "bloodshot")):
@@ -116,8 +134,12 @@ def look(name):
     p = GLib.filename_from_uri(got[0][1]["uri"])[0]
     pic = GdkPixbuf.Pixbuf.new_from_file(p); shutil.move(p, f"{OUT}/{name}.png")
     return pic
+def pixels(p):
+    """All its bytes. Each get_pixels copies them, 16 MB for two screens, so it's asked only once."""
+    if not hasattr(p, "kept"): p.kept = p.get_pixels()
+    return p.kept
 def pixel(p, x, y):
-    b, i = p.get_pixels(), y * p.get_rowstride() + x * p.get_n_channels()
+    b, i = pixels(p), y * p.get_rowstride() + x * p.get_n_channels()
     return tuple(b[i:i + 3])
 
 APP = """

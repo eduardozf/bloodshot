@@ -68,6 +68,22 @@ pub fn Conn.feel_pointer(c: Conn) -> Option<Win> needs { Xlib, std.Unsafe, std.s
     c.feeler()
 }
 
+/// The monitor GNOME says the pointer is on. X can't know while GNOME's overview is open or a
+/// button is held, not even with a window under the pointer. None without our extension, or with
+/// one monitor.
+pub fn Conn.shell_monitor(c: Conn) -> Option<Area> needs { Xlib, Bus, std.Unsafe, std.sys.Clock, std.sys.Env } {
+    let all = c.monitors()
+    if !on_gnome() || all.len() < 2 { return .None }
+    let .Some((x, y)) = in_x(ask_shell("Monitor"), c.size()) else { return .None }
+    .Some(area_at(all, x, y))
+}
+
+/// Where a place on GNOME's desktop is on the X screen: `said` is x, y and the desktop's size.
+priv fn in_x(said: Vec<u32>, size: (i32, i32)) -> Option<(i32, i32)> {
+    if said.len() != 4 || said[2] == 0 || said[3] == 0 { return .None }
+    .Some(((said[0].to_i64() * size.0.to_i64() / said[2].to_i64()).to_i32(), (said[1].to_i64() * size.1.to_i64() / said[3].to_i64()).to_i32()))
+}
+
 /// Waits for the pointer's place, for what opens next to it. The clear window that finds it can
 /// stay underneath, to notice clicks elsewhere.
 pub fn Conn.find_pointer(c: Conn) -> Option<Win> needs { Xlib, std.Unsafe, std.sys.Clock, std.sys.Env } {
@@ -146,4 +162,13 @@ priv fn take_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let png = std.sys.Fs.read(path) ?? []
     drop_file(path)
     if png.is_empty() { .None } else { .Some(move png) }
+}
+
+test "GNOME's own pixels become X's" {
+    assert in_x([2880, 540, 3840, 1080], (3840, 1080)) == .Some((2880, 540))
+    // Two screens at 200 %, which X is told of in their real pixels.
+    assert in_x([1440, 270, 1920, 540], (3840, 1080)) == .Some((2880, 540))
+    // No extension, or none that knows the question.
+    assert in_x([], (3840, 1080)) is .None
+    assert in_x([1, 1, 0, 0], (3840, 1080)) is .None
 }

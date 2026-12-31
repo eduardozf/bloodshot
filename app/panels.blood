@@ -325,7 +325,7 @@ priv const LATER: [(Quick, Icon); 5] = [(.Window, .Window), (.Previous, .Left), 
 pub fn Menu.open(c: Conn, cfg: Config, has_docs: bool, has_area: bool, waits: bool) -> Menu needs { Xlib, std.Unsafe, std.sys.Clock, std.sys.Env } {
     let under = c.find_pointer()
     let own: Vec<u64> = if under is .Some(w) { [w.id] } else { [] }
-    // Wayland hides other programs' windows, and can't scroll them.
+    // Wayland hides other programs' windows.
     let sees_windows = !on_wayland() || !c.window_areas(own).is_empty()
     let offers: Vec<(Quick, str)> = []
     let order: [Quick; 14] = [.Area, .Fullscreen, .AnyWindow, .Ocr, .Repeat, .Delayed, .Scrolling, .Show, .Append, .Window, .Previous, .Next, .Clipboard, .Open]
@@ -333,7 +333,6 @@ pub fn Menu.open(c: Conn, cfg: Config, has_docs: bool, has_area: bool, waits: bo
         // Commands about an earlier capture appear once there is one.
         if !has_docs && q is .Append | .Show | .Previous | .Next || !has_area && q is .Repeat { continue }
         if !sees_windows && q is .Window | .AnyWindow { continue }
-        if on_wayland() && q is .Scrolling { continue }
         let key = ""
         // On Wayland the desktop holds the shortcuts, so these keys wouldn't do anything.
         for i in 0..11u64 { if BINDABLE[i] == q && !on_wayland() { key = pretty_keys(cfg.keys[i]) } }

@@ -127,7 +127,7 @@ Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the
 <details>
 <summary><b>Build it yourself</b></summary>
 
-With [Blood 0.0.25](https://github.com/anomalyco/blood/releases) on your `PATH`:
+With [Blood 0.0.26](https://github.com/anomalyco/blood/releases) on your `PATH`:
 
 ```sh
 sudo apt install clang lld libx11-dev libxrandr-dev libxtst-dev libdbus-1-dev
@@ -142,9 +142,9 @@ cd bloodshot
 
 On GNOME, choose **Capture in 3 seconds** in Bloodshot's menu, open the menu or panel you want in the picture, and wait. If you have several screens, it takes the one where you chose it. Bloodshot's menu is in the tray, and also opens when you start Bloodshot again.
 
-A shortcut can't do that by itself, as GNOME ignores shortcuts while one of its own menus is open, such as the calendar or the quick settings. If you want Print to work there, add Bloodshot's extension for GNOME 46 to 51. With a program's menu open, Print works either way, but only the extension closes that menu for you. Without it, your first click in the picker does. Bloodshot needs the extension for nothing else.
+A shortcut can't do that by itself, as GNOME ignores shortcuts while one of its own menus is open, such as the calendar or the quick settings. If you want Print to work there, add Bloodshot's extension for GNOME 46 to 51. With a program's menu open, Print works either way, but only the extension closes that menu for you. Without it, your first click in the picker does.
 
-It's never added unless you ask, because it runs inside GNOME Shell, the program behind your whole desktop.
+The extension also helps **Capture screen** follow the pointer across monitors in GNOME’s overview or while you hold a mouse button. It runs inside GNOME Shell, so new installations leave it off unless you ask for it.
 
 ```sh
 ./install.sh --extension           # in the folder of a release after 0.4.0, then log out and in once
@@ -188,7 +188,8 @@ Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See
 ## Good to know
 
 - Made for GNOME on Wayland, and works on X11 and on Sway-like desktops.
-- Scrolling captures need X11.
+- In a scrolling capture on X11, Bloodshot scrolls the page for you. On Wayland only the desktop can do that, so you scroll, and Bloodshot joins what it sees until you press **Done**.
+- With several screens, **Capture screen** takes the one the pointer is on. In GNOME's overview, or with a mouse button held, that needs Bloodshot's GNOME extension. Without it, you may get the screen the pointer was on before.
 - Uploads go to your own S3-compatible bucket, and nowhere else. The bucket's secret key is kept in your keyring, or in the settings file if that can't be used.
 
 ---

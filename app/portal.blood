@@ -63,28 +63,38 @@ pub fn forget_answer() needs { Bus } {
 
 /// Has GNOME show the screen as it is now until `let_go`, whatever happens on it meanwhile. That
 /// takes our own extension, see `gnome/`.
-pub fn hold_still() -> bool needs { Bus, std.sys.Clock } { ask_shell("Hold") }
+pub fn hold_still() -> bool needs { Bus, std.sys.Clock } { ask_shell("Hold") == [1] }
 
 /// Whether that extension is there.
-pub fn can_hold() -> bool needs { Bus, std.sys.Clock } { ask_shell("Ready") }
+pub fn can_hold() -> bool needs { Bus, std.sys.Clock } { ask_shell("Ready") == [1] }
 
-priv fn ask_shell(what: str) -> bool needs { Bus, std.sys.Clock } {
-    let .Some(c) = Bus.session(0, 0) else { return false }
+/// The numbers our extension answers with, a yes being 1. Nothing without it, or if the one that's
+/// running is too old to know the question.
+pub fn ask_shell(what: str) -> Vec<u32> needs { Bus, std.sys.Clock } {
+    let said: Vec<u32> = []
+    let .Some(c) = Bus.session(0, 0) else { return said }
     Bus.keep_running(c, 0)
     let serial = tell_shell(c, what)
     let until = std.sys.Clock.now() + 500_000_000
     while serial != 0 && std.sys.Clock.now() < until {
-        if Bus.pump(c, 100) == 0 { return false }
+        if Bus.pump(c, 100) == 0 { return said }
         while Bus.next(c) is .Some(r) {
             let ours = Bus.reply_to(r) == serial
             let it = Vec.filled<u8>(ITER, 0)
-            let yes: u32 = 0
-            if ours && !is_error(r) && Bus.read_from(r, mut it.items.slice_mut(0, ITER)) != 0 && Bus.kind(mut it.items.slice_mut(0, ITER)) == 'b' { Bus.number(mut it.items.slice_mut(0, ITER), mut yes) }
+            let more = ours && !is_error(r) && Bus.read_from(r, mut it.items.slice_mut(0, ITER)) != 0
+            while more {
+                let kind = Bus.kind(mut it.items.slice_mut(0, ITER))
+                if kind != 'b' && kind != 'u' { break }
+                let n: u32 = 0
+                Bus.number(mut it.items.slice_mut(0, ITER), mut n)
+                said.push(n)
+                more = Bus.step(mut it.items.slice_mut(0, ITER)) != 0
+            }
             Bus.unref(r)
-            if ours { return yes != 0 }
+            if ours { return said }
         }
     }
-    false
+    said
 }
 
 pub fn let_go() needs { Bus } { if Bus.session(0, 0) is .Some(c) { let _ = tell_shell(c, "Release") } }
@@ -171,6 +181,85 @@ pub fn has_leave() -> bool needs { Bus, std.sys.Clock } {
             false
         } catch { std.Malformed { .. } => false }
     }
+}
+
+/// How many of X's pixels GNOME counts as one where it says which part of the screen to record. Newer
+/// versions give X programs all the pixels of a scaled screen, but count in larger ones themselves.
+pub fn x_pixels() -> i32 needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return 1 }
+    Bus.keep_running(c, 0)
+    // In the older of its two layouts it counts as X does, whatever scale it names below.
+    let .Some(state) = ask(c, "org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig", "GetCurrentState", []) else { return 1 }
+    let logical = layout_in(state) == 1
+    Bus.unref(state)
+    if !logical { return 1 }
+    // GNOME 46 doesn't answer this, and always lets X count as it does.
+    let .Some(r) = ask(c, "org.gnome.Mutter.X11", "/org/gnome/Mutter/X11", "org.freedesktop.DBus.Properties", "Get", ["org.gnome.Mutter.X11", "UiScalingFactor"]) else { return 1 }
+    let it = Vec.filled<u8>(ITER, 0)
+    let n = if Bus.read_from(r, mut it.items.slice_mut(0, ITER)) != 0 { boxed_number(mut it) ?? 1 } else { 1 }
+    Bus.unref(r)
+    std.num.clamp(n, 1, 8).to_i32()
+}
+
+/// GNOME's word for how it lays out its screens: 1 for the newer way. It's among the properties after
+/// everything else it says about them.
+priv fn layout_in(r: BusMessage) -> u32 needs { Bus } {
+    let it = Vec.filled<u8>(ITER, 0)
+    if Bus.read_from(r, mut it.items.slice_mut(0, ITER)) == 0 { return 0 }
+    for _ in 0..3u64 { if Bus.step(mut it.items.slice_mut(0, ITER)) == 0 { return 0 } }
+    let all = Vec.filled<u8>(ITER, 0)
+    Bus.enter(mut it.items.slice_mut(0, ITER), mut all.items.slice_mut(0, ITER))
+    while Bus.kind(mut all.items.slice_mut(0, ITER)) == 'e' {
+        let one = Vec.filled<u8>(ITER, 0)
+        Bus.enter(mut all.items.slice_mut(0, ITER), mut one.items.slice_mut(0, ITER))
+        let name: Option<std.ffi.CStr> = .None
+        Bus.text(mut one.items.slice_mut(0, ITER), mut name)
+        let _ = Bus.step(mut one.items.slice_mut(0, ITER))
+        if name is .Some(s) && (s.to_str() ?? "") == "layout-mode" { return boxed_number(mut one) ?? 0 }
+        let _ = Bus.step(mut all.items.slice_mut(0, ITER))
+    }
+    0
+}
+
+/// A number that comes wrapped up with its type.
+priv fn boxed_number(mut it: Vec<u8>) -> Option<u32> needs { Bus } {
+    if Bus.kind(mut it.items.slice_mut(0, ITER)) != 'v' { return .None }
+    let one = Vec.filled<u8>(ITER, 0)
+    Bus.enter(mut it.items.slice_mut(0, ITER), mut one.items.slice_mut(0, ITER))
+    let kind = Bus.kind(mut one.items.slice_mut(0, ITER))
+    if kind != 'u' && kind != 'i' { return .None }
+    let n: u32 = 0
+    Bus.number(mut one.items.slice_mut(0, ITER), mut n)
+    .Some(n)
+}
+
+/// Calls something that answers at once. The caller lets go of what it says.
+priv fn ask(c: BusConn, to: str, path: str, face: str, name: str, words: Vec<str>) -> Option<BusMessage> needs { Bus, std.sys.Clock } {
+    let serial: u32 = 0
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str(to)?, std.ffi.CStr.from_str(path)?, std.ffi.CStr.from_str(face)?, std.ffi.CStr.from_str(name)?) else { return .None }
+            let it = Vec.filled<u8>(ITER, 0)
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            for word in words {
+                let p = std.ffi.CStr.from_str(word)?.as_ptr()
+                let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut p)
+            }
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+        } catch { std.Malformed { .. } => return .None }
+    }
+    let until = std.sys.Clock.now() + 500_000_000
+    while serial != 0 && std.sys.Clock.now() < until {
+        if Bus.pump(c, 100) == 0 { return .None }
+        while Bus.next(c) is .Some(r) {
+            let ours = Bus.reply_to(r) == serial
+            if ours && !is_error(r) { return .Some(r) }
+            Bus.unref(r)
+            if ours { return .None }
+        }
+    }
+    .None
 }
 
 /// Whether the desktop's portal takes screenshots, or none if it doesn't answer. Like a capture, this
