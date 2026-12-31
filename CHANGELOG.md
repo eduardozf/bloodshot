@@ -5,6 +5,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 ## Unreleased
 
 - Scrolling captures work on Wayland too. Drag over the part that scrolls, then scroll through the page yourself while Bloodshot joins the pictures. Press **Done**, or the shortcut for a scrolling capture again, when you have all of it.
+- On GNOME with several screens, capturing the screen while a mouse button is held takes the one the pointer has moved to, not the one it came from. This needs Bloodshot's GNOME extension. After updating, log out and in once.
 
 ## 0.4.0 – 2026-12-27
 
