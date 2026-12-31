@@ -150,7 +150,8 @@ priv fn row_marks(px: [u8], w: u64, from: u64, to: u64) -> Vec<u64> {
 /// but then it comes with a `false`.
 priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
     let votes: Map<i64, u64> = Map.new()
-    vote(mut votes, places(page), part)
+    let unique = places(page)
+    vote(mut votes, unique, part)
     vote(mut votes, places(runs(page)), runs(part))
     let out: Vec<(i64, bool)> = []
     let first: u64 = 0
@@ -164,7 +165,7 @@ priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
         let hi = std.num.min(best + part.len().to_i64(), page.len().to_i64()).to_u64()
         // Less in common than a few lines of text proves nothing.
         if hi < lo + std.num.min(64, h / 4) { continue }
-        let against = differing(page, part, best, lo, hi)
+        let .Some(against) = differing(page, part, unique, best, lo, hi) else { continue }
         // With hardly a row that's there only once, all of a large part being the same will do.
         let same = against == 0 && hi - lo >= std.num.max(h / 2, std.num.min(96, h * 2 / 3))
         let sure = same || stands_out(most, next, against / 3, h)
@@ -188,16 +189,23 @@ priv fn most_voted(votes: Map<i64, u64>) -> (i64, u64) {
 }
 
 /// How many rows and runs of `page`'s `lo..hi` aren't the same in `part`, if that begins `by` rows
-/// further down.
-priv fn differing(page: Vec<u64>, part: Vec<u64>, by: i64, lo: u64, hi: u64) -> u64 {
-    let n: u64 = 0
+/// further down. A single repeated stretch can win many votes from overlapping runs. Reject a match
+/// if more rows differ than match at a unique position on the page. For a stationary page, allow
+/// twice as many differences, as a video may be playing in place.
+priv fn differing(page: Vec<u64>, part: Vec<u64>, unique: Map<u64, u64>, by: i64, lo: u64, hi: u64) -> Option<u64> {
+    let agreed: u64 = 0
+    let changed: u64 = 0
+    let changed_runs: u64 = 0
     // The end of the last row that differs: every run with that row in it does, too.
     let last: u64 = 0
     for i in lo..hi {
-        if page[i] != part[(i.to_i64() - by).to_u64()] { n += 1; last = i + 1 }
-        if last > 0 && i + 1 >= lo + RUN && i + 1 < last + RUN { n += 1 }
+        if page[i] != part[(i.to_i64() - by).to_u64()] {
+            changed += 1
+            last = i + 1
+        } else if unique.lookup(page[i]) == .Some(i) { agreed += 1 }
+        if last > 0 && i + 1 >= lo + RUN && i + 1 < last + RUN { changed_runs += 1 }
     }
-    n
+    if agreed * (if by == 0 { 2 } else { 1 }) < changed { .None } else { .Some(changed + changed_runs) }
 }
 
 /// Where each mark is, or `MAX` if it's there more than once.
