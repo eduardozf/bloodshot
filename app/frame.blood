@@ -80,6 +80,28 @@ pub fn Camera.pixels(k: Camera, r: Area) -> Option<svg.Canvas> needs { std.sys.F
 
 pub fn Camera.file(k: Camera) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read("/proc/${k.child.pid()}/fd/201") ?? [] }
 
+/// Watches a part of the desktop from now on, for as long as the camera stays out.
+pub fn Camera.watch(mut k: Camera, on: Area) -> bool {
+    k.on = .Some(on)
+    k.tell("${on.x} ${on.y} ${on.w} ${on.h} 1") && k.tell("next")
+}
+
+/// What that part shows now, if it's anything new, waiting at most `patience` for it.
+pub fn Camera.glance(mut k: Camera, patience: u64) -> Look needs { std.sys.Fs } {
+    if k.said.len() == k.heard {
+        let n = try { k.child.read_stdout_within(mut k.said, patience)? } catch { std.sys.IoError { kind, .. } => return if kind is .TimedOut { .Same } else { .Gone } }
+        if n == 0 { return .Gone }
+    }
+    k.heard += 1
+    let b = std.sys.Fs.read("/proc/${k.child.pid()}/fd/200") ?? []
+    let _ = k.tell("next")
+    if b.len() < 8 { return .Gone }
+    let w = std.bytes.load_u32_le(b.view_of(), 0).to_u64()
+    let h = std.bytes.load_u32_le(b.view_of(), 4).to_u64()
+    if w == 0 || h == 0 || b.len() < 8 + w * h * 4 { return .Gone }
+    .Got(shot.from_screen(b.view_of()[8..8 + w * h * 4], w, h))
+}
+
 /// Puts the camera away, and GNOME's recording sign with it.
 pub fn Camera.close(move k: Camera) needs { std.sys.Process } {
     let Camera { child, .. } = move k

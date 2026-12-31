@@ -4,6 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings 
 
 ## Unreleased
 
+- Scrolling captures work on Wayland too. Drag over the part that scrolls, then scroll through the page yourself while Bloodshot joins the pictures. Press **Done**, or the shortcut for a scrolling capture again, when you have all of it.
 - On GNOME with several screens, capturing the screen while a mouse button is held takes the one the pointer has moved to, not the one it came from. This needs Bloodshot's GNOME extension. After updating, log out and in once.
 - Uploads with the secret key in KeePassXC work when the database is locked: you have a minute to type its password, instead of five seconds. If you let KeePassXC remember that Bloodshot may read the key, it no longer asks at every upload, only once until you quit Bloodshot. A new key replaces the earlier one there. If you clear the key but don't unlock the database, Bloodshot no longer takes it for gone.
 

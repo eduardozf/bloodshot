@@ -1,0 +1,343 @@
+namespace bloodshot
+
+// Scrolling captures on Wayland. Only the desktop can turn the wheel there, so the person scrolls,
+// and this watches the area and joins what it sees.
+
+/// What a look at the area brought: a picture, nothing new, or nothing from now on.
+pub enum Look { Got(svg.Canvas), Same, Gone }
+
+/// How to look: through GNOME's camera, with `grim`, or at a picture of the whole screen each time.
+@derive(Copy, Eq)
+priv enum Sight { Camera, Grim, Whole }
+
+pub struct Watch {
+    priv area: Area
+    priv up: bool
+    priv then: Vec<shot.After>
+    priv sight: Sight
+    /// When to look next.
+    priv due: u64
+    priv began: u64
+    /// The page before it's scrolled, and since when it has looked like this. Then it goes in `st`.
+    priv first: svg.Canvas
+    priv since: u64
+    priv st: Vec<shot.Stitcher>
+    /// Since when nothing has fitted, or 0.
+    priv lost: u64
+    priv prompt: Vec<Prompt>
+}
+
+/// How long the page must look the same before it may be scrolled: the picker has to be gone. What
+/// never comes to rest, like a film, counts as it is after a while.
+priv const CALM: u64 = 120_000_000
+priv const ENOUGH: u64 = 900_000_000
+/// How long the first picture may take.
+priv const NEVER: u64 = 4_000_000_000
+/// Between two looks.
+priv const BLINK: u64 = 12_000_000
+/// For how long nothing has to fit before that's said: a page may be on its way.
+priv const LOST: u64 = 300_000_000
+
+/// `size` is how many pixels the area had in the picture it was picked from, if there was one.
+pub fn App.start_watch(mut a: App, picked: Area, size: Option<(u64, u64)>, up: bool, move then: Vec<shot.After>) needs { Desktop } {
+    let q = picked
+    // The picker's camera may be out already, and shows only what's asked of it once.
+    a.drop_camera()
+    // The top bar never scrolls, and shows GNOME's recording sign meanwhile.
+    if on_gnome() && a.c.aim_for(q) is .Some(t) { q = Area { y: q.y + t.1, h: q.h - t.1, ..q } }
+    if q.h < 16 { a.say("Drag over more of the page", "", .None); return }
+    let sight: Sight = if on_gnome() { .Camera } else if find_tool("grim") && grim_agrees(q, size) { .Grim } else { .Whole }
+    // GNOME's own pictures make the screen flash, so they can't stand in here.
+    if sight is .Camera && !a.film(q) { a.drop_camera(); a.say("Couldn't watch the screen. That takes PipeWire and bloodshot-frame.", "", .None); return }
+    let now = std.sys.Clock.now()
+    a.c.bind(Hotkey { sym: K_ESC, mods: 0 }, true)
+    a.watch = [Watch { area: q, up, then: move then, sight, due: now, began: now, first: svg.Canvas { width: 0, height: 0, pixels: [] }, since: now, st: [], lost: 0, prompt: [] }]
+}
+
+/// Whether X and `grim` mean the same place by an area. Where X counts pixels its own way, they don't.
+priv fn grim_agrees(q: Area, size: Option<(u64, u64)>) -> bool needs { std.sys.Process } {
+    let .Some(im) = grim_area(q) else { return false }
+    // Either may have been rounded.
+    if size is .Some(s) { im.width + 2 >= s.0 && s.0 + 2 >= im.width && im.height + 2 >= s.1 && s.1 + 2 >= im.height } else { true }
+}
+
+priv fn grim_area(q: Area) -> Option<svg.Canvas> needs { std.sys.Process } {
+    let cmd = std.sys.command("grim")
+    for s in ["-t", "ppm", "-g", "${q.x},${q.y} ${q.w}x${q.h}", "-"] { std.sys.arg(mut cmd, s) }
+    cmd.timeout_ns = 5_000_000_000
+    let out = try { std.sys.run_bytes(cmd, 1 << 30)? } catch { std.sys.IoError { .. } => return .None }
+    shot.from_ppm(out.stdout.view_of())
+}
+
+/// Starts a camera that watches an area. Its own failures don't count for other captures, nor
+/// theirs for this one: it can also do scaled screens.
+priv fn App.film(mut a: App, q: Area) -> bool needs { Desktop } {
+    // As in `unpack`, GNOME itself doesn't check this way in.
+    a.allowed = has_leave()
+    if !a.allowed { return false }
+    if Camera.open() is .Some(k) { a.camera.push(move k) }
+    !a.camera.is_empty() && a.camera[0].watch(counted_by(q, x_pixels()))
+}
+
+/// An area of X's, as something sees it that counts `n` of X's pixels as one.
+priv fn counted_by(q: Area, n: i32) -> Area {
+    let x = (q.x + n / 2) / n
+    let y = (q.y + n / 2) / n
+    Area { x, y, w: std.num.max((q.x + q.w + n / 2) / n - x, 1), h: std.num.max((q.y + q.h + n / 2) / n - y, 1) }
+}
+
+priv fn App.look(mut a: App, patience: u64) -> Look needs { Desktop } {
+    let q = a.watch[0].area
+    match a.watch[0].sight {
+        .Camera => if a.camera.is_empty() { .Gone } else { a.camera[0].glance(patience) }
+        .Grim => if grim_area(q) is .Some(im) { .Got(move im) } else { .Gone }
+        .Whole => {
+            let .Some(s) = a.screen() else { return .Gone }
+            a.raw = []
+            let im = a.cut(s, shot.Rect { x: q.x.to_f64(), y: q.y.to_f64(), w: q.w.to_f64(), h: q.h.to_f64() })
+            a.full = .None
+            if im is .Some(p) { .Got(p.clone()) } else { .Gone }
+        }
+    }
+}
+
+pub fn App.tend_watch(mut a: App, now: u64, mut next: u64) needs { Desktop } {
+    if a.watch.is_empty() { return }
+    if now >= a.watch[0].due {
+        let seen = a.look(0)
+        let how = a.watch[0].heed(move seen, now)
+        if a.watch[0].is_ready(now) { a.watch[0].begin(a.c, a.f, a.cfg.scroll_limit) }
+        a.watch[0].tell(now)
+        if !(how is .Again) { a.end_watch(how); return }
+        a.watch[0].due = std.sys.Clock.now() + BLINK
+    }
+    next = std.num.min(next, a.watch[0].due)
+}
+
+/// Takes in what was seen. A page scrolled upwards is one scrolled down in a mirror.
+priv fn Watch.heed(mut w: Watch, move seen: Look, now: u64) -> Tick {
+    let frame = match move seen {
+        .Got(im) => if w.up { flipped(im) } else { move im }
+        .Same => return if w.first.width == 0 && w.st.is_empty() && now > w.began + NEVER { .Broke } else { .Again }
+        .Gone => return .Broke
+    }
+    if w.st.is_empty() {
+        if frame.pixels.view_of() != w.first.pixels.view_of() {
+            w.first = move frame
+            w.since = now
+        }
+        return .Again
+    }
+    let hidden = w.hidden(frame.height)
+    match w.st[0].follow(frame, hidden) {
+        .Added | .Still => w.lost = 0
+        .Lost => if w.lost == 0 { w.lost = now }
+        .Full => return .TooLong
+    }
+    .Again
+}
+
+/// How many rows of the area, from where it began, the prompt may lie over.
+priv fn Watch.hidden(w: Watch, tall: u64) -> u64 {
+    if w.prompt.is_empty() || !w.prompt[0].inside { return 0 }
+    std.f64.ceil((PROMPT_GAP * 2 + PROMPT_H).to_f64() * tall.to_f64() / w.area.h.to_f64()).to_u64()
+}
+
+priv fn Watch.is_ready(w: Watch, now: u64) -> bool {
+    w.st.is_empty() && w.first.width > 0 && (now >= w.since + CALM || now >= w.began + ENOUGH)
+}
+
+/// Has the first picture, and lets the person know.
+priv fn Watch.begin(mut w: Watch, c: Conn, f: shot.Font, limit: u64) needs { Xlib, std.Unsafe } {
+    let first = std.mem.replace(mut w.first, svg.Canvas { width: 0, height: 0, pixels: [] })
+    w.st = [shot.Stitcher.new(move first, limit)]
+    w.prompt = [Prompt.open(c, f, w.area, w.up)]
+}
+
+/// Keeps the prompt up to date.
+priv fn Watch.tell(mut w: Watch, now: u64) {
+    if w.prompt.is_empty() { return }
+    let lost = w.lost != 0 && now >= w.lost + LOST
+    w.prompt[0].tell(lost, "${w.st[0].width} × ${w.st[0].height}")
+}
+
+/// Ends a scrolling capture with what there is of it. Also when it's asked for once more.
+pub fn App.end_watch(mut a: App, how: Tick) needs { Desktop } {
+    if a.watch.is_empty() { return }
+    let end = how
+    // What moved since the last look belongs to it, too.
+    if how is .Done && !a.watch[0].st.is_empty() {
+        let seen = a.look(BLINK * 4)
+        if a.watch[0].heed(move seen, std.sys.Clock.now()) is .TooLong { end = .TooLong }
+    }
+    let .Some(w) = a.stop_watch() else { return }
+    let Watch { st, first, up, then, .. } = move w
+    if st.is_empty() && first.width == 0 {
+        if end is .Broke { a.no_screen() }
+        return
+    }
+    let im = move first
+    for s in move st { im = (move s).finish() }
+    a.deliver(if up { flipped(im) } else { move im }, move then)
+    match end {
+        .TooLong => a.say("Stopped at the longest height allowed", "", .None)
+        .Broke => a.say("Stopped, as the screen can't be seen any more", "", .None)
+        _ => {}
+    }
+}
+
+/// Lets go of the screen, and gives up the capture unless the caller has a use for it.
+priv fn App.stop_watch(mut a: App) -> Option<Watch> needs { Desktop } {
+    let w = try { a.watch.pop()? } catch { std.NotFound { .. } => return .None }
+    a.c.bind(Hotkey { sym: K_ESC, mods: 0 }, false)
+    a.drop_camera()
+    for p in w.prompt { a.c.close(p.win) }
+    .Some(move w)
+}
+
+/// Next to the page while it's scrolled: what to do, how much there is so far, and how to end it.
+priv struct Prompt {
+    win: Win
+    /// It lies over the area, which leaves no room elsewhere.
+    inside: bool
+    up: bool
+    lost: bool
+    size: str
+    hits: Vec<Hit>
+    mx: f64
+    my: f64
+}
+
+priv const PROMPT_H: i32 = 48
+priv const PROMPT_GAP: i32 = 10
+priv const PROMPT_BUTTONS: [(str, Act); 2] = [("Cancel", .Dismiss), ("Done", .Finish)]
+priv const ASTRAY: str = "Too far. Scroll back a little"
+
+priv fn scroll_words(up: bool) -> str { if up { "Scroll up through the page" } else { "Scroll down through the page" } }
+
+priv fn Prompt.open(c: Conn, f: shot.Font, q: Area, up: bool) -> Prompt needs { Xlib, std.Unsafe } {
+    let w = 46.0 + std.f64.max(f.width(scroll_words(up), 13.0), f.width(ASTRAY, 13.0)) + 16.0
+    for b in PROMPT_BUTTONS { w += std.f64.ceil(f.width(b.0, 13.0)) + 28.0 }
+    let monitors: Vec<(Area, i32)> = []
+    for m in c.monitors() { monitors.push((m, c.bar_on(m) ?? 0)) }
+    let wide = std.f64.ceil(w).to_i32()
+    let (x, y, inside) = beside(q, monitors, wide, up)
+    let win = c.window("Bloodshot scrolling", .Popup, x, y, wide.to_u64(), PROMPT_H.to_u64(), true)
+    c.show(win)
+    Prompt { win: move win, inside, up, lost: false, size: "", hits: [], mx: -1.0, my: -1.0 }
+}
+
+/// Where a prompt of this width goes: on a side of the area that has room for it, or else on
+/// another monitor. Failing that it lies over the area, where the rows are that the picture got
+/// first. Each monitor comes with the height of its top bar.
+priv fn beside(q: Area, monitors: Vec<(Area, i32)>, w: i32, up: bool) -> (i32, i32, bool) {
+    let all: Vec<Area> = []
+    for t in monitors { all.push(t.0) }
+    let m = area_at(all, q.x + q.w / 2, q.y + q.h / 2)
+    let x = std.num.clamp(q.x + (q.w - w) / 2, m.x, std.num.max(m.x + m.w - w, m.x))
+    let y = std.num.clamp(q.y + (q.h - PROMPT_H) / 2, m.y, std.num.max(m.y + m.h - PROMPT_H, m.y))
+    let bar: i32 = 0
+    for t in monitors { if t.0 == m { bar = t.1 } }
+    let room = Area { x: m.x, y: m.y + bar, w: m.w, h: m.h - bar }
+    for (px, py) in [(x, q.y + q.h + PROMPT_GAP), (x, q.y - PROMPT_GAP - PROMPT_H), (q.x + q.w + PROMPT_GAP, y), (q.x - PROMPT_GAP - w, y)] {
+        if room.holds(Area { x: px, y: py, w, h: PROMPT_H }) { return (px, py, false) }
+    }
+    for o in all {
+        let apart = q.x >= o.x + o.w || q.x + q.w <= o.x || q.y >= o.y + o.h || q.y + q.h <= o.y
+        if apart && o.w >= w { return (o.x + (o.w - w) / 2, o.y + o.h - PROMPT_H - 60, false) }
+    }
+    (x, if up { q.y + q.h - PROMPT_H - PROMPT_GAP } else { q.y + PROMPT_GAP }, true)
+}
+
+priv fn Prompt.tell(mut p: Prompt, lost: bool, size: str) {
+    if p.lost == lost && p.size == size { return }
+    p.lost = lost
+    p.size = size.clone()
+    p.win.dirty = true
+}
+
+priv fn Prompt.draw(mut p: Prompt, c: Conn, f: shot.Font) needs { Xlib, std.Unsafe } {
+    p.win.dirty = false
+    let .Some(u) = Ui.new(p.win.w, p.win.h, p.mx, p.my) else { return }
+    let all = shot.Rect { w: p.win.w.to_f64(), h: p.win.h.to_f64() }
+    let q = if p.win.has_alpha() { 12.0 } else { 0.0 }
+    u.p.rect(all, q, INK)
+    u.p.border(all, q, 1.0, if p.lost { ACCENT } else { LINE })
+    u.mark(12.0, 12.0, 24.0, ACCENT, ACCENT)
+    let _ = u.text(f, if p.lost { ASTRAY } else { scroll_words(p.up) }, 13.0, 46.0, 21.0, TEXT)
+    let _ = u.text(f, "${p.size} so far", 11.0, 46.0, 37.0, MUTED)
+    let x = all.w - 9.0
+    let i = PROMPT_BUTTONS.len()
+    while i > 0 {
+        i -= 1
+        let (label, act) = PROMPT_BUTTONS[i]
+        x -= std.f64.ceil(f.width(label, 13.0)) + 20.0
+        let _ = u.button(f, label, x, 9.0, 30.0, act, act is .Finish, "")
+        x -= 8.0
+    }
+    p.hits = std.mem.take(mut u.hits)
+    c.present(p.win, u.p.canvas)
+}
+
+priv fn Prompt.on_event(mut p: Prompt, ev: Event) -> Act {
+    match ev.kind() {
+        EXPOSE => p.win.dirty = true
+        LEAVE => { p.mx = -1.0; p.win.dirty = true }
+        MOTION => {
+            let x = ev.x().to_f64()
+            let y = ev.y().to_f64()
+            if hit_at(p.hits.view_of(), x, y) != hit_at(p.hits.view_of(), p.mx, p.my) { p.win.dirty = true }
+            p.mx = x
+            p.my = y
+        }
+        BUTTON_PRESS => if ev.detail() == 1 { return act_at(p.hits.view_of(), ev.x().to_f64(), ev.y().to_f64()) }
+        _ => {}
+    }
+    .None
+}
+
+/// Whether an event was the prompt's.
+pub fn App.prompt_event(mut a: App, ev: Event) -> bool needs { Desktop } {
+    if a.watch.is_empty() || a.watch[0].prompt.is_empty() || a.watch[0].prompt[0].win.id != ev.window() { return false }
+    match a.watch[0].prompt[0].on_event(ev) {
+        .Finish => a.end_watch(.Done)
+        .Dismiss => { let _ = a.stop_watch() }
+        _ => {}
+    }
+    true
+}
+
+pub fn App.draw_prompt(mut a: App) -> bool needs { Desktop } {
+    if a.watch.is_empty() || a.watch[0].prompt.is_empty() || !a.watch[0].prompt[0].win.dirty { return false }
+    a.watch[0].prompt[0].draw(a.c, a.f)
+    true
+}
+
+pub fn App.point_prompt(mut a: App) needs { Xlib } {
+    if a.watch.is_empty() || a.watch[0].prompt.is_empty() { return }
+    let k = hand(a.watch[0].prompt[0].hits.view_of(), a.watch[0].prompt[0].mx, a.watch[0].prompt[0].my)
+    a.c.point(mut a.watch[0].prompt[0].win, k)
+}
+
+test "the prompt stays out of the picture, or over rows it has already" {
+    let one: Vec<(Area, i32)> = [(Area { x: 0, y: 0, w: 1920, h: 1080 }, 32)]
+    let two: Vec<(Area, i32)> = [(Area { x: 0, y: 0, w: 1920, h: 1080 }, 32), (Area { x: 1920, y: 0, w: 1280, h: 1024 }, 0)]
+    // Below, above, right and left of the area, in that order.
+    assert beside(Area { x: 500, y: 100, w: 600, h: 500 }, one, 400, false) == (600, 610, false)
+    assert beside(Area { x: 500, y: 200, w: 600, h: 860 }, one, 400, false) == (600, 142, false)
+    assert beside(Area { x: 500, y: 40, w: 600, h: 1030 }, one, 400, false) == (1110, 531, false)
+    assert beside(Area { x: 1000, y: 40, w: 900, h: 1030 }, one, 400, false) == (590, 531, false)
+    // Next to the edge it doesn't leave the monitor.
+    assert beside(Area { x: 0, y: 100, w: 100, h: 500 }, one, 400, false) == (0, 610, false)
+    // With no room there, the other monitor, or the end that was taken first.
+    assert beside(Area { x: 0, y: 32, w: 1920, h: 1048 }, two, 400, false) == (2360, 916, false)
+    assert beside(Area { x: 0, y: 32, w: 1920, h: 1048 }, one, 400, false) == (760, 42, true)
+    assert beside(Area { x: 0, y: 32, w: 1920, h: 1048 }, one, 400, true) == (760, 1022, true)
+}
+
+test "an area is counted in GNOME's pixels as closely as they allow" {
+    let q = Area { x: 301, y: 200, w: 500, h: 303 }
+    assert counted_by(q, 1) == q
+    assert counted_by(q, 2) == Area { x: 151, y: 100, w: 250, h: 152 }
+    assert counted_by(Area { x: 9, y: 9, w: 1, h: 1 }, 3) == Area { x: 3, y: 3, w: 1, h: 1 }
+}

@@ -82,7 +82,7 @@ def framed(by):
     except BrokenPipeError: return False  # it has given up already
     finally: p.kill(); p.wait()
 if not os.environ.get("NO_FRAMES"):
-    start(["sh", os.path.join(here, "video.sh")], "video.log")
+    video = start(["sh", os.path.join(here, "video.sh")], "video.log")
     by = time.monotonic() + 15
     if not until(lambda: framed(by), 15):
         print(f"no frames from GNOME through {helper}\n" + open(f"{T}/video.log").read()[-3000:])

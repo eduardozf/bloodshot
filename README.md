@@ -171,8 +171,8 @@ Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See
 ## Good to know
 
 - Made for GNOME on Wayland, and works on X11 and on Sway-like desktops. Capturing open menus and panels needs GNOME 46 to 51.
+- In a scrolling capture on X11, Bloodshot scrolls the page for you. On Wayland only the desktop can do that, so you scroll, and Bloodshot joins what it sees until you press **Done**.
 - With several screens, **Capture screen** takes the one the pointer is on. In GNOME's overview, or with a mouse button held, that needs Bloodshot's GNOME extension. Without it, you may get the screen the pointer was on before.
-- Scrolling captures need X11.
 - Uploads go to your own S3-compatible bucket, and nowhere else. The bucket's secret key is kept in your keyring, or in the settings file if that can't be used.
 
 ---
