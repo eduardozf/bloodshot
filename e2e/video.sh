@@ -10,7 +10,7 @@ for p in audioconvert audiomixer control support videoconvert; do [ ! -d "$real/
 hidden() { SPA_PLUGIN_DIR=$plugins exec bwrap --dev-bind / / --tmpfs /dev/snd --tmpfs /run/udev --die-with-parent "$@"; }
 [ -z "$(hidden ls -A /dev/snd)" ] || { echo "the sound cards are still in sight" >&2; exit 1; }
 hidden pipewire & a=$!; sleep 0.4
-hidden wireplumber --profile=main & b=$!
+hidden wireplumber & b=$!
 # bwrap goes when its parent does, and that is one of these two and not this shell.
 trap 'kill $a $b 2>/dev/null' EXIT; trap 'exit 0' TERM INT HUP
 wait
