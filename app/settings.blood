@@ -80,7 +80,7 @@ priv fn drop_last(s: str) -> str {
     out
 }
 
-pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links: Vec<str>, holds: bool) needs { std.sys.Env, Xlib, std.Unsafe, std.sys.Clock } {
+pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links: Vec<str>, holds: bool, origin: Origin) needs { std.sys.Env, Xlib, std.Unsafe, std.sys.Clock } {
     s.win.dirty = false
     let .Some(u) = Ui.new(s.win.w, s.win.h, s.mx, s.my) else { return }
     u.p.clear(INK)
@@ -108,7 +108,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
         1 => {
             choice_row(mut u, f, mut y, .WindowShadow, "Around window captures", match cfg.window_shadow { 1 => "Shadow, clear background", 2 => "Shadow on white", _ => "Nothing" })
             // Elsewhere the picker shows a picture of the screen anyway.
-            if on_gnome() { switch_row(mut u, f, cfg, mut y, .Freeze, "Freeze the screen while picking", if holds { "So that menus and tips can't vanish." } else { "Needs Bloodshot's GNOME extension. If that's new, log out and in again." }) }
+            if on_gnome() { switch_row(mut u, f, cfg, mut y, .Freeze, "Freeze the screen while picking", "You pick on the screen as it was, so menus and tips can't vanish.") }
             switch_row(mut u, f, cfg, mut y, .LegacyArea, "Don't dim the screen while picking", "Also hides the magnifier.")
             switch_row(mut u, f, cfg, mut y, .Guides, "Lines across the screen while picking", "For lining an area up with something far away. Uses more processor.")
             switch_row(mut u, f, cfg, mut y, .ScrollUp, "Scroll upwards in scrolling captures", "Start at the bottom of the page.")
@@ -127,7 +127,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
             choice_row(mut u, f, mut y, .Format, "File type", match cfg.format { 1 => "PNG", 2 => "JPEG", 3 => "WebP", _ => "Choose for me" })
             switch_row(mut u, f, cfg, mut y, .Downscale, "Save at half size", "For screens that draw everything twice as large.")
         }
-        3 => s.draw_shortcuts(mut u, f, cfg, y)
+        3 => s.draw_shortcuts(mut u, f, cfg, y, holds, origin)
         4 => s.draw_uploads(mut u, f, cfg, links, y)
         _ => s.draw_text(mut u, f, cfg, y)
     }
@@ -137,7 +137,7 @@ pub fn Settings.draw(mut s: Settings, c: Conn, f: shot.Font, cfg: Config, links:
     c.present(s.win, u.p.canvas)
 }
 
-priv fn Settings.draw_shortcuts(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, top: f64) needs { std.sys.Env } {
+priv fn Settings.draw_shortcuts(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, top: f64, holds: bool, origin: Origin) needs { std.sys.Env } {
     let y = top
     for i in 0..11u64 {
         heading(mut u, f, y, BINDABLE[i].label(), "")
@@ -152,6 +152,16 @@ priv fn Settings.draw_shortcuts(s: Settings, mut u: Ui, f: shot.Font, cfg: Confi
         y += 37.0
     }
     let _ = u.text(f, if on_wayland() { "On Wayland, set shortcuts in your desktop's keyboard settings instead." } else { "Backspace clears a shortcut. Esc keeps the old one." }, 11.5, 32.0, y + 6.0, MUTED)
+    if !on_gnome() { return }
+    let more: Vec<str> = if holds { ["Bloodshot's GNOME extension is on, so they capture GNOME's own open menus too."] } else {
+        ["They don't work over GNOME's own open menus. “Capture in 3 seconds” gets those.",
+            "An optional extension, which runs inside GNOME Shell, has shortcuts get them too.",
+            "To add it: ${origin.extension_command()}, then log out and in once."]
+    }
+    for line in more {
+        y += 17.0
+        let _ = u.text(f, line, 11.5, 32.0, y + 6.0, MUTED)
+    }
 }
 
 priv fn Settings.draw_text(s: Settings, mut u: Ui, f: shot.Font, cfg: Config, top: f64) {

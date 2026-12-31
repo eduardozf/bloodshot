@@ -1,11 +1,21 @@
 #!/bin/sh
 # Installs Bloodshot for this user, and builds it first unless this is a release with bin/ in it.
-#   ./install.sh               install into ~/.local
+#   ./install.sh               install into ~/.local, or bring what's there up to date
 #   ./install.sh --autostart   also start it when you log in
+#   ./install.sh --extension   also add the optional GNOME extension, see the README
+#   ./install.sh --remove-extension   take out only that extension
 #   ./install.sh --remove      take it all out again (settings and pictures stay)
 #   ./install.sh --remove --force   even if GNOME's shortcuts can't be given back
 set -eu
 cd "$(dirname "$0")"
+# Bloodshot itself updates with --update and the version.
+case $* in
+  "" | --autostart | --extension | "--autostart --extension" | "--extension --autostart") ;;
+  --remove | "--remove --force" | --remove-extension | --update | "--update "*) ;;
+  *) sed -n '3,8s/^# //p' install.sh >&2; exit 2 ;;
+esac
+autostart="" wanted=""
+for option; do case $option in --autostart) autostart=1 ;; --extension) wanted=1 ;; esac; done
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 auto=$config/autostart/bloodshot.desktop
@@ -16,6 +26,7 @@ entry=$data/applications/bloodshot.desktop
 icon=$data/icons/hicolor/scalable/apps/bloodshot.svg
 fonts=$data/bloodshot
 ext=bloodshot@bloodshot
+at=$data/gnome-shell/extensions/$ext
 shell=org.gnome.shell
 
 # A rename cannot replace a nonempty directory. Put the owner PID inside before
@@ -39,9 +50,40 @@ trap 'exit 1' INT TERM HUP
 
 # A list of icons made before this one was there hides it, and programs then show a blank one.
 icons() { [ ! -f "$data/icons/hicolor/icon-theme.cache" ] || gtk-update-icon-cache -f -t -q "$data/icons/hicolor" 2>/dev/null || true; }
-# GNOME's list of extensions that are switched on, without ours. Anyone else's stay, in order.
-others() { printf '%s\n' "$enabled" | tr -d "[]' " | sed 's/^@as//' | tr ',' '\n' | grep -vx "$ext" | grep . || true; }
+# One of GNOME's lists of extensions, without ours. Anyone else's stay, in order.
+others() { printf '%s\n' "$1" | tr -d "[]' " | sed 's/^@as//' | tr ',' '\n' | grep -vx "$ext" | grep . || true; }
 list() { grep . | sed "s/.*/'&'/" | paste -sd, - | sed 's/.*/[&]/'; }
+# Stores one of them. gsettings can report success although nothing was kept, so it's read back.
+store() {
+  gsettings set $shell "$1" "$2" && now=$(gsettings get $shell "$1") &&
+    [ "$(printf '%s' "${now#@as }" | tr -d ' ')" = "$2" ] && return
+  echo "GNOME didn't take the change to its extensions." >&2
+  return 1
+}
+# Takes ours out of the list named, if it's on it.
+unlist() {
+  was=$(gsettings get $shell "$1")
+  case $was in *"'$ext'"*) left=$(others "$was" | list); store "$1" "${left:-[]}" ;; esac
+}
+take_out_extension() {
+  [ -d "$at" ] || return 0
+  rm -f "$at/extension.js" "$at/metadata.json"
+  rmdir "$at" 2>/dev/null || true
+}
+
+if [ "${1:-}" = --remove-extension ]; then
+  # Any trouble with GNOME's settings stops here, with the files still there.
+  if schemas=$(gsettings list-schemas 2>/dev/null); then
+    if printf '%s\n' "$schemas" | grep -qx $shell; then unlist enabled-extensions; fi
+  elif command -v gnome-shell >/dev/null; then
+    echo "Without a working gsettings, the extension can't be switched off. Nothing was removed." >&2
+    echo "It's in libglib2.0-bin on Debian and Ubuntu." >&2
+    exit 1
+  fi
+  take_out_extension
+  echo "The GNOME extension is gone. Bloodshot itself stays, and works without it."
+  exit 0
+fi
 
 if [ "${1:-}" = --remove ]; then
   # The shortcuts go first, and any trouble with them stops here: with the program gone, the Print
@@ -53,14 +95,8 @@ if [ "${1:-}" = --remove ]; then
       keys=$(gsettings get $media custom-keybindings)
       if [ -d "$saved" ] || printf '%s' "$keys" | grep -q /bloodshot-; then ./shortcuts.sh --remove; fi
     elif [ -d "$saved" ]; then echo "GNOME isn't here any more. The backup of its screenshot shortcuts stays in $saved."; fi
-    if has $shell; then
-      enabled=$(gsettings get $shell enabled-extensions)
-      case $enabled in *"'$ext'"*)
-        left=$(others | list)
-        gsettings set $shell enabled-extensions "${left:-[]}" ;;
-      esac
-    fi
-  elif [ "${2:-}" != --force ] && { [ -d "$saved" ] || [ -d "$data/gnome-shell/extensions/$ext" ] || command -v gnome-shell >/dev/null; }; then
+    if has $shell; then unlist enabled-extensions; fi
+  elif [ "${2:-}" != --force ] && { [ -d "$saved" ] || [ -d "$at" ] || command -v gnome-shell >/dev/null; }; then
     echo "Without a working gsettings, the Print key can't be given back to GNOME. Nothing was removed." >&2
     echo "It's in libglib2.0-bin on Debian and Ubuntu. To remove Bloodshot all the same: $0 --remove --force" >&2
     exit 1
@@ -73,10 +109,7 @@ if [ "${1:-}" = --remove ]; then
   update-desktop-database "$(dirname "$entry")" 2>/dev/null || true
   rmdir "$fonts" 2>/dev/null || true
   icons
-  if [ -d "$data/gnome-shell/extensions/$ext" ]; then
-    rm -f "$data/gnome-shell/extensions/$ext/extension.js" "$data/gnome-shell/extensions/$ext/metadata.json"
-    rmdir "$data/gnome-shell/extensions/$ext" 2>/dev/null || true
-  fi
+  take_out_extension
   echo "Removed. Your settings are still in ~/.config/bloodshot."
   exit 0
 fi
@@ -158,20 +191,24 @@ stage "$entry" assets/bloodshot.desktop 644
 desktop=$dir/new
 # The full path works even where ~/.local/bin isn't on the desktop's PATH.
 sed -i "s|^Exec=bloodshot|Exec=\"$bin\"|" "$desktop"
-if [ "${1:-}" = --autostart ]; then
+if [ -n "$autostart" ]; then
   stage "$auto" "$desktop" 644
   sed -i 's/ %u$//' "$dir/new"
 fi
 
-# Lets GNOME freeze the screen for a capture, and pass on the shortcuts while a menu is open.
-new="" at=""
-version=$(gnome-shell --version 2>/dev/null | sed 's/[^0-9]*\([0-9]*\).*/\1/')
-if [ -n "$version" ] && grep -q "\"shell-version\".*\"$version\"" gnome/metadata.json; then
-  at=$data/gnome-shell/extensions/$ext
-  [ -d "$at" ] && cmp -s gnome/extension.js "$at/extension.js" || new=1
+# The extension lets a shortcut capture the desktop's open menus. Only who asks for it gets it. Who
+# has it gets the new one, and whether it's switched on stays up to them.
+new="" unfit="" failed=""
+if [ -n "$wanted" ]; then
+  version=$(gnome-shell --version 2>/dev/null | sed 's/[^0-9]*\([0-9]*\).*/\1/')
+  if [ -n "$version" ] && grep -q "\"shell-version\".*\"$version\"" gnome/metadata.json; then
+    enabled=$(gsettings get $shell enabled-extensions)
+  else wanted="" unfit=1; fi
+fi
+if [ -n "$wanted" ] || [ -f "$at/extension.js" ]; then
+  cmp -s gnome/extension.js "$at/extension.js" || new=1
   stage "$at/extension.js" gnome/extension.js 644
   stage "$at/metadata.json" gnome/metadata.json 644
-  if [ "${1:-}" != --update ]; then enabled=$(gsettings get $shell enabled-extensions); fi
 fi
 stage "$bin" "$built/bloodshot" 755
 
@@ -209,11 +246,10 @@ while [ "$changed" -lt "$count" ]; do
   else rm -f -- "$dest"; fi
 done
 changed=0
-# Desktop integration is best effort after commit. Preserve GNOME preferences on updates.
+# Desktop integration is best effort after commit. GNOME's settings only change if asked to.
 icons
-if [ -n "$at" ] && [ "${1:-}" != --update ]; then
-  gsettings set "$shell" enabled-extensions "$({ others; echo "$ext"; } | list)" ||
-    echo "Installed, but GNOME could not enable the Bloodshot extension." >&2
+if [ -n "$wanted" ]; then
+  { store enabled-extensions "$({ others "$enabled"; echo "$ext"; } | list)" && unlist disabled-extensions; } || failed=1
 fi
 if ! update-desktop-database "$(dirname "$entry")" 2>/dev/null && ! grep -q '^x-scheme-handler/bloodshot=' "$mime" 2>/dev/null; then
   if command -v xdg-mime >/dev/null; then xdg-mime default bloodshot.desktop x-scheme-handler/bloodshot || true; fi
@@ -224,4 +260,12 @@ case ${XDG_CURRENT_DESKTOP:-} in *GNOME*) echo "To put it on the Print key: ./sh
 missing=""
 for t in tesseract:tesseract-ocr zbarimg:zbar-tools curl:curl zenity:zenity paplay:pulseaudio-utils; do command -v "${t%%:*}" >/dev/null || missing="$missing ${t##*:}"; done
 [ -z "$missing" ] || echo "Optional extras you don't have (reading text and codes, uploading, verified updates, file dialogs, the capture sound):$missing"
-[ -z "$new" ] || echo "Log out and in once: GNOME only then picks up the extension that freezes the screen for a capture."
+[ -z "$unfit" ] || echo "Bloodshot's GNOME extension can't run on this desktop, so it isn't switched on. Everything else works without it."
+listed() { gsettings get $shell "$1" 2>/dev/null | grep -Fq "'$ext'"; }
+if [ "$(gsettings get $shell disable-user-extensions 2>/dev/null)" = true ]; then
+  [ -z "$wanted" ] || echo "GNOME has all extensions switched off, and so this one won't run. The switch is in the Extensions app."
+# Nobody has to log out for one that's switched off. Bloodshot looks for these first words.
+elif [ -n "$new" ] && listed enabled-extensions && ! listed disabled-extensions; then
+  echo "Log out and in once: GNOME only then picks up Bloodshot's extension."
+fi
+[ -z "$failed" ] || { echo "Bloodshot is installed, but its GNOME extension couldn't be switched on." >&2; exit 1; }

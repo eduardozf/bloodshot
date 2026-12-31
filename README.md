@@ -34,7 +34,7 @@ Press Print, drag, let go. An area can be on disk in 8 ms.
 | Memory, waiting | **3.1 MB** | –³ | 39 MB | 54 MB | –³ |
 | Memory, after use | **29 MB** | –³ | 39 MB | 60 MB | –³ |
 
-<sub>¹ Shows nothing until you drag. ² GNOME refuses the way ksnip asks. ³ Part of the desktop, or gone after each capture.<br>Medians of 12 rounds on 25 December 2026. GNOME 46 on Wayland, Intel i7-7700, one 1920×1080 screen, mouse at rest before letting go. Flameshot 15.0.0, ksnip 1.10.1, gnome-screenshot 41.0.</sub>
+<sub>¹ Shows nothing until you drag. ² GNOME refuses the way ksnip asks. ³ Part of the desktop, or gone after each capture.<br>Medians of 12 rounds on 25 December 2026. GNOME 46 on Wayland, Intel i7-7700, one 1920×1080 screen, mouse at rest before letting go. Bloodshot with its optional GNOME extension, Flameshot 15.0.0, ksnip 1.10.1, gnome-screenshot 41.0.</sub>
 
 </details>
 
@@ -47,7 +47,7 @@ Press Print, drag, let go. An area can be on disk in 8 ms.
 <table>
 <tr>
 <td width="50%" valign="top"><img src="assets/readme/pick.png" alt="An area being picked on a dimmed screen, with its size next to it"><br><b>Pick.</b> The screen holds still while you drag.</td>
-<td width="50%" valign="top"><img src="assets/readme/menu.png" alt="An open right-click menu being captured"><br><b>Catch open menus.</b> They stay open for you.</td>
+<td width="50%" valign="top"><img src="assets/readme/menu.png" alt="An open right-click menu being captured"><br><b>Catch open menus.</b> <a href="#open-menus">You get 3 seconds to open one.</a></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="assets/readme/hide.png" alt="A name, a card number and an address, pixelated"><br><b>Hide.</b> Drag over what nobody should see.</td>
@@ -104,7 +104,7 @@ For 64-bit Intel and AMD computers on Ubuntu 22.04, Debian 12 or newer. Run this
 )
 ```
 
-It goes into `~/.local`, without sudo. On GNOME, log out and in once, so that open menus can be captured too. For text, QR codes, uploads and file dialogs, also install `tesseract-ocr zbar-tools curl zenity`.
+It goes into `~/.local`, without sudo. For text, QR codes, uploads and file dialogs, also install `tesseract-ocr zbar-tools curl zenity`.
 
 `./install.sh --remove` removes the app and restores the GNOME shortcuts saved by `./shortcuts.sh`. Your pictures and settings stay. Version 0.1.0 didn't keep a backup, so its shortcuts can only be reset to GNOME's defaults.
 
@@ -117,7 +117,7 @@ On Debian and Ubuntu, first remove any installation in `~/.local` with `./instal
 
 ```sh
 sudo apt install ./bloodshot_amd64.deb
-bloodshot-setup --autostart     # GNOME's Print key and extension, and starting at login
+bloodshot-setup --autostart     # GNOME's Print key, and starting at login
 ```
 
 Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes. On Arch, run the download block with `file=PKGBUILD` and then `makepkg -si` after verification succeeds.
@@ -137,6 +137,23 @@ cd bloodshot
 ```
 
 </details>
+
+## Open menus
+
+On GNOME, choose **Capture in 3 seconds** in Bloodshot's menu, open the menu or panel you want in the picture, and wait. If you have several screens, it takes the one where you chose it. Bloodshot's menu is in the tray, and also opens when you start Bloodshot again.
+
+A shortcut can't do that by itself, as GNOME ignores shortcuts while one of its own menus is open, such as the calendar or the quick settings. If you want Print to work there, add Bloodshot's extension for GNOME 46 to 51. With a program's menu open, Print works either way, but only the extension closes that menu for you. Without it, your first click in the picker does.
+
+The extension also helps **Capture screen** follow the pointer across monitors in GNOME’s overview or while you hold a mouse button. It runs inside GNOME Shell, so new installations leave it off unless you ask for it.
+
+```sh
+./install.sh --extension           # in the folder of a release after 0.4.0, then log out and in once
+./install.sh --remove-extension    # takes out only the extension
+```
+
+With a package, that's `bloodshot-setup --extension` and `bloodshot-setup --remove-extension`. Updates keep the extension as you have it: on, off or not there. You can also switch it off in GNOME's Extensions app.
+
+These options are newer than 0.4.0. That version and older ones add the extension without asking, and their `install.sh` adds it again whichever of the two you give it. With one of those, switch it off in the Extensions app. It then stays off when you update.
 
 ## Shortcuts
 
@@ -170,7 +187,7 @@ Everything also works from a script: `bloodshot 'grab/area?then=copy,save'`. See
 
 ## Good to know
 
-- Made for GNOME on Wayland, and works on X11 and on Sway-like desktops. Capturing open menus and panels needs GNOME 46 to 51.
+- Made for GNOME on Wayland, and works on X11 and on Sway-like desktops.
 - In a scrolling capture on X11, Bloodshot scrolls the page for you. On Wayland only the desktop can do that, so you scroll, and Bloodshot joins what it sees until you press **Done**.
 - With several screens, **Capture screen** takes the one the pointer is on. In GNOME's overview, or with a mouse button held, that needs Bloodshot's GNOME extension. Without it, you may get the screen the pointer was on before.
 - Uploads go to your own S3-compatible bucket, and nowhere else. The bucket's secret key is kept in your keyring, or in the settings file if that can't be used.

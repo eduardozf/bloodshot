@@ -58,3 +58,7 @@ key(PRINT); until(picker, 4); time.sleep(0.2); app.kill(); time.sleep(0.6); clic
 conf("freeze-screen = no\n"); app = start([BIN], "bloodshot.log"); time.sleep(1.2)
 click(960, 572); time.sleep(0.5); key(PRINT); p = pick("not frozen", 700, 500, 500, 350); ok(p and not any(same(pixel(p, u, v), GREEN) for u in range(0, 500, 10) for v in range(0, 350, 10)), "switched off, the menu is gone"); print(heard("bloodshot"))
 shell = [l for l in open(f"{T}/shell.log") if "JS ERROR" in l or "bloodshot@" in l]; ok(not shell, "nothing went wrong in GNOME Shell", shell[:5])
+# Switched off, it isn't one that waits for a new login, so Bloodshot's menu has no more to say than before.
+def tall():
+    subprocess.run([BIN], timeout=5); time.sleep(0.8); said = subprocess.run("xwininfo -name 'Bloodshot menu' | grep Height", shell=True, capture_output=True, text=True).stdout.split(); key(ESC); time.sleep(0.4); return said and int(said[1])
+lit = tall(); gset("org.gnome.shell", "enabled-extensions", "[]"); time.sleep(0.8); dark = tall(); ok(lit and lit == dark, "switched off, nobody is asked to log out for it", (lit, dark))

@@ -99,6 +99,45 @@ pub fn ask_shell(what: str) -> Vec<u32> needs { Bus, std.sys.Clock } {
 
 pub fn let_go() needs { Bus } { if Bus.session(0, 0) is .Some(c) { let _ = tell_shell(c, "Release") } }
 
+/// Whether GNOME Shell doesn't know our extension, which it only looks for as a session begins. It
+/// answers with an empty list then, and otherwise with what it knows, even about one that's off.
+pub fn shell_misses_extension() -> bool needs { Bus, std.sys.Clock } {
+    let .Some(c) = Bus.session(0, 0) else { return false }
+    Bus.keep_running(c, 0)
+    provide { std.mem.Arena } {
+        try {
+            let .Some(m) = Bus.method(std.ffi.CStr.from_str("org.gnome.Shell")?, std.ffi.CStr.from_str("/org/gnome/Shell")?, std.ffi.CStr.from_str("org.gnome.Shell.Extensions")?, std.ffi.CStr.from_str("GetExtensionInfo")?) else { return false }
+            let it = Vec.filled<u8>(ITER, 0)
+            Bus.append_to(m, mut it.items.slice_mut(0, ITER))
+            let p = std.ffi.CStr.from_str("bloodshot@bloodshot")?.as_ptr()
+            let _ = Bus.append_text(mut it.items.slice_mut(0, ITER), 's', mut p)
+            let serial: u32 = 0
+            let _ = Bus.send(c, m, mut serial)
+            Bus.unref(m)
+            let until = std.sys.Clock.now() + 500_000_000
+            while serial != 0 && std.sys.Clock.now() < until {
+                if Bus.pump(c, 100) == 0 { return false }
+                while Bus.next(c) is .Some(r) {
+                    let ours = Bus.reply_to(r) == serial
+                    let none = ours && !is_error(r) && is_bare(r)
+                    Bus.unref(r)
+                    if ours { return none }
+                }
+            }
+            false
+        } catch { std.Malformed { .. } => false }
+    }
+}
+
+/// Whether a reply is a list with nothing on it.
+priv fn is_bare(m: BusMessage) -> bool needs { Bus } {
+    let it = Vec.filled<u8>(ITER, 0)
+    let sub = Vec.filled<u8>(ITER, 0)
+    if Bus.read_from(m, mut it.items.slice_mut(0, ITER)) == 0 || Bus.kind(mut it.items.slice_mut(0, ITER)) != 'a' { return false }
+    Bus.enter(mut it.items.slice_mut(0, ITER), mut sub.items.slice_mut(0, ITER))
+    Bus.kind(mut sub.items.slice_mut(0, ITER)) == 0
+}
+
 /// Answers the number a reply will bear, or 0.
 priv fn tell_shell(c: BusConn, what: str) -> u32 needs { Bus } {
     let serial: u32 = 0
