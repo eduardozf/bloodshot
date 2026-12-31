@@ -79,13 +79,10 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
         if at == 0 { here = .Some(sure); break }
         if at < 0 { return .Still }
         let shift = at.to_u64()
-        // Overlapping runs can all vote for one repeated stretch. Without enough unique rows,
-        // tolerate just one stray pixel in the whole overlap, however wide the table is.
-        if !sure {
-            let stride = s.width * 4
-            let old = s.last.view_of()[(from + shift) * stride..to * stride]
-            if !within_pixels(old, now[from * stride..(to - shift) * stride], 1) { continue }
-        }
+        // The previous footer might have disappeared. Still require the minimum overlap
+        // in the page itself, even if every pixel of that footer matched.
+        if from + shift + s.sticky_bottom + std.num.min(64, h / 4) > h { return .Lost }
+        if !sure && !s.matches_overlap(now, from, to, shift) { continue }
         // What's below the middle is taken again. Some screens draw the pointer into the picture, and
         // so most copies of it go.
         return s.add(now, shift, top, bottom, std.num.max((h - from) / 2, shift) - shift)
@@ -100,6 +97,14 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
     let same: u64 = 0
     for i in 0..marks.len() { if marks[i] == before[i] { same += 1 } }
     if here.is_some() || same * 20 >= marks.len() * 19 { .Still } else { .Lost }
+}
+
+/// Overlapping runs can all vote for one repeated stretch. Without enough unique rows,
+/// tolerate just one stray pixel in the whole overlap, however wide the table is.
+priv fn Stitcher.matches_overlap(s: Stitcher, now: [u8], from: u64, to: u64, shift: u64) -> bool {
+    let stride = s.width * 4
+    let old = s.last.view_of()[(from + shift) * stride..to * stride]
+    within_pixels(old, now[from * stride..(to - shift) * stride], 1)
 }
 
 /// Whether the page is where it was, and only shows something else there: a large picture that has
@@ -129,11 +134,13 @@ priv fn Stitcher.margins(s: Stitcher, now: [u8]) -> (u64, u64) {
 priv fn Stitcher.add(mut s: Stitcher, now: [u8], shift: u64, top: u64, bottom: u64, fresh: u64) -> StitchStep {
     let h = s.frame_h
     let w = s.width
-    if shift > 0 && s.rows.len() == s.last.len() { s.sticky_top = top; s.sticky_bottom = bottom }
     let foot = std.num.max(std.num.max(s.sticky_bottom, bottom), fresh)
+    // A footer from an earlier frame may have disappeared. It cannot be the whole overlap.
+    if foot >= h || shift >= h - foot { return .Lost }
     // The old footer is cut off, the new rows go in, and the footer returns at the end.
     let keep = s.height - foot
     if keep + shift + foot > s.max_height { return .Full }
+    if shift > 0 && s.rows.len() == s.last.len() { s.sticky_top = top; s.sticky_bottom = bottom }
     s.rows.truncate(keep * w * 4)
     s.rows.append_copy(now[(h - foot - shift) * w * 4..h * w * 4].to_vec())
     s.height = keep + shift + foot
@@ -199,10 +206,12 @@ priv fn most_voted(votes: Map<i64, u64>) -> (i64, u64) {
 
 /// How many rows and runs of `page`'s `lo..hi` aren't the same in `part`, if that begins `by` rows
 /// further down, and whether enough individual rows agree to trust the match. If the overlap
-/// changed, look for a run's worth of unique rows. A stationary page may have a video playing,
-/// so there one unique match for every two changed rows will do.
+/// changed, require a run's worth of unique matches, a majority of the nonblank matches,
+/// and at least one for each changed row.
+/// A stationary page may have a video playing, so one match for two changed rows will do.
 priv fn differing(page: Vec<u64>, part: Vec<u64>, unique: Map<u64, u64>, by: i64, lo: u64, hi: u64) -> (u64, bool) {
     let agreed: u64 = 0
+    let repeated: u64 = 0
     let changed: u64 = 0
     let changed_runs: u64 = 0
     // The end of the last row that differs: every run with that row in it does, too.
@@ -211,10 +220,12 @@ priv fn differing(page: Vec<u64>, part: Vec<u64>, unique: Map<u64, u64>, by: i64
         if page[i] != part[(i.to_i64() - by).to_u64()] {
             changed += 1
             last = i + 1
-        } else if unique.lookup(page[i]) == .Some(i) { agreed += 1 }
+        } else if page[i] != 0 {
+            if unique.lookup(page[i]) == .Some(i) { agreed += 1 } else { repeated += 1 }
+        }
         if last > 0 && i + 1 >= lo + RUN && i + 1 < last + RUN { changed_runs += 1 }
     }
-    let needed = if by == 0 { (changed + 1) / 2 } else { RUN }
+    let needed = if by == 0 { (changed + 1) / 2 } else { std.num.max(RUN, std.num.max(changed, repeated + 1)) }
     (changed + changed_runs, changed == 0 || agreed >= needed)
 }
 

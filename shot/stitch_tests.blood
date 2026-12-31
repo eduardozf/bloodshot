@@ -157,3 +157,47 @@ test "lines that look alike don't pass for a page still near" {
     assert s.follow(crop(p.canvas, Rect { y: 40.0, w: 60.0, h: 90.0 })?, 0) == StitchStep.Added { rows: 40 }
     assert s.finish().pixels == crop(p.canvas, Rect { w: 60.0, h: 130.0 })?.pixels
 }
+
+test "a repeated table segment cannot cover up different words at either end" {
+    let p = Painter.new(80, 480)?
+    p.clear(Color.rgb(0xFFFFFF))
+    p.rect(Rect { x: 70.0, w: 1.0, h: 480.0 }, 0.0, Color.rgb(0xCCCCCC))
+    let words = b"0455412522505323533021222255411455210500"
+    for y in 0..480u64 {
+        if y % 12 >= 1 && y % 12 <= 10 {
+            let ink = (words[y / 12] - 48).to_u64() * 10 + y % 12 * 3 % 11
+            p.rect(Rect { x: 3.0, y: y.to_f64(), w: 4.0 + ink.to_f64(), h: 1.0 }, 0.0, Color.rgb(0x202020))
+        }
+    }
+    // Some heights show only a single row of the next word, others show several words.
+    for height in 52..101u64 {
+        let area = Rect { y: 22.0, w: 80.0, h: height.to_f64() }
+        let s = Stitcher.new(crop(p.canvas, area)?, 20_000)
+        assert s.follow(crop(p.canvas, Rect { y: 322.0, ..area })?, 0) is .Lost
+        assert s.follow(crop(p.canvas, Rect { y: 34.0, ..area })?, 0) == StitchStep.Added { rows: 12 }
+        assert s.finish().pixels == crop(p.canvas, Rect { h: area.h + 12.0, ..area })?.pixels
+    }
+}
+
+priv fn numbered_rows(start: u64, body: u64) -> svg.Canvas fails { svg.Error } {
+    let p = Painter.new(12, body + 40)?
+    p.clear(Color.rgb(0xFFFFFF))
+    for y in 0..body + 40 {
+        let id = if y < body { start + y } else { 500 + y - body }
+        p.rect(Rect { y: y.to_f64(), w: 8.0, h: 1.0 }, 0.0, Color.rgb(id.to_u32()))
+    }
+    p.into_canvas()
+}
+
+test "a disappearing footer cannot be joined as page content" {
+    let s = Stitcher.new(numbered_rows(1, 80)?, 20_000)
+    assert s.follow(numbered_rows(11, 80)?, 0) == StitchStep.Added { rows: 10 }
+    // The old footer matches all but one row of the overlap, all of it, or more than fits.
+    for first in [499u64, 500, 510] {
+        let jump = crop(numbered_rows(first, 120)?, Rect { w: 12.0, h: 120.0 })?
+        assert s.follow(jump, 0) is .Lost
+    }
+    assert s.height == 130
+    assert s.follow(numbered_rows(21, 80)?, 0) == StitchStep.Added { rows: 10 }
+    assert s.finish().pixels == numbered_rows(1, 100)?.pixels
+}
