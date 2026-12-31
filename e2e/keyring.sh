@@ -87,6 +87,15 @@ before=$(cat "$conf"); settings; xdotool type four; xdotool key Escape; wait_for
 (export DISPLAY=:31; settings; click $((X+400)) $((Y+314)); xdotool type pics.example; xdotool key Escape; sleep 0.5; "$BIN" quit); wait "$second"
 says "s3-public-url = pics.example" || bad "the other copy's own change: $(grep s3 "$conf")"
 stop; kill $X31; start; upload; check "another copy that saves its settings doesn't bring back the earlier key" wait_for used four
+# A key stays where it is when new ones go to another collection, which may be locked.
+service() { dbus-send --session --print-reply --dest=org.freedesktop.secrets /org/freedesktop/secrets "org.freedesktop.Secret.Service.$@" >/dev/null || bad "$1"; }
+shelf=/org/freedesktop/secrets/collection; has() { python3 "$HOME/peek.py" | grep -qx "$1"; }
+stop; service SetAlias string:default "objpath:$shelf/session"; fresh aside; start; upload; wait_for absent aside
+service SetAlias string:default "objpath:$shelf/login"; service Lock "array:objpath:$shelf/login"
+has locked && has aside || bad "just the default collection should be locked: $(python3 "$HOME/peek.py")"
+upload; check "a key is found in its own collection while the default one is locked" wait_for used aside
+settings; xdotool key ctrl+a Escape; check "and can be cleared there" wait_for says 's3-secret-in-keyring = no'
+has aside && bad "it's still there"
 stop; kill $K; wait $K 2>/dev/null
 
 # From here on, a stand-in that's locked: it opens after a prompt, which can be turned down.

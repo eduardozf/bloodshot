@@ -52,6 +52,21 @@ jobs:
       - if: always()
         run: e2e/run.sh drag wayland keys fuzz text
 
+  wallets:
+    name: KWallet and KeePassXC of ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'ubuntu:26.04']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: .github/setup.sh
+      - run: .github/package.sh
+      - run: e2e/wallets.sh ${{ matrix.image }}
+
   gnome:
     name: GNOME ${{ matrix.gnome }}
     runs-on: ubuntu-24.04
