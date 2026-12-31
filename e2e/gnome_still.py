@@ -42,6 +42,16 @@ d = alike(p, want, 300, 100); ok(d is not None and d < 6, "overview: it's in the
 # The whole screen, bar and all, without GNOME's recording sign.
 time.sleep(0.4); click(960, 15); time.sleep(0.4); p = taken(lambda: key(SHIFT, PRINT)); time.sleep(0.3); p and p.savev(f"{OUT}/still-7.png", "png", [], [])
 ok(size(p) == (1920, 1080), "whole screen with a menu open", size(p)); now = look("still-8"); ok(same(pixel(now, 900, 200), BLUE), "and the desktop is back")
+# It's of the screen the pointer is on, also where X isn't told that it has moved: in the overview,
+# and while a button is held.
+def moved(name, at, do):
+    want = look(f"still-over-{name}"); p = taken(do); p and p.savev(f"{OUT}/still-over-{name}-got.png", "png", [], [])
+    d, other = (p and want and max(abs(a - b) for u in range(100, 1900, 200) for v in range(100, 1050, 150) for a, b in zip(pixel(p, u, v), pixel(want, there + u, v))) for there in (at, 1920 - at))
+    ok(size(p) == (1920, 1080) and d is not None and d < 6 <= other, f"whole screen, the pointer moved: {name}", (size(p), d, other))
+for name, before, x, at in (("in the overview, to the right", 900, 2900, 1920), ("in the overview, to the left", 2900, 900, 0)):
+    time.sleep(0.6); click(before, 1000); key(125); time.sleep(0.8); move(x, 700); moved(name, at, lambda: key(SHIFT, PRINT))
+time.sleep(0.6); click(300, 900); button(True); nudge(1400, -100); nudge(1200, -100); time.sleep(0.2)
+moved("with a button held, to the right", 1920, lambda: run("grab/fullscreen?then=save")); button(False); time.sleep(0.6)
 # Giving up, and being killed, give the screen back too.
 key(PRINT); ok(until(picker, 4), "the picker opens again"); time.sleep(0.2); key(ESC); time.sleep(0.4); click(960, 15); time.sleep(0.4); now = look("still-9"); ok(not same(pixel(now, 900, 200), BLUE), "after Esc the screen is live"); key(ESC); time.sleep(0.3)
 key(PRINT); until(picker, 4); time.sleep(0.2); app.kill(); time.sleep(0.6); click(960, 15); time.sleep(0.4); now = look("still-10"); ok(not same(pixel(now, 900, 200), BLUE), "and if Bloodshot dies"); key(ESC)

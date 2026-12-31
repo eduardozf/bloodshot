@@ -9,7 +9,7 @@ Bug reports, ideas and pull requests are welcome. For anything bigger than a fix
 | `shot` | Everything that needs no screen: the document, drawing, measuring, stitching, the capture sound |
 | `app` | The Linux program. It calls X11 and D-Bus directly from Blood |
 | `frames` | `bloodshot-frame`, which takes pictures through PipeWire on GNOME |
-| `gnome` | The GNOME Shell extension that freezes the screen and hears shortcuts over open menus |
+| `gnome` | The GNOME Shell extension that freezes the screen, hears shortcuts over open menus and tells which monitor the pointer is on |
 | `e2e` | Tests that drive the real program on hidden displays |
 | `bench` | The comparison with other tools |
 
@@ -45,6 +45,7 @@ bandage complexity --fail-on warn
 Bloodshot's windows run through XWayland.
 
 - **GNOME:** the extension shows a still picture of the screen, the picker opens over it, and `bloodshot-frame` takes the area through PipeWire. GNOME shows its recording sign for that moment, but it's never in the picture. Without the extension, the picker lies over a picture the helper took of the whole desktop, with the real top bar put back in afterwards. Without the helper, or if anything goes wrong with it, pictures come from the desktop portal.
+  X isn't told where the pointer moves while GNOME's overview is open or a program's window has a mouse button held, so the extension says which monitor to capture. Without it, that can be the wrong one, and `e2e/gnome_steps.py` leaves the overview first.
 - **Sway, Hyprland and similar:** `grim` takes the picture first and the picker shows it.
 - **Elsewhere:** the desktop portal.
 
