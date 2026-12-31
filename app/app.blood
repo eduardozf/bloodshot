@@ -1383,7 +1383,10 @@ priv fn App.finish_job(mut a: App, move j: Job) needs { Desktop } {
     let Job { child, kind, about } = move j
     let out = try { child.close()? } catch { std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
     let ok = out.status == std.sys.Exit.Code { code: 0 }
-    let said: str = out.stdout.trim().clone()
+    let said = match kind {
+        .SaveAs | .Open => chosen_file(out.stdout)
+        _ => out.stdout.trim().clone()
+    }
     match kind {
         .Codes => {
             if ok && !said.is_empty() {

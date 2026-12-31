@@ -62,6 +62,12 @@ echo "$HOME/export.png" > "$HOME/confirm"
 wait_for test -s "$HOME/export.png" && same_picture "$HOME/crop.png" "$HOME/export.png" \
   && ok "Save As kept the cropped picture from A" || bad "Save As exported $(size_of "$HOME/export.png") instead of A"
 
+# The space belongs to the name, even when Save As adds the .png suffix.
+printf '%s\n' "$HOME/export " > "$HOME/confirm"
+xdotool key ctrl+shift+s
+wait_for same_picture "$HOME/b.png" "$HOME/export .png" && same_picture "$HOME/crop.png" "$HOME/export.png" \
+  && ok "Save As keeps the trailing space and leaves the other file alone" || bad "Save As lost a space in the chosen name"
+
 # Entering a name without an extension must not silently replace its .png.
 ask_again() {
   rm -f "$HOME/question"
