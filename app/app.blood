@@ -320,8 +320,9 @@ priv fn App.take(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs 
         .Scrolling { up } => a.pick_area(.Scroll { up }, move then, false)
         .Fullscreen | .Delayed => {
             a.hold()
-            let feeler = a.c.feel_pointer()
-            if a.sweep(feeler, then) {
+            let known = a.c.shell_monitor()
+            let feeler: Option<Win> = if known is .None { a.c.feel_pointer() } else { .None }
+            if a.sweep(known, feeler, then) {
                 if feeler is .Some(w) { a.c.close(w) }
                 return
             }
@@ -329,7 +330,7 @@ priv fn App.take(mut a: App, grab: shot.Grab, move then: Vec<shot.After>) needs 
             a.straight = a.keeps(then, .Save) && a.c.monitors().len() == 1
             let s = a.screen()
             a.straight = false
-            let m = a.c.monitor()
+            let m = known ?? a.c.monitor()
             if feeler is .Some(w) { a.c.close(w) }
             let .Some(im) = s else { a.no_screen(); return }
             a.deliver_region(im, shot.Rect { x: m.x.to_f64(), y: m.y.to_f64(), w: m.w.to_f64(), h: m.h.to_f64() }, false, move then)
@@ -670,10 +671,11 @@ priv fn App.forget_asking(mut a: App) needs { Desktop } {
     a.asking = .None
 }
 
-/// The quick way to a picture of a whole monitor, delivered before this answers yes.
-priv fn App.sweep(mut a: App, feeler: Option<Win>, then: Vec<shot.After>) -> bool needs { Desktop } {
+/// The quick way to a picture of a whole monitor, delivered before this answers yes. That is the
+/// one with the pointer, if it's `known`, or else as the feeler finds it.
+priv fn App.sweep(mut a: App, known: Option<Area>, feeler: Option<Win>, then: Vec<shot.After>) -> bool needs { Desktop } {
     let since = std.sys.Clock.now()
-    let m = a.c.monitor()
+    let m = known ?? a.c.monitor()
     let first = a.whole(m)
     // By now the feeler has brought the pointer up to date. Seldom was it on another monitor.
     if feeler is .Some(_) {

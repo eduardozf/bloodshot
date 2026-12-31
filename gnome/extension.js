@@ -1,7 +1,8 @@
-// The two things only GNOME Shell itself can do for Bloodshot on Wayland:
+// The three things only GNOME Shell itself can do for Bloodshot on Wayland:
 //  - show the screen as it was the moment a capture began, so that nothing on it can vanish;
-//  - hear the shortcuts while one of the desktop's own menus is open, when no program gets them.
-// Nothing here hands out a picture. It works without this, too, only without these two.
+//  - hear the shortcuts while one of the desktop's own menus is open, when no program gets them;
+//  - tell which monitor the pointer is on, which X isn't told in the overview or while a button is held.
+// Nothing here hands out a picture. It works without this, too, only without these three.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -17,6 +18,7 @@ const FACE = `<node><interface name="io.bloodshot.Still">
   <method name="Hold"><arg type="b" direction="out"/></method>
   <method name="Release"/>
   <method name="Ready"><arg type="b" direction="out"/></method>
+  <method name="Monitor"><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
 </interface></node>`;
 const KEYS = 'org.gnome.settings-daemon.plugins.media-keys';
 const OWN = ['Bloodshot', 'Bloodshot message', 'Bloodshot preview', 'Bloodshot menu'];
@@ -191,5 +193,12 @@ export default class Bloodshot extends Extension {
 
     Release() {
         this._drop();
+    }
+
+    // The middle of the monitor the pointer is on, and the size of the whole desktop to go by: X may
+    // count in other pixels. Any program can ask, so where on it the pointer is stays in here.
+    Monitor() {
+        const {x, y, width, height} = Main.layoutManager.currentMonitor;
+        return [x + width / 2, y + height / 2, global.stage.width, global.stage.height].map(Math.floor);
     }
 }

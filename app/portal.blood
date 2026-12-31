@@ -63,28 +63,38 @@ pub fn forget_answer() needs { Bus } {
 
 /// Has GNOME show the screen as it is now until `let_go`, whatever happens on it meanwhile. That
 /// takes our own extension, see `gnome/`.
-pub fn hold_still() -> bool needs { Bus, std.sys.Clock } { ask_shell("Hold") }
+pub fn hold_still() -> bool needs { Bus, std.sys.Clock } { ask_shell("Hold") == [1] }
 
 /// Whether that extension is there.
-pub fn can_hold() -> bool needs { Bus, std.sys.Clock } { ask_shell("Ready") }
+pub fn can_hold() -> bool needs { Bus, std.sys.Clock } { ask_shell("Ready") == [1] }
 
-priv fn ask_shell(what: str) -> bool needs { Bus, std.sys.Clock } {
-    let .Some(c) = Bus.session(0, 0) else { return false }
+/// The numbers our extension answers with, a yes being 1. Nothing without it, or if the one that's
+/// running is too old to know the question.
+pub fn ask_shell(what: str) -> Vec<u32> needs { Bus, std.sys.Clock } {
+    let said: Vec<u32> = []
+    let .Some(c) = Bus.session(0, 0) else { return said }
     Bus.keep_running(c, 0)
     let serial = tell_shell(c, what)
     let until = std.sys.Clock.now() + 500_000_000
     while serial != 0 && std.sys.Clock.now() < until {
-        if Bus.pump(c, 100) == 0 { return false }
+        if Bus.pump(c, 100) == 0 { return said }
         while Bus.next(c) is .Some(r) {
             let ours = Bus.reply_to(r) == serial
             let it = Vec.filled<u8>(ITER, 0)
-            let yes: u32 = 0
-            if ours && !is_error(r) && Bus.read_from(r, mut it.items.slice_mut(0, ITER)) != 0 && Bus.kind(mut it.items.slice_mut(0, ITER)) == 'b' { Bus.number(mut it.items.slice_mut(0, ITER), mut yes) }
+            let more = ours && !is_error(r) && Bus.read_from(r, mut it.items.slice_mut(0, ITER)) != 0
+            while more {
+                let kind = Bus.kind(mut it.items.slice_mut(0, ITER))
+                if kind != 'b' && kind != 'u' { break }
+                let n: u32 = 0
+                Bus.number(mut it.items.slice_mut(0, ITER), mut n)
+                said.push(n)
+                more = Bus.step(mut it.items.slice_mut(0, ITER)) != 0
+            }
             Bus.unref(r)
-            if ours { return yes != 0 }
+            if ours { return said }
         }
     }
-    false
+    said
 }
 
 pub fn let_go() needs { Bus } { if Bus.session(0, 0) is .Some(c) { let _ = tell_shell(c, "Release") } }
