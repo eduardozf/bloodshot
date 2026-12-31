@@ -24,10 +24,11 @@ pub fn Stitcher.new(move first: svg.Canvas, max_height: u64) -> Stitcher {
 priv fn row(px: [u8], w: u64, y: u64) -> [u8] { px[y * w * 4..(y + 1) * w * 4] }
 
 /// Rows that differ in only a few pixels count as equal, so a blinking caret doesn't break a match.
-priv fn same_row(a: [u8], b: [u8]) -> bool {
+priv fn same_row(a: [u8], b: [u8]) -> bool { within_pixels(a, b, a.len() / 4 / 50 + 1) }
+
+priv fn within_pixels(a: [u8], b: [u8], limit: u64) -> bool {
     if a.eq(b) { return true }
     let off: u64 = 0
-    let limit = a.len() / 4 / 50 + 1
     let i: u64 = 0
     while i < a.len() {
         if std.bytes.load_u32_le(a, i) != std.bytes.load_u32_le(b, i) {
@@ -78,6 +79,13 @@ pub fn Stitcher.follow(mut s: Stitcher, frame: svg.Canvas, hidden: u64) -> Stitc
         if at == 0 { here = .Some(sure); break }
         if at < 0 { return .Still }
         let shift = at.to_u64()
+        // Overlapping runs can all vote for one repeated stretch. Without enough unique rows,
+        // tolerate just one stray pixel in the whole overlap, however wide the table is.
+        if !sure {
+            let stride = s.width * 4
+            let old = s.last.view_of()[(from + shift) * stride..to * stride]
+            if !within_pixels(old, now[from * stride..(to - shift) * stride], 1) { continue }
+        }
         // What's below the middle is taken again. Some screens draw the pointer into the picture, and
         // so most copies of it go.
         return s.add(now, shift, top, bottom, std.num.max((h - from) / 2, shift) - shift)
@@ -147,7 +155,7 @@ priv fn row_marks(px: [u8], w: u64, from: u64, to: u64) -> Vec<u64> {
 /// goes by rows that `page` has only once. Trying every distance instead takes too long to keep up
 /// with a hand on the wheel. In a table each row may be there more than once, and only several
 /// together tell the place. For the page being where it was less will do, as a film may play in it,
-/// but then it comes with a `false`.
+/// but then it comes with a `false`. For a forward step, `false` asks for a pixel check.
 priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
     let votes: Map<i64, u64> = Map.new()
     let unique = places(page)
@@ -165,11 +173,12 @@ priv fn likely(page: Vec<u64>, part: Vec<u64>, h: u64) -> Vec<(i64, bool)> {
         let hi = std.num.min(best + part.len().to_i64(), page.len().to_i64()).to_u64()
         // Less in common than a few lines of text proves nothing.
         if hi < lo + std.num.min(64, h / 4) { continue }
-        let .Some(against) = differing(page, part, unique, best, lo, hi) else { continue }
+        let (against, supported) = differing(page, part, unique, best, lo, hi)
+        if !supported && best <= 0 { continue }
         // With hardly a row that's there only once, all of a large part being the same will do.
         let same = against == 0 && hi - lo >= std.num.max(h / 2, std.num.min(96, h * 2 / 3))
         let sure = same || stands_out(most, next, against / 3, h)
-        if sure || best == 0 && stands_out(most, next, against / 6, h) { out.push((best, sure)) }
+        if sure || best == 0 && stands_out(most, next, against / 6, h) { out.push((best, sure && supported)) }
     }
     move out
 }
@@ -189,10 +198,10 @@ priv fn most_voted(votes: Map<i64, u64>) -> (i64, u64) {
 }
 
 /// How many rows and runs of `page`'s `lo..hi` aren't the same in `part`, if that begins `by` rows
-/// further down. A single repeated stretch can win many votes from overlapping runs. Reject a match
-/// if more rows differ than match at a unique position on the page. For a stationary page, allow
-/// twice as many differences, as a video may be playing in place.
-priv fn differing(page: Vec<u64>, part: Vec<u64>, unique: Map<u64, u64>, by: i64, lo: u64, hi: u64) -> Option<u64> {
+/// further down, and whether enough individual rows agree to trust the match. If the overlap
+/// changed, look for a run's worth of unique rows. A stationary page may have a video playing,
+/// so there one unique match for every two changed rows will do.
+priv fn differing(page: Vec<u64>, part: Vec<u64>, unique: Map<u64, u64>, by: i64, lo: u64, hi: u64) -> (u64, bool) {
     let agreed: u64 = 0
     let changed: u64 = 0
     let changed_runs: u64 = 0
@@ -205,7 +214,8 @@ priv fn differing(page: Vec<u64>, part: Vec<u64>, unique: Map<u64, u64>, by: i64
         } else if unique.lookup(page[i]) == .Some(i) { agreed += 1 }
         if last > 0 && i + 1 >= lo + RUN && i + 1 < last + RUN { changed_runs += 1 }
     }
-    if agreed * (if by == 0 { 2 } else { 1 }) < changed { .None } else { .Some(changed + changed_runs) }
+    let needed = if by == 0 { (changed + 1) / 2 } else { RUN }
+    (changed + changed_runs, changed == 0 || agreed >= needed)
 }
 
 /// Where each mark is, or `MAX` if it's there more than once.

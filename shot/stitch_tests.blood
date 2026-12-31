@@ -83,6 +83,11 @@ test "a table whose every row is there many times is joined, too" {
     assert s.follow(view_at(p.canvas, 11)?, 0) == StitchStep.Added { rows: 11 }
     assert s.follow(view_at(p.canvas, 24)?, 0) == StitchStep.Added { rows: 13 }
     assert s.follow(view_at(p.canvas, 5)?, 0) is .Still
+    // One pixel changes in view. Only runs can locate this table, not individual rows.
+    let noisy = Stitcher.new(crop(p.canvas, Rect { w: 12.0, h: 80.0 })?, 20_000)
+    let next = Painter.on(crop(p.canvas, Rect { y: 11.0, w: 12.0, h: 80.0 })?)
+    next.rect(Rect { x: 1.0, y: 1.0, w: 1.0, h: 1.0 }, 0.0, Color.rgb(0xDC1F3A))
+    assert noisy.follow(next.into_canvas(), 0) == StitchStep.Added { rows: 11 }
     // Lines look alike, but this is a whole view too far.
     for at in [66u64, 72, 80, 88] { assert s.follow(view_at(p.canvas, at)?, 0) is .Lost }
     assert s.finish().pixels == crop(p.canvas, Rect { w: 12.0, h: 64.0 })?.pixels
@@ -139,6 +144,8 @@ test "lines that look alike don't pass for a page still near" {
     p.rect(Rect { x: 30.0, w: 1.0, h: 400.0 }, 0.0, Color.rgb(0xCCCCCC))
     let words = b"0455412522505323533021222255411455210500"
     for y in 0..400u64 { if y % 10 >= 2 && y % 10 < 7 { p.rect(Rect { x: 3.0, y: y.to_f64(), w: 4.0 + ((words[y / 10] - 48).to_u64() * 3 + y % 10 * 3 % 7).to_f64(), h: 1.0 }, 0.0, Color.rgb(0x202020)) } }
+    let offset = Stitcher.new(crop(p.canvas, Rect { y: 16.0, w: 60.0, h: 66.0 })?, 20_000)
+    assert offset.follow(crop(p.canvas, Rect { y: 266.0, w: 60.0, h: 66.0 })?, 0) is .Lost
     let short = Stitcher.new(crop(p.canvas, Rect { w: 60.0, h: 70.0 })?, 20_000)
     // At 250 a repeated stretch votes for a ten-row step even though the words at both ends differ.
     for at in 70..331u64 { assert short.follow(crop(p.canvas, Rect { y: at.to_f64(), w: 60.0, h: 70.0 })?, 0) is .Lost }
