@@ -80,4 +80,4 @@ Keep the release filenames and their `.sig` and `.sha256` files stable. The sign
 
 After publication, update the tag and all three first-install hashes in the README through a pull request. Take the hashes from the protected publishing job’s summary.
 
-For the [AUR](https://aur.archlinux.org), take the `PKGBUILD` from the release, run `makepkg --printsrcinfo > .SRCINFO` next to it, and push both to the `bloodshot-bin` repository there.
+Distribute the signed `PKGBUILD` through the GitHub release. The [`bloodshot-bin` repository on the AUR](https://aur.archlinux.org/packages/bloodshot-bin) belongs to a different project.

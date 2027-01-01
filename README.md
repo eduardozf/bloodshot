@@ -85,12 +85,12 @@ For 64-bit Intel and AMD computers on Ubuntu 22.04, Debian 12 or newer. Run this
 ```sh
 (
   set -eu
-  tag=v0.4.0
+  tag=v0.5.0
   file=bloodshot-linux-x86_64.tar.gz
   case "$file" in
-    bloodshot-linux-x86_64.tar.gz) sum=afeea1352acb84a8db494985a121bc5e23e84e19ce908a977e3588f89b2bee71 ;;
-    bloodshot_amd64.deb) sum=80e4399f9add113716cb3105ad44741fab64c01938556237a92d311a3fba7a65 ;;
-    PKGBUILD) sum=6a050b60d7ed8265bf381c4b4e1c102b61166743a2dbe47fa454a5136bb315ea ;;
+    bloodshot-linux-x86_64.tar.gz) sum=44c239da51959ada08f93b610aa479f773378b224c61af832d2e0e6164c05669 ;;
+    bloodshot_amd64.deb) sum=5decec0cc44c6d2a64136eecfcc3519fb0ccac983b3c9a39c35d595f3bf99571 ;;
+    PKGBUILD) sum=3000bffd0f6c5426ab77a7636eaaba98e0c2431915f6f0625839b8cd85212f3a ;;
     *) exit 1 ;;
   esac
   curl --disable -fsSL --proto '=https' --proto-redir '=https' -o "$file" \
@@ -120,7 +120,9 @@ sudo apt install ./bloodshot_amd64.deb
 bloodshot-setup --autostart     # GNOME's Print key, and starting at login
 ```
 
-Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes. On Arch, run the download block with `file=PKGBUILD` and then `makepkg -si` after verification succeeds.
+Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes.
+
+On Arch, run the download block with `file=PKGBUILD` and then `makepkg -si` after verification succeeds. The [AUR package called `bloodshot-bin`](https://aur.archlinux.org/packages/bloodshot-bin) belongs to a different project. Check the source before accepting updates from an AUR helper.
 
 </details>
 
@@ -147,13 +149,13 @@ A shortcut can't do that by itself, as GNOME ignores shortcuts while one of its 
 The extension also helps **Capture screen** follow the pointer across monitors in GNOME’s overview or while you hold a mouse button. It runs inside GNOME Shell, so new installations leave it off unless you ask for it.
 
 ```sh
-./install.sh --extension           # in the folder of a release after 0.4.0, then log out and in once
+./install.sh --extension           # run from the release folder (0.5.0 or later), then log out and in once
 ./install.sh --remove-extension    # takes out only the extension
 ```
 
 With a package, that's `bloodshot-setup --extension` and `bloodshot-setup --remove-extension`. Updates keep the extension as you have it: on, off or not there. You can also switch it off in GNOME's Extensions app.
 
-These options are newer than 0.4.0. That version and older ones add the extension without asking, and their `install.sh` adds it again whichever of the two you give it. With one of those, switch it off in the Extensions app. It then stays off when you update.
+These options first appeared in 0.5.0. In 0.4.0 and earlier, `install.sh` adds the extension even if you pass `--remove-extension`. With one of those versions, switch it off in the Extensions app. It then stays off when you update.
 
 ## Shortcuts
 
