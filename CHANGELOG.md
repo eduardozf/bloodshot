@@ -2,17 +2,17 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, settings and commands may still change between minor versions.
 
-## Unreleased
+## 0.5.0 – 2027-01-01
 
-- On GNOME, installing Bloodshot no longer adds its GNOME Shell extension. You can still capture GNOME's open menus with **Capture in 3 seconds**. To use Print on those menus, run `./install.sh --extension`, or `bloodshot-setup --extension` with a package, and log out and in once.
-- If you have the extension, it stays as it is, on or off, and updates keep it up to date. `--remove-extension` takes out only the extension.
-- `install.sh` says so when it doesn't know an option, instead of installing.
-- Bloodshot's menu no longer asks you to log out for an extension you've switched off.
-- Scrolling captures work on Wayland too. Drag over the part that scrolls, then scroll through the page yourself while Bloodshot joins the pictures. Press **Done**, or the shortcut for a scrolling capture again, when you have all of it.
+- **If you're on 0.3.0 or earlier, follow the [manual installation instructions](https://github.com/eduardozf/bloodshot#install) for this upgrade.** From 0.3.2, you can update from within Bloodshot.
+- **Scrolling captures now work on Wayland.** Drag over the part of the page that scrolls, then scroll it yourself. Bloodshot joins the pictures as you go. Press **Done** or use the scrolling capture shortcut again to finish.
+- **The GNOME Shell extension is now opt-in.** New installations leave it off. Updates keep your existing choice. To capture GNOME's open menus without the extension, choose **Capture in 3 seconds** and then open the menu.
+- To use Print while a GNOME menu is open, run `./install.sh --extension` or, with a package, `bloodshot-setup --extension`. Log out and back in once. Use `--remove-extension` to remove the extension or disable it for a packaged installation.
+- On GNOME with several monitors, **Capture screen** now follows the pointer even while you hold a mouse button. This requires the updated extension. Log out and back in once after updating it.
+- Bloodshot no longer asks you to log out for an extension you've switched off. `install.sh` now reports unknown options instead of going ahead with installation.
+- Uploads now give you a minute to unlock KeePassXC. If you let KeePassXC remember access to the key, it asks only once per Bloodshot session. Replacing the key removes the previous one, and Bloodshot reports when it can't clear a key because the database stayed locked.
 - A damaged TrueType font with nested or self-referencing glyphs can no longer hang the text tool.
-- On GNOME with several screens, capturing the screen while a mouse button is held takes the one the pointer has moved to, not the one it came from. This needs Bloodshot's GNOME extension. After updating, log out and in once.
-- Uploads with the secret key in KeePassXC work when the database is locked: you have a minute to type its password, instead of five seconds. If you let KeePassXC remember that Bloodshot may read the key, it no longer asks at every upload, only once until you quit Bloodshot. A new key replaces the earlier one there. If you clear the key but don't unlock the database, Bloodshot no longer takes it for gone.
-- Open and Save As preserve spaces at the end of a filename, so they no longer target a different file.
+- **Open** and **Save As** preserve spaces at the end of a filename so they no longer target a different file.
 
 ## 0.4.0 – 2026-12-27
 
