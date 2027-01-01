@@ -113,16 +113,17 @@ Bloodshot asks GitHub for new versions shortly after it starts and then once a d
 <details>
 <summary><b>As a package, for everyone on the computer</b></summary>
 
-On Debian and Ubuntu, first remove any installation in `~/.local` with `./install.sh --remove`. Run the download block above with `file=bloodshot_amd64.deb`. Once verification succeeds, install the package.
+First remove any installation in `~/.local` with `./install.sh --remove` from the folder you installed it from.
+
+On Debian and Ubuntu, run the download block above with `file=bloodshot_amd64.deb`. Once verification succeeds, install the package.
 
 ```sh
 sudo apt install ./bloodshot_amd64.deb
-bloodshot-setup --autostart     # GNOME's Print key, and starting at login
 ```
 
-Each user runs `bloodshot-setup` once, and `bloodshot-setup --remove` before the package goes.
-
 On Arch, run the download block with `file=PKGBUILD` and then `makepkg -si` after verification succeeds. The [AUR package called `bloodshot-bin`](https://aur.archlinux.org/packages/bloodshot-bin) belongs to a different project. Check the source before accepting updates from an AUR helper.
+
+With either package, each user runs `bloodshot-setup` once to set up GNOME’s Print key. Use `bloodshot-setup --autostart` to also start Bloodshot at login. Before removing the package, each user should run `bloodshot-setup --remove`.
 
 </details>
 
