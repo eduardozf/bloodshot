@@ -96,6 +96,15 @@ pub fn format_of(path: str) -> u8 {
     if p.ends_with(".png") { 1 } else if p.ends_with(".jpg") || p.ends_with(".jpeg") { 2 } else if p.ends_with(".webp") { 3 } else { 0 }
 }
 
+/// Only the last newline belongs to the dialog. Trimming spaces can select a different file.
+pub fn chosen_file(out: str) -> str { if out.ends_with("\n") { out[..out.len() - 1].clone() } else { out.clone() } }
+
+test "a chosen file keeps its spaces" {
+    assert chosen_file("/home/x/a.png \n") == "/home/x/a.png " && chosen_file(" b.png") == " b.png"
+    assert chosen_file("file\n\n") == "file\n" && chosen_file("file \t") == "file \t"
+    assert chosen_file("\n") == "" && format_of(chosen_file("/home/x/a.png \n")) == 0
+}
+
 /// Only remove a failed write if we created the file ourselves.
 pub fn write_exclusive(path: str, data: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
