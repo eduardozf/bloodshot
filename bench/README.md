@@ -33,7 +33,7 @@ The time to a video frame includes about 30 ms that no program can avoid here: t
 
 ## Results so far
 
-`results/` holds the raw numbers. `2026-12-25-all.json` is the comparison in the main README, with the GNOME extension and gnome-screenshot. `2026-12-25-freeze.json` is an earlier one without gnome-screenshot. `2026-12-25.json` is from just before there was one. `STILL= bench/run.sh` still measures without it. Those of 2026-12-24 are from before Bloodshot took its pictures from GNOME's screen recording: `-by-key` is Bloodshot from the Print key, and `-before-tuning` is Bloodshot earlier that day. They count the processor differently, and have no times for areas.
+`results/` holds the raw numbers. `2026-12-25-all.json` is the comparison in the main README and `docs/comparison.md`, with the GNOME extension and gnome-screenshot. `2026-12-25-freeze.json` is an earlier one without gnome-screenshot. `2026-12-25.json` is from just before there was one. `STILL= bench/run.sh` still measures without it. Those of 2026-12-24 are from before Bloodshot took its pictures from GNOME's screen recording: `-by-key` is Bloodshot from the Print key, and `-before-tuning` is Bloodshot earlier that day. They count the processor differently, and have no times for areas.
 
 ## What to know before quoting the numbers
 
@@ -64,9 +64,9 @@ The rest is `python3-numpy`, `gstreamer1.0-pipewire` and what `e2e/gnome.sh` nee
 - **Satty** draws on pictures that another program, usually grim, has taken. grim doesn't work on GNOME.
 - **Gradia** and **Shutter** ask the desktop's portal for the picture on Wayland. That's GNOME taking it, and handing it over afterwards. They haven't been timed.
 
-## The picture in the main README
+## Drawing a chart
 
-`bench/chart.py bench/results/DATE.json > assets/readme/benchmark.svg`
+`bench/chart.py bench/results/DATE.json > build/benchmark.svg`
 
 ## The drawing code alone
 
