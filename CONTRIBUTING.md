@@ -15,7 +15,7 @@ Bug reports, ideas and pull requests are welcome. For anything bigger than a fix
 
 ## Building and testing
 
-You need [Blood 0.0.26](https://github.com/anomalyco/blood/releases) and the packages named in the [README](README.md#install). The frame helper and its tests also need the PipeWire runtime library (`libpipewire-0.3-0t64` on Ubuntu 24.04).
+You need [Blood 0.0.26](https://github.com/anomalyco/blood/releases) and the packages named in [Installing Bloodshot](docs/install.md#from-source). The frame helper and its tests also need the PipeWire runtime library (`libpipewire-0.3-0t64` on Ubuntu 24.04).
 
 ```sh
 blood test --all-reaching                          # unit and property tests
@@ -78,6 +78,6 @@ The Ed25519 private key is the `BLOODSHOT_UPDATE_KEY` environment secret (PEM). 
 
 Keep the release filenames and their `.sig` and `.sha256` files stable. The signature covers the three newline-terminated lines in `app/verify.blood`. The checksum files and Sigstore bundle are for independent verification. Keep `install.sh` compatible with both no arguments and `--update VERSION`: a Bloodshot that updates itself runs the new version's `install.sh` that way, and tells people to log out if it prints a line that begins with `Log out and in once`.
 
-After publication, update the tag and all three first-install hashes in the README through a pull request. Take the hashes from the protected publishing job’s summary.
+After publication, update the tag and hash of the `.deb` in the README, and the tag and hash of all three downloads in `docs/install.md`, through a pull request. Take the hashes from the protected publishing job’s summary.
 
 Distribute the signed `PKGBUILD` through the GitHub release. The [`bloodshot-bin` repository on the AUR](https://aur.archlinux.org/packages/bloodshot-bin) belongs to a different project.

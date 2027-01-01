@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the picture in the main README: bench/chart.py bench/results/DATE.json > assets/readme/benchmark.svg"""
+"""Draws a chart of the results: bench/chart.py bench/results/DATE.json > build/benchmark.svg"""
 import json, sys
 from html import escape
 
