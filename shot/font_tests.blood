@@ -1,0 +1,16 @@
+namespace shot
+
+test "a TrueType glyph made of itself many times over stops" {
+    // Glyph zero contains 64 copies of itself. The depth limit alone permits 64^7 visits.
+    let data = std.bytes.Bytes.new()
+    for n in [0u16, 197] { data.push_u16_be(n) } // short loca offsets, in pairs of bytes
+    for n in [0xFFFFu16, 0, 0, 0, 0] { data.push_u16_be(n) }
+    for i in 0..64u64 {
+        data.push_u16_be(if i < 63 { 0x22 } else { 2 })
+        for n in [0u16, 0x0101] { data.push_u16_be(n) }
+    }
+    let f = Font { data: std.bytes.Bytes.into_vec(move data), glyf: 4, loca: 0, hmtx: 0, cmap: 0, cmap_format: 4, long_loca: false, glyphs: 1, h_metrics: 0, upem: 1000.0, ascent: 800.0, descent: 200.0 }
+    let path = svg.path_buf_new(16)
+    let _ = f.outline("A", 100.0, 0.0, 0.0, mut path)
+    assert path.cmds.is_empty()
+}
