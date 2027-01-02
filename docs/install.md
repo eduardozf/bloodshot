@@ -58,7 +58,7 @@ Use either this or a package, not both. To switch to a package, run `./install.s
 
 ## From source
 
-With [Blood 0.0.26](https://github.com/anomalyco/blood/releases) on your `PATH`:
+With [Blood 0.0.30](https://github.com/anomalyco/blood/releases) on your `PATH`:
 
 ```sh
 sudo apt install clang lld libx11-dev libxrandr-dev libxtst-dev libdbus-1-dev

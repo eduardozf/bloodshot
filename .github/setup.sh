@@ -2,7 +2,7 @@
 # Gets a GitHub runner ready to build: the pinned Blood and the libraries.
 set -eu
 cd "$RUNNER_TEMP"
-v=0.0.26 sum=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+v=0.0.30 sum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
 # Blood's own release, or our copy of it if that's gone or isn't the same file any more.
 for from in anomalyco/blood/releases/download/v$v eduardozf/bloodshot/releases/download/blood-$v; do
   curl -fsSL --retry 3 -o blood.tar.gz "https://github.com/$from/blood-$v-linux-x86_64.tar.gz" &&

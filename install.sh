@@ -124,7 +124,7 @@ if [ -x bin/bloodshot ]; then
   fi
 else
   built=build
-  command -v blood >/dev/null || { echo "Blood isn't installed. Get 0.0.26 from https://github.com/anomalyco/blood/releases" >&2; exit 1; }
+  command -v blood >/dev/null || { echo "Blood isn't installed. Get 0.0.30 from https://github.com/anomalyco/blood/releases" >&2; exit 1; }
   for lib in X11 Xrandr Xtst dbus-1; do
     if command -v ldconfig >/dev/null && ! ldconfig -p | grep -q "lib$lib\.so "; then
       echo "The development files for lib$lib are missing. On Debian or Ubuntu:" >&2
