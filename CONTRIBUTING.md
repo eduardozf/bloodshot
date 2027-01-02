@@ -15,7 +15,7 @@ Bug reports, ideas and pull requests are welcome. For anything bigger than a fix
 
 ## Building and testing
 
-You need [Blood 0.0.26](https://github.com/anomalyco/blood/releases) and the packages named in [Installing Bloodshot](docs/install.md#from-source). The frame helper and its tests also need the PipeWire runtime library (`libpipewire-0.3-0t64` on Ubuntu 24.04).
+You need [Blood 0.0.30](https://github.com/anomalyco/blood/releases) and the packages named in [Installing Bloodshot](docs/install.md#from-source). The frame helper and its tests also need the PipeWire runtime library (`libpipewire-0.3-0t64` on Ubuntu 24.04).
 
 ```sh
 blood test --all-reaching                          # unit and property tests
@@ -66,7 +66,7 @@ Wayland hides other programs' windows, so only X11 windows can be picked, and ke
 
 ## Moving to a new Blood
 
-Bloodshot builds with exactly one version of Blood. Unpack the new one in a folder of its own, put that first on your `PATH`, set `BLOOD_TOOLCHAIN=local`, and read its `UPGRADE.md`. Then change the version in `workspace.blood`, run `blood pkg update` for `package.lock`, and put the version and the hash of the archive in `.github/setup.sh`. The version is also in the README, here, in `install.sh` and, with a link to the source, in `SECURITY.md`.
+Bloodshot builds with exactly one version of Blood. Unpack the new one in a folder of its own, put that first on your `PATH`, set `BLOOD_TOOLCHAIN=local`, and read its `UPGRADE.md`. Then change the version in `workspace.blood`, run `blood pkg update` for `package.lock`, and put the version and the hash of the archive in `.github/setup.sh`. The version is also in `docs/install.md`, here, in `install.sh` and, with a link to the source, in `SECURITY.md`.
 
 `.github/setup.sh` falls back to a copy of the archive in our own releases, tagged `blood-VERSION` and checked against the same hash. Blood's licence and third-party notices allow the copy, and they're inside the archive. Publish it unchanged and as a prerelease: `releases/latest`, where Bloodshot looks for updates, has to stay on Bloodshot itself. The packages in `package.lock` come from Blood's Git repository, which the copy doesn't replace.
 
